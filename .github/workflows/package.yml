@@ -1,0 +1,82 @@
+name: Package desktop app
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      version:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build and verify
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILD_TARGET: ${{ inputs.target }}
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Verify the runner architecture
+        run: |
+          set -euo pipefail
+          actual="$(node -p 'process.platform + "-" + process.arch')"
+          case "$BUILD_TARGET:$actual" in
+            windows-x64:win32-x64|macos-arm64:darwin-arm64|macos-x64:darwin-x64) ;;
+            *) echo "::error::Target $BUILD_TARGET does not match $actual"; exit 1 ;;
+          esac
+      - name: Build and test Java
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$RELEASE_VERSION" ]]; then args+=("-Drevision=$RELEASE_VERSION"); fi
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml "${args[@]}" verify
+      - name: Package and start the desktop app
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          if [[ -n "$RELEASE_VERSION" ]]; then
+            npm version "$RELEASE_VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
+          fi
+          npm ci
+          npm run package
+          npm run smoke
+      - name: Build the release installer
+        if: inputs.version != ''
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          npm run make
+          node scripts/stage-installer.mjs "$BUILD_TARGET" "$RELEASE_VERSION"
+      - name: Upload the installer
+        if: inputs.version != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installer-${{ inputs.target }}
+          path: desktop/out/release/*
+          if-no-files-found: error

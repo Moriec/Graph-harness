@@ -1,0 +1,92 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - name: Read version from tag
+        id: tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Expected a version tag such as v0.1.0"
+            exit 1
+          fi
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+
+  installers:
+    name: Installer (${{ matrix.target }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2025
+          - target: macos-arm64
+            runner: macos-15
+          - target: macos-x64
+            runner: macos-15-intel
+    uses: ./.github/workflows/package.yml
+    with:
+      target: ${{ matrix.target }}
+      runner: ${{ matrix.runner }}
+      version: ${{ needs.version.outputs.version }}
+
+  draft:
+    name: Create GitHub release draft
+    needs: [version, installers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: installer-*
+          path: installers
+          merge-multiple: true
+      - name: Create or refresh the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          files=(
+            "installers/graph-harness-$RELEASE_VERSION-windows-x64.exe"
+            "installers/graph-harness-$RELEASE_VERSION-macos-arm64.dmg"
+            "installers/graph-harness-$RELEASE_VERSION-macos-x64.dmg"
+          )
+          for file in "${files[@]}"; do test -s "$file"; done
+
+          if draft="$(gh release view "$RELEASE_TAG" -R "$RELEASE_REPO" --json isDraft --jq '.isDraft')"; then
+            if [[ "$draft" != true ]]; then
+              echo "::error::Release $RELEASE_TAG is already published"
+              exit 1
+            fi
+            gh release upload "$RELEASE_TAG" -R "$RELEASE_REPO" --clobber "${files[@]}"
+          else
+            gh release create "$RELEASE_TAG" -R "$RELEASE_REPO" --draft --verify-tag \
+              --title "$RELEASE_TAG" --generate-notes "${files[@]}"
+          fi

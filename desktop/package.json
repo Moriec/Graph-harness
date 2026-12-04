@@ -1,0 +1,37 @@
+{
+  "name": "graph-harness",
+  "productName": "Graph Harness",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local graph harness for AI agents",
+  "author": "Graph Harness contributors",
+  "main": "electron/main.cjs",
+  "config": {
+    "forge": "./forge.config.cjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && vite build --base ./",
+    "start": "npm run build && electron .",
+    "package": "npm run build && node scripts/prepare-runtime.mjs && electron-forge package",
+    "make": "electron-forge make --from-package",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "electron-squirrel-startup": "^1.0.1"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "@electron-forge/maker-dmg": "8.0.1",
+    "@electron-forge/maker-squirrel": "8.0.1",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "electron": "45.6.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "typescript": "^6.0.0",
+    "vite": "8.4.1"
+  }
+}

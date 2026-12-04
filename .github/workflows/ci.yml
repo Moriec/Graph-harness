@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.select.outputs.backend }}
+      frontend: ${{ steps.select.outputs.frontend }}
+      package: ${{ steps.select.outputs.package }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - run: node --test scripts/ci/select-checks.test.mjs
+      - id: select
+        name: Select affected checks
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci/select-checks.mjs
+
+  backend:
+    name: Java
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml verify
+
+  frontend:
+    name: React
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install and build frontend
+        working-directory: desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci
+          npm run build
+
+  platform:
+    name: Packaged app (${{ matrix.target }})
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2025
+          - target: macos-arm64
+            runner: macos-15
+    uses: ./.github/workflows/package.yml
+    with:
+      target: ${{ matrix.target }}
+      runner: ${{ matrix.runner }}
+
+  result:
+    name: CI result
+    needs: [changes, backend, frontend, platform]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DIFF_RESULT: ${{ needs.changes.result }}
+      EXPECT_BACKEND: ${{ needs.changes.outputs.backend }}
+      EXPECT_FRONTEND: ${{ needs.changes.outputs.frontend }}
+      EXPECT_PLATFORM: ${{ needs.changes.outputs.package }}
+      BACKEND_RESULT: ${{ needs.backend.result }}
+      FRONTEND_RESULT: ${{ needs.frontend.result }}
+      PLATFORM_RESULT: ${{ needs.platform.result }}
+    steps:
+      - name: Check required results
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$DIFF_RESULT" = success
+
+          check_result() {
+            local name="$1" selected="$2" result="$3"
+            case "$selected:$result" in
+              true:success|false:skipped) echo "$name: $result" ;;
+              *) echo "::error::$name: selected=$selected, result=$result"; return 1 ;;
+            esac
+          }
+
+          check_result backend "$EXPECT_BACKEND" "$BACKEND_RESULT"
+          check_result frontend "$EXPECT_FRONTEND" "$FRONTEND_RESULT"
+          check_result platform "$EXPECT_PLATFORM" "$PLATFORM_RESULT"

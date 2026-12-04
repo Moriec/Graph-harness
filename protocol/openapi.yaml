@@ -1,0 +1,29 @@
+openapi: 3.1.0
+info:
+  title: Graph Harness Local API
+  version: 0.1.0
+security:
+  - localToken: []
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: Check whether the local backend is ready
+      responses:
+        '200':
+          description: The backend is ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    const: ok
+        '401':
+          description: Missing or invalid launch token
+components:
+  securitySchemes:
+    localToken:
+      type: http
+      scheme: bearer
