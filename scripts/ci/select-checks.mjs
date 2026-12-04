@@ -9,7 +9,7 @@ export function selectChecks(paths) {
 
   const checks = { backend: false, frontend: false, package: false };
   for (const path of paths) {
-    if (path === 'README.md' || path.startsWith('docs/')) continue;
+    if (path === '.gitignore' || path === 'README.md' || path.startsWith('docs/')) continue;
 
     if (path.startsWith('backend/')) {
       checks.backend = true;

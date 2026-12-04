@@ -43,6 +43,15 @@ test('documentation and mixed component changes select the expected jobs', () =>
   });
 });
 
+test('a change to the root gitignore does not rebuild the application', () => {
+  assert.deepEqual(selectChecks(['.gitignore']), {
+    backend: false, frontend: false, package: false,
+  });
+  assert.deepEqual(selectChecks(['.gitignore', 'desktop/src/main.tsx']), {
+    backend: false, frontend: true, package: false,
+  });
+});
+
 test('an unknown path or a missing diff runs all checks', () => {
   for (const paths of [['build-config.json'], null]) {
     assert.deepEqual(selectChecks(paths), {
