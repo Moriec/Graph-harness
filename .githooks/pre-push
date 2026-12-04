@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node scripts/ci/check-commit-messages.mjs push
