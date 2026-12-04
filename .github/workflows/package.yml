@@ -53,9 +53,9 @@ jobs:
       - name: Build and test Java
         run: |
           set -euo pipefail
-          args=()
+          args=(--batch-mode --no-transfer-progress -f backend/pom.xml)
           if [[ -n "$RELEASE_VERSION" ]]; then args+=("-Drevision=$RELEASE_VERSION"); fi
-          mvn --batch-mode --no-transfer-progress -f backend/pom.xml "${args[@]}" verify
+          mvn "${args[@]}" verify
       - name: Package and start the desktop app
         working-directory: desktop
         run: |
