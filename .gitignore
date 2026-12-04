@@ -1,10 +1,40 @@
+# Java and Maven
 /backend/target/
-/desktop/node_modules/
+*.class
+hs_err_pid*.log
+replay_pid*.log
+
+# Node.js and TypeScript
+node_modules/
+*.tsbuildinfo
+npm-debug.log*
+/desktop/coverage/
+
+# Vite and Electron Forge
 /desktop/dist/
 /desktop/out/
 /desktop/.bundle/
-.DS_Store
-Thumbs.db
+
+# Local environment and signing certificates
 .env
 .env.*
 !.env.example
+!.env.*.example
+*.pfx
+*.p12
+
+# Project-local editor files
+.idea/
+*.iml
+**/.vscode/*
+!**/.vscode/extensions.json
+!**/.vscode/launch.json
+!**/.vscode/settings.json
+!**/.vscode/tasks.json
+!**/.vscode/*.code-snippets
+
+# macOS and Windows metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
