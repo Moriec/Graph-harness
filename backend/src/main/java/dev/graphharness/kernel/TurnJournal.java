@@ -79,7 +79,8 @@ final class TurnJournal {
         return message.id();
     }
 
-    void finish(String project,String sessionId,String command,SessionTurns.Outcome outcome,List<TurnLoop.Message> delta) {
+    void finish(String project,String sessionId,String command,SessionTurns.Outcome outcome,List<TurnLoop.Message> delta,
+                TurnObservationStore.Correlation trace, long latencyMs) {
         store.database().write(c -> {
             try (var claim = c.prepareStatement("""
                 UPDATE session_turns SET state=? WHERE project_id=? AND session_id=? AND command_id=?
@@ -98,6 +99,7 @@ final class TurnJournal {
                 WHERE project_id=? AND session_id=? AND command_id=?
                 """,outcome.state(),JSON.writeValueAsString(outcome),id,JSON.writeValueAsString(delta),
                 project,sessionId,command);
+            TurnObservationStore.finish(c, trace, outcome.state(), latencyMs);
             appendEvent(c,project,"session.turn_finished",JSON.createObjectNode().put("sessionId",sessionId)
                     .put("commandId",command).set("outcome",JSON.valueToTree(outcome)));
             return null;
