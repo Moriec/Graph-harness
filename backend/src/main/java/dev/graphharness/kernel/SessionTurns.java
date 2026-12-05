@@ -163,13 +163,10 @@ final class SessionTurns {
         if (budget != null && !comparisonBudgets.registered(budget)) {
             throw new GatewayFailure("budget_policy_missing", dispatch, telemetry);
         }
-        if (budget != null && !store.canUseComparisonReferences(scope.projectId(), scope.sessionId())) {
-            throw new GatewayFailure("permission_denied", dispatch, telemetry);
-        }
         var agent = findAgent(graph, scope.agentId());
         var current = agent == null ? null : agent.get("route");
         if (current == null || !expected.equals(json.treeToValue(current, Route.class))
-                || !store.unresolvedPresetReferences(store.snapshot(scope.projectId()).project(), graph, scope.agentId()).isEmpty()) {
+                || !store.canUsePresetReferences(scope.projectId(), graph, scope.agentId())) {
             throw new GatewayFailure("permission_denied", dispatch, telemetry);
         }
         return graph;
