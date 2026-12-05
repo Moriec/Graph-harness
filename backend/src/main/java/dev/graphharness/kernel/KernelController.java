@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -103,6 +104,41 @@ final class KernelController {
         String cursor = lastEventId == null || lastEventId.isEmpty() ? after : lastEventId;
         return ResponseEntity.ok().header("Cache-Control", "no-store")
             .body(streams.open(projectId, cursor));
+    }
+
+    @GetMapping("/presets")
+    List<PresetModels.Preset> presets() {
+        return store.listPresets();
+    }
+
+    @GetMapping("/presets/{id}")
+    PresetModels.Preset preset(@PathVariable String id, @RequestParam(required = false) Long version) {
+        return store.getPreset(id, version);
+    }
+
+    @PostMapping("/presets")
+    PresetModels.Preset create(@RequestBody PresetModels.Create request) {
+        return store.createPreset(request);
+    }
+
+    @PatchMapping("/presets/{id}")
+    PresetModels.Preset rename(@PathVariable String id, @RequestBody PresetModels.Rename request) {
+        return store.renamePreset(id, request.name());
+    }
+
+    @PostMapping("/presets/{id}/versions")
+    PresetModels.Preset saveVersion(@PathVariable String id, @RequestBody PresetModels.SaveVersion request) {
+        return store.savePresetConfiguration(id, request);
+    }
+
+    @PostMapping("/projects/{projectId}/preset-preview")
+    PresetModels.Preview preview(@PathVariable String projectId, @RequestBody PresetModels.Selection request) {
+        return store.previewPreset(projectId, request);
+    }
+
+    @PostMapping("/projects/{projectId}/preset")
+    KernelModels.Graph apply(@PathVariable String projectId, @RequestBody PresetModels.Apply request) {
+        return store.applyPreset(projectId, request);
     }
 
     @ExceptionHandler(KernelProblem.class)
