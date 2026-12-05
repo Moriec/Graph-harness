@@ -159,7 +159,7 @@ final class KernelBoard {
             if (BoardSessions.modelBusy(connection, projectId, agentId)) {
                 return new WorkOffer("idle", null, null);
             }
-            String ready = BoardSessions.nextReady(connection, projectId, agentId);
+            String ready = BoardSessions.nextReady(connection, projectId, agentId, comparisonRunId);
             if (ready != null) {
                 return new WorkOffer("session", ready, null);
             }

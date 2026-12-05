@@ -146,7 +146,7 @@ public final class ComparisonStore {
             """, row -> row.getString(1), runId, projectId, runId, runId);
     }
 
-    private static boolean hasPins(Connection connection) throws SQLException {
+    static boolean hasPins(Connection connection) throws SQLException {
         return one(connection, "SELECT 1 FROM sqlite_schema WHERE name = 'comparison_run_graphs' AND type = 'table'",
             row -> row.getInt(1)) != null;
     }
