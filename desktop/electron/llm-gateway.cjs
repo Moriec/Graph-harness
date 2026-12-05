@@ -56,7 +56,7 @@ function authorizationUrl(value) {
   throw new Error('ChatGPT вернул некорректный адрес авторизации.');
 }
 
-function createLlmGateway({ baseUrl, token, openExternal, storageMessage }) {
+function createLlmGateway({ baseUrl, token, openExternal, storageMessage, browserSignIn = true }) {
   async function request(method, path, body, timeout = 30_000) {
     let response;
     try {
@@ -117,6 +117,7 @@ function createLlmGateway({ baseUrl, token, openExternal, storageMessage }) {
     },
     startChatGptSignIn() {
       return queueSignIn(async () => {
+        if (!browserSignIn) throw new Error('Вход через браузер доступен на компьютере службы.');
         const result = await request('POST', '/chatgpt/sign-in');
         try {
           const url = authorizationUrl(result?.authorizationUrl);

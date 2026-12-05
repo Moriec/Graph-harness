@@ -1,36 +1,150 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConnectionsPage } from './connections';
 import { errorMessage } from './llm';
-import type { Role, Settings } from './llm';
+import type { LlmOperations, Role, ServiceInput, ServiceTarget, Settings } from './llm';
+import { Projects } from './projects';
 import { RolesPage } from './roles';
 
-type Page = 'roles' | 'connections';
+type Page = 'roles' | 'connections' | 'projects' | 'service';
 type Health = 'checking' | 'ready' | 'unavailable';
 
 const healthText: Record<Health, string> = {
-  checking: 'Запуск Java…',
-  ready: 'Java-бэкенд готов',
-  unavailable: 'Java-бэкенд недоступен',
+  checking: 'Проверка соединения…',
+  ready: 'Служба доступна',
+  unavailable: 'Связь со службой потеряна',
 };
 
 function App() {
   const api = window.harness;
   const [page, setPage] = useState<Page>('roles');
+  const [target, setTarget] = useState<ServiceTarget>();
   const [health, setHealth] = useState<Health>('checking');
+  const [targetError, setTargetError] = useState('');
+  const [switching, setSwitching] = useState(false);
+  const llm = useMemo(() => api && target ? api.forTarget(target.id) : null, [api, target?.id]);
+
+  useEffect(() => {
+    void api?.getServiceTarget().then((restored) => {
+      setTarget(restored);
+      if (restored.needsToken) setPage('service');
+    }, () => setTargetError('Не удалось определить службу.'));
+  }, [api]);
+
+  useEffect(() => {
+    if (!api || !target) return;
+    let active = true;
+    let timer: number | undefined;
+    async function poll() {
+      const connected = await api?.getBackendHealth().catch(() => false);
+      if (!active) return;
+      setHealth(connected ? 'ready' : 'unavailable');
+      timer = window.setTimeout(poll, 2000);
+    }
+    void poll();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [api, target]);
+
+  async function select(input: ServiceInput) {
+    if (!api) return;
+    setSwitching(true);
+    try {
+      const updated = await api.selectService(input);
+      setHealth('checking');
+      setTarget(updated);
+      setPage('projects');
+    } catch (failure) {
+      setTarget(await api.getServiceTarget());
+      throw failure;
+    } finally {
+      setSwitching(false);
+    }
+  }
+
+  return <div className="shell">
+    <aside className="sidebar">
+      <div className="brand"><span className="brand-mark" aria-hidden="true">GH</span>Graph Harness</div>
+      <nav aria-label="Рабочая область">
+        <button type="button" disabled={switching} aria-current={page === 'roles' ? 'page' : undefined} onClick={() => setPage('roles')}>Агенты</button>
+        <button type="button" disabled={switching} aria-current={page === 'connections' ? 'page' : undefined} onClick={() => setPage('connections')}>Подключения</button>
+        <button type="button" disabled={switching} aria-current={page === 'projects' ? 'page' : undefined} onClick={() => setPage('projects')}>Проекты</button>
+        <button type="button" aria-current={page === 'service' ? 'page' : undefined} onClick={() => setPage('service')}>Служба</button>
+      </nav>
+      <div className="service-status">
+        {target && <p className="service-host">{target.label}{target.address && <span>{target.address}</span>}</p>}
+        <p className={`health ${health}`} role="status"><span className="dot" aria-hidden="true" />{healthText[health]}</p>
+      </div>
+    </aside>
+    <main>
+      {targetError && <p className="notice error" role="alert">{targetError}</p>}
+      {api && target && (
+        page === 'service' ? <ServiceSettings target={target} onSelect={select} /> :
+          page === 'projects' ? <Projects key={target.id} api={api} target={target} ready={health === 'ready'} /> :
+            llm && <ModelWorkspace key={target.id} api={llm} page={page} health={health} onOpenConnections={() => setPage('connections')} />
+      )}
+    </main>
+  </div>;
+}
+
+function ServiceSettings({ target, onSelect }: {
+  target: ServiceTarget;
+  onSelect: (input: ServiceInput) => Promise<void>;
+}) {
+  const [label, setLabel] = useState(target.mode === 'remote' ? target.label : '');
+  const [address, setAddress] = useState(target.address);
+  const [token, setToken] = useState('');
+  const [mode, setMode] = useState(target.mode);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    setPending(true);
+    setError('');
+    try {
+      await onSelect(mode === 'local' ? { mode } : { mode, label, address: address.trim(), token });
+      setToken('');
+    } catch (failure) {
+      setError(errorMessage(failure, 'Не удалось выбрать службу.'));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <>
+    <header className="page-heading"><h1>Служба</h1></header>
+    <form className="surface service-form" onSubmit={(event) => void submit(event)}>
+      <label htmlFor="service-mode">Место запуска</label>
+      <select id="service-mode" value={mode} onChange={(event) => setMode(event.target.value === 'remote' ? 'remote' : 'local')}>
+        <option value="local">Этот компьютер</option>
+        <option value="remote">Другой хост через SSH</option>
+      </select>
+      {mode === 'remote' && <>
+        <label htmlFor="service-label">Имя хоста</label>
+        <input id="service-label" required maxLength={100} value={label} onChange={(event) => setLabel(event.target.value)} />
+        <label htmlFor="service-address">Локальный адрес открытого SSH-туннеля</label>
+        <input id="service-address" required placeholder="127.0.0.1:17342" value={address} onChange={(event) => setAddress(event.target.value)} />
+        <label htmlFor="service-token">Токен API службы</label>
+        <input id="service-token" required type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
+      </>}
+      <button className="primary" type="submit" disabled={pending}>{pending ? 'Подключение…' : 'Подключиться'}</button>
+      {error && <p className="notice error" role="alert">{error}</p>}
+    </form>
+  </>;
+}
+
+function ModelWorkspace({ api, page, health, onOpenConnections }: {
+  api: LlmOperations; page: 'roles' | 'connections'; health: Health; onOpenConnections: () => void;
+}) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsError, setSettingsError] = useState('');
   const latestRead = useRef(0);
 
-  const checkHealth = useCallback(async () => {
-    const ready = await api?.getBackendHealth().catch(() => false);
-    setHealth(ready ? 'ready' : 'unavailable');
-  }, [api]);
-
   const refreshSettings = useCallback(async () => {
     const read = ++latestRead.current;
     try {
-      if (!api) throw new Error('Откройте Graph Harness в настольном приложении.');
       const next = await api.getLlmSettings();
       if (read !== latestRead.current) return;
       setSettings(next);
@@ -42,13 +156,12 @@ function App() {
   }, [api]);
 
   useEffect(() => {
-    void checkHealth();
-    void refreshSettings();
-  }, [checkHealth, refreshSettings]);
+    if (health === 'ready') void refreshSettings();
+  }, [health, page, refreshSettings]);
 
   const signInPending = settings?.oauth.status === 'PENDING';
   useEffect(() => {
-    if (!signInPending) return;
+    if (!signInPending || health !== 'ready') return;
     let stopped = false;
     let timer = window.setTimeout(poll, 1500);
 
@@ -61,12 +174,7 @@ function App() {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [refreshSettings, signInPending]);
-
-  function openPage(next: Page) {
-    setPage(next);
-    if (next !== page) void refreshSettings();
-  }
+  }, [health, refreshSettings, signInPending]);
 
   function updateRole(role: Role) {
     setSettings((current) => {
@@ -93,39 +201,27 @@ function App() {
     settings?.storagePersistent === false ? 'Защищённое хранилище недоступно. Подключения действуют до остановки службы.' : ''
   );
 
-  return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand"><span className="brand-mark" aria-hidden="true">GH</span>Graph Harness</div>
-        <nav aria-label="Рабочая область">
-          <button type="button" aria-current={page === 'roles' ? 'page' : undefined} onClick={() => openPage('roles')}>Агенты</button>
-          <button type="button" aria-current={page === 'connections' ? 'page' : undefined} onClick={() => openPage('connections')}>Подключения</button>
-        </nav>
-        <p className={`health ${health}`} role="status"><span className="dot" aria-hidden="true" />{healthText[health]}</p>
-      </aside>
-      <main>
-        <header className="page-heading">
-          <h1>{heading}</h1>
-          <p>{page === 'roles'
-            ? 'Выберите подключение и модель для каждого агента.'
-            : 'Подключите ChatGPT Plus или добавьте API-ключ OpenAI.'}</p>
-        </header>
-        {settingsError ? (
-          <div className="notice error">
-            <p role="alert">{settingsError}</p>
-            <button type="button" onClick={() => { void checkHealth(); void refreshSettings(); }}>Повторить</button>
-          </div>
-        ) : null}
-        {storageNotice ? <p className="notice warning">{storageNotice}</p> : null}
-        {!settings && !settingsError ? <p className="notice" role="status">Загрузка настроек…</p> : null}
-        {api && settings
-          ? page === 'roles'
-            ? <RolesPage api={api} settings={settings} onSave={updateRole} onDelete={removeRole} onOpenConnections={() => openPage('connections')} />
-            : <ConnectionsPage api={api} settings={settings} onChange={refreshSettings} />
-          : null}
-      </main>
-    </div>
-  );
+  return <>
+    <header className="page-heading">
+      <h1>{heading}</h1>
+      <p>{page === 'roles'
+        ? 'Выберите подключение и модель для каждого агента.'
+        : 'Подключите ChatGPT Plus или добавьте API-ключ OpenAI.'}</p>
+    </header>
+    {settingsError ? (
+      <div className="notice error">
+        <p role="alert">{settingsError}</p>
+        <button type="button" onClick={() => { void refreshSettings(); }}>Повторить</button>
+      </div>
+    ) : null}
+    {storageNotice ? <p className="notice warning">{storageNotice}</p> : null}
+    {health !== 'unavailable' && !settings && !settingsError ? <p className="notice" role="status">Загрузка настроек…</p> : null}
+    {health === 'ready' && settings
+      ? page === 'roles'
+        ? <RolesPage api={api} settings={settings} onSave={updateRole} onDelete={removeRole} onOpenConnections={onOpenConnections} />
+        : <ConnectionsPage api={api} settings={settings} onChange={refreshSettings} />
+      : null}
+  </>;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

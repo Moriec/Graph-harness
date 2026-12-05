@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { connectionName, errorMessage } from './llm';
-import type { Connection, Harness, Model, Reply, Role, Settings } from './llm';
+import type { Connection, LlmOperations, Model, Reply, Role, Settings } from './llm';
 
 interface RolesPageProps {
-  api: Harness;
+  api: LlmOperations;
   settings: Settings;
   onSave: (role: Role) => void;
   onDelete: (id: string) => void;
@@ -69,7 +69,7 @@ type Catalog = CatalogKey & (
   | { state: 'error'; message: string }
 );
 
-function useCatalog(api: Harness, connectionId: string | null) {
+function useCatalog(api: LlmOperations, connectionId: string | null) {
   const [attempt, setAttempt] = useState(0);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
 
@@ -93,7 +93,7 @@ function useCatalog(api: Harness, connectionId: string | null) {
 }
 
 interface RoleCardProps {
-  api: Harness;
+  api: LlmOperations;
   role: Role;
   isNew: boolean;
   connections: Connection[];

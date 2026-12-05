@@ -4,6 +4,8 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { connectLocalService } = require('./backend.cjs');
+const { createServiceRouter } = require('./service-router.cjs');
+const { servicePreference } = require('./service-preference.cjs');
 const { prepareLlmStorage } = require('./llm-storage.cjs');
 
 const rendererPath = join(__dirname, '..', 'dist', 'index.html');
@@ -24,28 +26,47 @@ async function createWindow(show = true) {
   return window;
 }
 
-function registerLlmHandlers(llm) {
+function registerHandlers(router) {
   function handle(channel, handler) {
     ipcMain.handle(channel, (event, ...args) => {
       const frame = event.senderFrame;
       if (!frame || frame !== event.sender.mainFrame || frame.url.split('#', 1)[0] !== rendererUrl) {
-        throw new Error('Настройки LLM доступны только в окне Graph Harness.');
+        throw new Error('Подключение к службе доступно только в окне Graph Harness.');
       }
       return handler(...args);
     });
   }
 
-  handle('llm:settings', llm.getLlmSettings);
-  handle('llm:add-openai-connection', llm.addOpenAiConnection);
-  handle('llm:remove-connection', llm.removeLlmConnection);
-  handle('llm:start-chatgpt-sign-in', llm.startChatGptSignIn);
-  handle('llm:cancel-chatgpt-sign-in', llm.cancelChatGptSignIn);
-  handle('llm:forget-chatgpt-registration', llm.forgetChatGptRegistration);
-  handle('llm:list-models', llm.listLlmModels);
-  handle('llm:save-role', llm.saveLlmRole);
-  handle('llm:delete-role', llm.deleteLlmRole);
-  handle('llm:respond-as-role', llm.respondAsLlmRole);
-  handle('llm:test-role', llm.testLlmRole);
+  handle('backend:health', router.health);
+  handle('backend:target', router.target);
+  handle('backend:select', router.select);
+  const llmHandlers = {
+    'llm:settings': 'getLlmSettings',
+    'llm:add-openai-connection': 'addOpenAiConnection',
+    'llm:remove-connection': 'removeLlmConnection',
+    'llm:start-chatgpt-sign-in': 'startChatGptSignIn',
+    'llm:cancel-chatgpt-sign-in': 'cancelChatGptSignIn',
+    'llm:forget-chatgpt-registration': 'forgetChatGptRegistration',
+    'llm:list-models': 'listLlmModels',
+    'llm:save-role': 'saveLlmRole',
+    'llm:delete-role': 'deleteLlmRole',
+    'llm:respond-as-role': 'respondAsLlmRole',
+    'llm:test-role': 'testLlmRole',
+  };
+  for (const [channel, method] of Object.entries(llmHandlers)) {
+    handle(channel, (targetId, ...args) => router.invokeLlm(targetId, method, ...args));
+  }
+  const kernelHandlers = {
+    'kernel:projects': 'listProjects',
+    'kernel:open': 'openProject',
+    'kernel:snapshot': 'snapshot',
+    'kernel:messages': 'messages',
+    'kernel:changes': 'changes',
+    'kernel:start-run': 'startRun',
+  };
+  for (const [channel, method] of Object.entries(kernelHandlers)) {
+    handle(channel, (targetId, ...args) => router.invokeKernel(targetId, method, ...args));
+  }
 }
 
 if (require('electron-squirrel-startup')) {
@@ -66,7 +87,7 @@ if (require('electron-squirrel-startup')) {
   }
 
   let backend;
-  if (smoke) app.on('will-quit', () => backend?.stopForSmoke());
+  if (smoke) app.on('will-quit', () => { void backend?.stopLocalForSmoke(); });
   app.on('second-instance', () => {
     const window = BrowserWindow.getAllWindows()[0];
     if (!window) return;
@@ -78,29 +99,30 @@ if (require('electron-squirrel-startup')) {
   });
 
   async function start() {
-    const storage = await prepareLlmStorage({ safeStorage, userDataPath: app.getPath('userData') });
-    backend = await connectLocalService({
-      packaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      userDataPath: app.getPath('userData'),
-      storage,
-      openExternal: (url) => shell.openExternal(url),
+    const userDataPath = app.getPath('userData');
+    const openExternal = (url) => shell.openExternal(url);
+    const preference = servicePreference(userDataPath);
+    backend = createServiceRouter({
+      openExternal,
+      initialTarget: await preference.read(),
+      saveTarget: preference.write,
+      local: async () => connectLocalService({
+        packaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        userDataPath,
+        storage: await prepareLlmStorage({ safeStorage, userDataPath }),
+        openExternal,
+      }),
     });
-    ipcMain.handle('backend:health', async () => {
-      try {
-        return (await backend.health()).status === 'ok';
-      } catch {
-        return false;
-      }
-    });
-    registerLlmHandlers(backend.llm);
+    registerHandlers(backend);
 
     const window = await createWindow(!smoke);
     if (smoke) {
       const healthy = await window.webContents.executeJavaScript('window.harness.getBackendHealth()');
       if (!healthy) throw new Error('Java backend is not ready');
       const llmReady = await window.webContents.executeJavaScript(`(async () => {
-        const api = window.harness;
+        const harness = window.harness;
+        const api = harness.forTarget((await harness.getServiceTarget()).id);
         const id = '8ddd7948-3558-49d5-80e2-62b5b2e8e0e7';
         const role = await api.saveLlmRole(id, {
           name: 'Smoke role', connectionId: null, model: null,
@@ -112,6 +134,7 @@ if (require('electron-squirrel-startup')) {
       })()`);
       if (!llmReady) throw new Error('LLM settings IPC did not round-trip a draft role');
       console.log('HARNESS_SMOKE_OK');
+      await backend.stopLocalForSmoke();
       window.close();
       app.quit();
       return;
@@ -124,7 +147,7 @@ if (require('electron-squirrel-startup')) {
 
   function fail(error) {
     console.error(error);
-    if (smoke) backend?.stopForSmoke();
+    if (smoke) void backend?.stopLocalForSmoke();
     app.exit(1);
   }
 

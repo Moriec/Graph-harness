@@ -4,6 +4,7 @@ const { closeSync, openSync } = require('node:fs');
 const { link, mkdir, readFile, unlink, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const { createKernelClient } = require('./kernel-client.cjs');
 const { createLlmGateway } = require('./llm-gateway.cjs');
 
 function javaCommand({ packaged, resourcesPath }) {
@@ -135,11 +136,13 @@ async function connectLocalService({ packaged, resourcesPath, userDataPath, stor
     void ready.catch(() => {});
   }
 
+  const resolvedEndpoint = async () => { await ready; return endpoint(); };
   return {
     startedPid,
+    kernel: createKernelClient({ endpoint: resolvedEndpoint, token }),
     stopForSmoke: () => child?.kill(),
     llm: createLlmGateway({
-      baseUrl: async () => { await ready; return endpoint(); },
+      baseUrl: resolvedEndpoint,
       token, openExternal, storageMessage: storage.message,
     }),
     async health() {
@@ -149,4 +152,4 @@ async function connectLocalService({ packaged, resourcesPath, userDataPath, stor
   };
 }
 
-module.exports = { connectLocalService };
+module.exports = { checkHealth, connectLocalService, proveIdentity };

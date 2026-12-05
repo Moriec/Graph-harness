@@ -403,3 +403,16 @@ main > .notice { margin-bottom: 12px; }
   .health { margin-top: 0; padding-top: 0; border: 0; }
   .field-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.service-status { margin-top: auto; }
+.service-status .health { margin-top: 6px; align-items: flex-start; }
+.service-status .dot { flex-shrink: 0; margin-top: 5px; }
+.service-host { font-weight: 600; overflow-wrap: anywhere; }
+.service-host span { display: block; color: var(--muted); font: 12px var(--mono); }
+
+.service-form, .project-details, .run-form { display: grid; gap: 10px; }
+.service-form { max-width: 32rem; }
+.service-form button, .run-form button { justify-self: start; }
+.project-list { display: grid; gap: 6px; margin-block: 12px; }
+.project-list button, .project-details button { overflow-wrap: anywhere; }
+.project-details li { overflow-wrap: anywhere; margin-block: 4px; }

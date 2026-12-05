@@ -1,3 +1,5 @@
+import type { KernelChanges, KernelMessage, KernelProject, KernelRun, KernelSnapshot } from './projects';
+
 export interface Connection {
   id: string;
   label: string;
@@ -32,8 +34,32 @@ export interface Reply {
   outputTokens: number | null;
 }
 
+export type ServiceInput =
+  | { mode: 'local' }
+  | { mode: 'remote'; label: string; address: string; token: string };
+
+export interface ServiceTarget {
+  mode: ServiceInput['mode'];
+  label: string;
+  address: string;
+  id: number;
+  needsToken?: boolean;
+}
+
 export interface Harness {
+  getServiceTarget(): Promise<ServiceTarget>;
+  selectService(input: ServiceInput): Promise<ServiceTarget>;
+  listKernelProjects(targetId: number): Promise<KernelProject[]>;
+  openKernelProject(targetId: number, directory: string): Promise<KernelProject>;
+  getKernelSnapshot(targetId: number, id: string): Promise<KernelSnapshot>;
+  getKernelChanges(targetId: number, id: string, cursor: string): Promise<KernelChanges>;
+  getKernelMessages(targetId: number, id: string, sessionId: string): Promise<KernelMessage[]>;
+  startKernelRun(targetId: number, id: string, commandId: string, goal: string): Promise<KernelRun>;
   getBackendHealth(): Promise<boolean>;
+  forTarget(targetId: number): LlmOperations;
+}
+
+export interface LlmOperations {
   getLlmSettings(): Promise<Settings>;
   addOpenAiConnection(input: { label: string; apiKey: string }): Promise<Connection>;
   removeLlmConnection(id: string): Promise<void>;
