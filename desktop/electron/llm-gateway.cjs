@@ -60,7 +60,7 @@ function createLlmGateway({ baseUrl, token, openExternal, storageMessage }) {
   async function request(method, path, body, timeout = 30_000) {
     let response;
     try {
-      const base = await baseUrl;
+      const base = await (typeof baseUrl === 'function' ? baseUrl() : baseUrl);
       const headers = { Authorization: `Bearer ${token}` };
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       response = await fetch(`${base}/api/v1/llm${path}`, {

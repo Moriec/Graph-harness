@@ -3,7 +3,7 @@ const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { startBackend } = require('./backend.cjs');
+const { connectLocalService } = require('./backend.cjs');
 const { prepareLlmStorage } = require('./llm-storage.cjs');
 
 const rendererPath = join(__dirname, '..', 'dist', 'index.html');
@@ -66,7 +66,7 @@ if (require('electron-squirrel-startup')) {
   }
 
   let backend;
-  app.on('will-quit', () => backend?.stop());
+  if (smoke) app.on('will-quit', () => backend?.stopForSmoke());
   app.on('second-instance', () => {
     const window = BrowserWindow.getAllWindows()[0];
     if (!window) return;
@@ -78,13 +78,12 @@ if (require('electron-squirrel-startup')) {
   });
 
   async function start() {
-    const userDataPath = app.getPath('userData');
-    const storage = await prepareLlmStorage({ safeStorage, userDataPath });
-    backend = startBackend({
+    const storage = await prepareLlmStorage({ safeStorage, userDataPath: app.getPath('userData') });
+    backend = await connectLocalService({
       packaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
+      userDataPath: app.getPath('userData'),
       storage,
-      kernelDbFile: join(userDataPath, 'kernel.sqlite'),
       openExternal: (url) => shell.openExternal(url),
     });
     ipcMain.handle('backend:health', async () => {
@@ -125,7 +124,7 @@ if (require('electron-squirrel-startup')) {
 
   function fail(error) {
     console.error(error);
-    backend?.stop();
+    if (smoke) backend?.stopForSmoke();
     app.exit(1);
   }
 

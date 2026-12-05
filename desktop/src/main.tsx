@@ -90,7 +90,7 @@ function App() {
 
   const heading = page === 'roles' ? 'Агенты' : 'Подключения';
   const storageNotice = settings?.storageMessage || (
-    settings?.storagePersistent === false ? 'Защищённое хранилище недоступно. Подключения действуют до выхода.' : ''
+    settings?.storagePersistent === false ? 'Защищённое хранилище недоступно. Подключения действуют до остановки службы.' : ''
   );
 
   return (
