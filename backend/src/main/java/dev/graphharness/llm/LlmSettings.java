@@ -33,7 +33,9 @@ final class LlmSettings {
         }
     }
 
-    private static final List<String> PLUS_MODELS = List.of("gpt-6.1-sol", "gpt-6-luna", "gpt-5.3-codex");
+    private static final List<String> PLUS_MODELS = List.of(
+        "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna"
+    );
 
     record Connection(String id, String label, Kind kind, boolean connected) { }
     record Role(UUID id, String name, String connectionId, String model) { }
