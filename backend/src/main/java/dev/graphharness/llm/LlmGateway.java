@@ -58,7 +58,9 @@ final class LlmGateway {
 
         var endpoint = route.endpoint();
         String alias = route.target().alias();
-        var first = client.complete(endpoint, alias, messages, tools, "required");
+        // Z.AI accepts only automatic tool selection.
+        boolean automaticToolChoice = route.target().kind() == LlmSettings.Kind.ZAI_API_KEY;
+        var first = client.complete(endpoint, alias, messages, tools, automaticToolChoice ? "auto" : "required");
         String callId = validateCall(first.message());
 
         String code = UUID.randomUUID().toString();
@@ -66,7 +68,7 @@ final class LlmGateway {
         messages.add(first.message());
         messages.addObject().put("role", "tool").put("tool_call_id", callId)
             .put("content", json.createObjectNode().put("code", code).toString());
-        var second = client.complete(endpoint, alias, messages, tools, "none");
+        var second = client.complete(endpoint, alias, messages, tools, automaticToolChoice ? null : "none");
         if (!code.equals(second.text().strip()) || !second.message().path("tool_calls").isEmpty()) {
             throw toolFailed();
         }

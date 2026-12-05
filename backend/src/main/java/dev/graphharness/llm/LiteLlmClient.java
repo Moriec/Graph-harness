@@ -36,6 +36,8 @@ final class LiteLlmClient {
         payload.set("messages", messages);
         if (tools != null) {
             payload.set("tools", tools);
+        }
+        if (toolChoice != null) {
             payload.put("tool_choice", toolChoice);
         }
         var request = request(endpoint, "chat/completions").timeout(INFERENCE_TIMEOUT)
