@@ -82,8 +82,8 @@ export function ConnectionsPage({ api, settings, onChange }: ConnectionsPageProp
             <button type="button" className="danger" disabled={busy}
               onClick={() => {
                 if (plus?.connected) {
-                  removeConnection(plus.id, 'Отключить ChatGPT Plus? Роли смогут продолжить после повторного входа.');
-                } else if (window.confirm('Забыть настройку ChatGPT? Роли, использующие Plus, потребуют нового подключения.')) {
+                  removeConnection(plus.id, 'Отключить ChatGPT Plus? Агенты смогут продолжить работу после повторного входа.');
+                } else if (window.confirm('Забыть настройку ChatGPT? Агентам, использующим Plus, понадобится новое подключение.')) {
                   void run(() => api.forgetChatGptRegistration(), 'Не удалось сбросить подключение ChatGPT.');
                 }
               }}>
@@ -107,7 +107,7 @@ export function ConnectionsPage({ api, settings, onChange }: ConnectionsPageProp
                   </span>
                 </div>
                 <button type="button" className="danger" disabled={busy}
-                  onClick={() => removeConnection(key.id, `Удалить ключ «${key.label}»? Роли, использующие этот ключ, потребуют нового подключения.`)}>
+                  onClick={() => removeConnection(key.id, `Удалить ключ «${key.label}»? Агентам, использующим этот ключ, понадобится новое подключение.`)}>
                   Удалить ключ
                 </button>
               </li>

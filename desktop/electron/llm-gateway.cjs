@@ -1,8 +1,8 @@
 const ERROR_MESSAGES = {
   invalid_input: 'Проверьте данные запроса и повторите попытку.',
   connection_not_found: 'Подключение не найдено.',
-  role_not_found: 'Роль не найдена.',
-  connection_required: 'Выберите подключение и модель для роли.',
+  role_not_found: 'Агент не найден.',
+  connection_required: 'Выберите подключение и модель для агента.',
   chatgpt_sign_in_required: 'Войдите в ChatGPT, чтобы использовать это подключение.',
   sign_in_pending: 'Вход через ChatGPT уже начат.',
   oauth_failed: 'Не удалось войти через ChatGPT. Попробуйте снова.',

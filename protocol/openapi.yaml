@@ -27,7 +27,7 @@ paths:
       operationId: getLlmSettings
       responses:
         '200':
-          description: Role assignments, connection status, and storage status
+          description: Agent model assignments, connection status, and storage status
           content:
             application/json:
               schema:
@@ -61,7 +61,7 @@ paths:
       operationId: removeLlmConnection
       responses:
         '204':
-          description: OpenAI key removed and affected roles cleared, or ChatGPT session signed out
+          description: OpenAI key removed and affected agents detached, or ChatGPT session signed out
         default:
           $ref: '#/components/responses/LlmProblem'
   /api/v1/llm/connections/{id}/models:
@@ -109,7 +109,7 @@ paths:
       operationId: forgetChatGptRegistration
       responses:
         '204':
-          description: Local account registration forgotten and associated roles cleared for reassignment
+          description: Local account registration forgotten and associated agents detached for reassignment
         default:
           $ref: '#/components/responses/LlmProblem'
   /api/v1/llm/roles/{id}:
@@ -125,7 +125,7 @@ paths:
               $ref: '#/components/schemas/LlmRoleInput'
       responses:
         '200':
-          description: Saved role
+          description: Saved agent
           content:
             application/json:
               schema:
@@ -136,7 +136,7 @@ paths:
       operationId: deleteLlmRole
       responses:
         '204':
-          description: Role deleted
+          description: Agent deleted
         default:
           $ref: '#/components/responses/LlmProblem'
   /api/v1/llm/roles/{id}/respond:
