@@ -2,6 +2,8 @@ package dev.graphharness.sandbox;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -16,6 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Bind the copy, grants and selected skill IDs from the current kernel session. */
 public final class WorkspaceTools {
     private static final String IMAGE = "public.ecr.aws/docker/library/python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e";
+    private static final int MAX_SKILL_BYTES = 24_000;
     private static final JsonMapper JSON = new JsonMapper();
     private final ContainerRunner runner;
     private final Path copy;
@@ -34,15 +37,42 @@ public final class WorkspaceTools {
     }
     public JsonNode read(String file) throws IOException, InterruptedException {
         var result = invoke("file_read", Map.of("path",file,"skills",skills));
-        result.path("skills").forEach(WorkspaceTools::validateSkill);
+        result.path("skills").forEach(skill -> validateSkill(skill.path("name").asString(""), skill.path("text").asString("")));
         return result;
     }
     public JsonNode edit(String file,String previous,String replacement) throws IOException, InterruptedException {
         return invoke("file_edit", Map.of("path",file,"before",previous,"after",replacement));
     }
 
-    private static void validateSkill(JsonNode skill) {
-        String text = skill.path("text").asString("").replace("\r\n","\n");
+    public static boolean hasProjectSkill(Path project, String name) {
+        if (!name.matches("[a-z0-9][a-z0-9-]{0,63}")) return false;
+        try {
+            Path root = project.toRealPath();
+            Path directory = root;
+            for (String segment : List.of(".agents", "skills", name)) {
+                directory = directory.resolve(segment);
+                if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || !directory.toRealPath().startsWith(root)) {
+                    return false;
+                }
+            }
+            Path file = directory.resolve("SKILL.md");
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || !file.toRealPath().startsWith(root)) {
+                return false;
+            }
+            try (var source = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+                byte[] bytes = source.readNBytes(MAX_SKILL_BYTES + 1);
+                if (bytes.length > MAX_SKILL_BYTES) return false;
+                String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+                validateSkill(name, text);
+                return true;
+            }
+        } catch (IOException | IllegalArgumentException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
+    private static void validateSkill(String name, String rawText) {
+        String text = rawText.replace("\r\n","\n");
         var header = java.util.regex.Pattern.compile("\\A---\\n(.*?)\\n---(?:\\n|\\z)",
                 java.util.regex.Pattern.DOTALL).matcher(text);
         if (!header.find()) throw new IllegalArgumentException("Missing SKILL.md front matter");
@@ -56,7 +86,7 @@ public final class WorkspaceTools {
         } catch (org.yaml.snakeyaml.error.YAMLException invalid) {
             throw new IllegalArgumentException("Invalid SKILL.md front matter");
         }
-        if (!(fields instanceof Map<?,?> metadata) || !skill.path("name").asString().equals(metadata.get("name"))
+        if (!(fields instanceof Map<?,?> metadata) || !name.equals(metadata.get("name"))
                 || !(metadata.get("description") instanceof String description) || description.isBlank()) {
             throw new IllegalArgumentException("Invalid SKILL.md name or description");
         }
