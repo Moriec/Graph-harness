@@ -31,6 +31,12 @@ final class KernelBoard {
     private static final JsonMapper JSON = new JsonMapper();
     private static final String OPEN = "open";
     private static final String ACCEPTED = "accepted";
+    private static final String VISIBLE_TASKS = """
+        SELECT CASE WHEN x.run_id IS NOT NULL AND t.status <> 'completed'
+            THEN json_set(t.content, '$.status', 'stopped') ELSE t.content END
+        FROM board_tasks t LEFT JOIN stopped_runs x ON x.project_id = t.project_id AND x.run_id = t.run_id
+        WHERE t.project_id = ?
+        """;
     private final KernelStore store;
     private volatile boolean initialized;
 
@@ -42,7 +48,7 @@ final class KernelBoard {
         initialize();
         return store.database().read(connection -> {
             project(connection, projectId);
-            var tasks = list(connection, "SELECT content FROM board_tasks WHERE project_id = ? ORDER BY sequence",
+            var tasks = list(connection, VISIBLE_TASKS + " ORDER BY t.sequence",
                 row -> JSON.readValue(row.getString(1), Task.class), projectId);
             long position = one(connection, "SELECT COALESCE(MAX(sequence), 0) FROM events WHERE project_id = ?",
                 row -> row.getLong(1), projectId);
@@ -55,6 +61,7 @@ final class KernelBoard {
         return store.command(projectId, input.commandId(), "open_task", new ScopedRequest(runId, input), Task.class,
             (connection, project) -> {
                 run(connection, projectId, runId);
+                BoardSessions.requireRunning(connection, projectId, runId);
                 var author = session(connection, projectId, input.authorSessionId());
                 if (!Objects.equals(author.runId(), runId)) {
                     throw KernelProblem.missing("Session");
@@ -75,6 +82,7 @@ final class KernelBoard {
         return store.command(projectId, commandId, "claim_task", new ScopedRequest(taskId, agentId), Task.class,
             (connection, project) -> {
                 var current = task(connection, projectId, taskId);
+                BoardSessions.requireRunning(connection, projectId, current.runId());
                 Graph currentGraph = KernelStore.graphForRun(connection, projectId, current.runId());
                 var agent = GraphPermissions.agent(currentGraph, agentId);
                 boolean transfer = ACCEPTED.equals(current.status()) && agentId.equals(current.transferToAgentId());
@@ -170,6 +178,7 @@ final class KernelBoard {
             }
             var candidates = list(connection, """
                 SELECT content FROM board_tasks candidate WHERE project_id = ?
+                AND NOT EXISTS (SELECT 1 FROM stopped_runs x WHERE x.project_id = candidate.project_id AND x.run_id = candidate.run_id)
                 AND (
                     (status = 'open' AND (target_agent_id IS NULL OR target_agent_id = ?))
                     OR (status = 'accepted' AND transfer_to_agent_id = ?)
@@ -316,7 +325,7 @@ final class KernelBoard {
     }
 
     static Task task(Connection connection, String projectId, String taskId) throws SQLException {
-        var task = one(connection, "SELECT content FROM board_tasks WHERE project_id = ? AND id = ?",
+        var task = one(connection, VISIBLE_TASKS + " AND t.id = ?",
             row -> JSON.readValue(row.getString(1), Task.class), projectId, taskId);
         if (task == null) {
             throw KernelProblem.missing("Task");
@@ -338,7 +347,8 @@ final class KernelBoard {
 
     private static long occupied(Connection connection, String projectId, String agentId) throws SQLException {
         return one(connection, """
-            SELECT COUNT(*) FROM board_tasks WHERE project_id = ? AND assignee_agent_id = ? AND status = 'accepted'
+            SELECT COUNT(*) FROM board_tasks t WHERE project_id = ? AND assignee_agent_id = ? AND status = 'accepted'
+            AND NOT EXISTS (SELECT 1 FROM stopped_runs x WHERE x.project_id = t.project_id AND x.run_id = t.run_id)
             """, row -> row.getLong(1), projectId, agentId);
     }
 

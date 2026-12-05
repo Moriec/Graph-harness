@@ -23,6 +23,10 @@ class OwnerChannelTest {
     private KernelBoard board;
     private KernelRouting routing;
     private OwnerChannel channel;
+    private MemoryStore memory;
+    private CommandGate commands;
+    private int executions;
+    private AcceptanceStore acceptance;
 
     @BeforeEach
     void configure() {
@@ -30,7 +34,15 @@ class OwnerChannelTest {
         store = new KernelStore(db);
         board = new KernelBoard(store);
         routing = new KernelRouting(store, board);
-        channel = new OwnerChannel(store, routing, Clock.fixed(NOW, ZoneOffset.UTC));
+        var index = new MemoryEmbedder() {
+            public String model() { return "test-index"; }
+            public float[] embed(String text, boolean query) { return new float[]{1, 0}; }
+        };
+        memory = new MemoryStore(store, index);
+        commands = new CommandGate(store, (scope, operation, guard) -> { guard.run(); executions++; return "exit 0"; },
+            (context, policy, operation) -> new CommandGate.Verdict("owner", "Review required"));
+        acceptance = new AcceptanceStore(store);
+        channel = new OwnerChannel(store, routing, memory, acceptance, commands, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -100,7 +112,7 @@ class OwnerChannelTest {
 
         var reopenedStore = new KernelStore(db);
         var reopened = new OwnerChannel(reopenedStore, new KernelRouting(reopenedStore, new KernelBoard(reopenedStore)),
-            Clock.fixed(NOW.plusSeconds(120), ZoneOffset.UTC));
+            memory, acceptance, commands, Clock.fixed(NOW.plusSeconds(120), ZoneOffset.UTC));
         reopened.publishReminders();
         reopened.publishReminders();
         var outgoing = reopened.reserveDelivery();
@@ -109,6 +121,137 @@ class OwnerChannelTest {
         assertThat(reopened.reserveDelivery()).isNull();
         assertThat(reopened.reminders()).extracting(OwnerChannel.Reminder::status)
             .containsExactly("delivered", "cancelled");
+    }
+
+    @Test
+    void boundOwnerStopsOneTransferredRunAndItStaysStoppedAfterRestart() throws Exception {
+        var first = repository("first-stop");
+        var second = repository("other-stop");
+        bind();
+        channel.receive(message(11,100,101,"/project " + first + " First task"));
+        var task = board.snapshot(first).tasks().getFirst();
+        channel.sent(channel.reserveDelivery().id(),50);
+        channel.receive(message(12,100,101,"/stop " + second + " " + task.id()));
+        assertThat(channel.reserveDelivery().text()).doesNotContain("Запуск остановлен");
+        channel.receive(message(13,100,101,"/stop " + first + " " + task.id()));
+        assertThat(channel.reserveDelivery().text()).contains("Запуск остановлен",task.runId());
+        var reopened = new KernelStore(db);
+        var freshBoard = new KernelBoard(reopened);
+        assertThat(freshBoard.snapshot(first).tasks().getFirst().status()).isEqualTo("stopped");
+        assertThat(freshBoard.dispatch(first,"entry").taskId()).isNull();
+        assertThatThrownBy(() -> freshBoard.claim(first,task.id(),"late-claim","entry"))
+            .hasMessageContaining("stopped");
+    }
+
+    @Test
+    void telegramFindingUsesTheTransferredProjectAndReturnsTheSameSourceAsElectron() throws Exception {
+        String project = repository("memory"), other = repository("unrelated");
+        bind();
+        channel.receive(message(11, 100, 101, "/project " + project + " Review finding"));
+        var task = board.snapshot(project).tasks().getFirst();
+        channel.sent(channel.reserveDelivery().id(), 51);
+        String session = store.getRun(project, task.runId()).entrySessionId();
+        var message = store.appendMessage(project, session, new KernelModels.AppendMessage("origin", "user", "One submission"));
+        var proposal = memory.propose(project, session, new MemoryStore.Propose("prop", message.id(), "finding", "One submission", task.id()));
+        var found = memory.confirm(project, session, proposal.id(), true);
+        String suffix = " " + task.id() + " " + found.id();
+        channel.receive(message(12, 100, 101, "/finding " + other + suffix));
+        var rejected = channel.reserveDelivery();
+        assertThat(rejected.text()).doesNotContain(found.text(), found.sourceUrl());
+        channel.sent(rejected.id(), 52);
+        channel.receive(message(13, 100, 101, "/finding " + project + suffix));
+        var result = channel.reserveDelivery();
+        assertThat(result.text()).contains(found.text(), found.sourceUrl());
+        channel.sent(result.id(), 53);
+        channel.receive(message(13, 100, 101, "/finding " + project + suffix));
+        assertThat(channel.reserveDelivery()).isNull();
+        channel.receive(message(14, 100, 101, "/review " + project + " " + task.id()));
+        var review = channel.reserveDelivery();
+        assertThat(review.text()).contains("нет раунда");
+        channel.sent(review.id(), 54);
+        channel.receive(message(15, 100, 101, "/apply " + project + " " + task.id() + " 1 1 missing-round"));
+        var refused = channel.reserveDelivery();
+        assertThat(refused.text()).doesNotContain("Применение патча");
+        assertThat(acceptance.snapshot(project, task.runId()).application()).isNull();
+    }
+
+    @Test
+    void commandApprovalRequiresReplyToTheExactDisplayedActionInTheTransferredProject() throws Exception {
+        String project = repository("command"), other = repository("wrong-command");
+        var agent = new JsonMapper().createObjectNode().put("id", "entry").put("name", "Lead");
+        agent.putArray("permissions").add("run_command");
+        store.saveGraph(project, new KernelModels.SaveGraph("grant", 1L, "entry", List.of(agent), List.of()));
+        bind();
+        channel.receive(message(11, 100, 101, "/project " + project + " Review command"));
+        var task = board.snapshot(project).tasks().getFirst();
+        channel.sent(channel.reserveDelivery().id(), 51);
+        var run = store.getRun(project, task.runId());
+        var scope = new dev.graphharness.turn.TurnLoop.Scope(project, run.id(), "entry", run.entrySessionId(), task.id());
+        var context = new AgentCapability.Context(scope, store.snapshot(project).project(), run, agent);
+        var ticket = commands.submit(context, "call", new CommandGate.Operation("BASH", ".", "pwd"));
+        String args = " " + task.id() + " " + ticket.id();
+        channel.receive(message(12, 100, 101, "/command " + other + args));
+        var wrong = channel.reserveDelivery();
+        assertThat(wrong.text()).doesNotContain("pwd");
+        channel.sent(wrong.id(), 52);
+        channel.receive(message(13, 100, 101, "/command " + project + args));
+        var preview = channel.reserveDelivery();
+        assertThat(preview.text()).contains("pwd", ticket.id());
+        channel.sent(preview.id(), 53);
+        channel.receive(message(14, 100, 101, "/approve " + project + args));
+        var noReply = channel.reserveDelivery();
+        assertThat(noReply.text()).contains("Сначала откройте");
+        channel.sent(noReply.id(), 54);
+        assertThat(executions).isZero();
+        var approval = new OwnerChannel.Incoming(15, 100, 101, 53L, "/approve " + project + args, true);
+        channel.receive(approval);
+        channel.receive(approval);
+        assertThat(executions).isOne();
+        assertThat(commands.forOwner(project, ticket.id()).state()).isEqualTo("done");
+    }
+
+    @Test
+    void telegramOnlyAppliesTheReviewedVersionInItsOwnProject() throws Exception {
+        String project = repository("patch"), other = repository("other-patch");
+        var json = new JsonMapper();
+        var first = json.createObjectNode().put("id", "entry").put("name", "Writer");
+        var second = json.createObjectNode().put("id", "reader").put("name", "Reviewer");
+        first.putArray("permissions").add("vote");
+        second.putArray("permissions").add("vote");
+        store.saveGraph(project, new KernelModels.SaveGraph("reviewers", 1L, "entry", List.of(first, second), List.of()));
+        bind();
+        channel.receive(message(11, 100, 101, "/project " + project + " Review patch"));
+        var task = board.snapshot(project).tasks().getFirst();
+        channel.sent(channel.reserveDelivery().id(), 51);
+        var run = store.getRun(project, task.runId());
+        var directory = directories.resolve("patch");
+        String branch = Files.readString(directory.resolve(".git/HEAD")).strip().substring("ref: ".length());
+        acceptance.setCriteria(project, run.id(), new AcceptanceModels.SetCriteria("criteria", 0L,
+            List.of(new AcceptanceModels.Criterion("read", "Readable", "Test"))));
+        String diff = "diff --git a/note.txt b/note.txt\nnew file mode 100644\n--- /dev/null\n+++ b/note.txt\n@@ -0,0 +1 @@\n+Reviewed\n";
+        acceptance.publishPatch(project, run.id(), new AcceptanceModels.PublishPatch("publish", 0L,
+            run.gitBase(), branch, diff, null, List.of("entry")));
+        var pair = new AcceptanceModels.Pair(1,1);
+        acceptance.recordReport(project, run.id(), new AcceptanceModels.RecordReport("passed", pair, "read", "read-test", "passed", "Verified", "log"));
+        var round = acceptance.openRound(project, run.id(), new AcceptanceModels.OpenRound("round", pair, List.of("entry", "reader"), null));
+        for (var reviewer : round.reviewers()) {
+            acceptance.vote(project, run.id(), round.id(), new AcceptanceModels.CastVote("vote-" + reviewer.agentId(), reviewer.sessionId(), "approve", "Verified"));
+        }
+        String versions = " " + task.id() + " 1 1 " + round.id();
+        channel.receive(message(12, 100, 101, "/review " + project + " " + task.id()));
+        var preview = channel.reserveDelivery();
+        assertThat(preview.text()).contains("/apply " + project + versions);
+        channel.sent(preview.id(), 52);
+        channel.receive(message(13, 100, 101, "/apply " + other + versions));
+        var wrong = channel.reserveDelivery();
+        assertThat(wrong.text()).doesNotContain("applied");
+        channel.sent(wrong.id(), 53);
+        assertThat(directory.resolve("note.txt")).doesNotExist();
+        var approve = message(14, 100, 101, "/apply " + project + versions);
+        channel.receive(approve);
+        channel.receive(approve);
+        assertThat(channel.reserveDelivery().text()).contains("applied");
+        assertThat(Files.readString(directory.resolve("note.txt"))).isEqualTo("Reviewed\n");
     }
 
     private void bind() {

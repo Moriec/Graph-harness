@@ -20,10 +20,11 @@ const statuses = {
   open: 'В очереди',
   accepted: 'В работе',
   completed: 'Завершено',
+  stopped: 'Остановлено',
 } as const;
 
 export function waitingReason(task: KernelTask, tasks: KernelTask[]) {
-  if (task.status === 'completed') return '';
+  if (task.status === 'completed' || task.status === 'stopped') return '';
   if (task.transferToAgentId) return 'Ожидает принятия передачи';
   const unmet = task.dependencies.filter((id) => !tasks.some((entry) => entry.id === id && entry.status === 'completed'));
   if (unmet.length) return `Ожидает ${unmet.length} зависимостей`;
@@ -97,7 +98,7 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
       </div>
     </form>}
     <div className="board-columns">
-      {(Object.keys(statuses) as (keyof typeof statuses)[]).map((status) =>
+      {(Object.keys(statuses) as (keyof typeof statuses)[]).filter(status => status !== 'stopped' || tasks.some(item => item.status === status)).map((status) =>
         <section key={status} className="board-column" aria-label={statuses[status]}>
           <h3>{statuses[status]}</h3>
           <ul>{tasks.filter((item) => item.status === status).map((item) => <li key={item.id}>
