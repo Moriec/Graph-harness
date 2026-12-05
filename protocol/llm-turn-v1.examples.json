@@ -1,0 +1,82 @@
+{
+  "budgetPolicies": [
+    {"projectId":"shop","runId":null,"expectedVersion":0,"tokenLimit":null,"moneyLimit":null},
+    {"projectId":"shop","runId":"form-run","expectedVersion":0,"tokenLimit":2000,"moneyLimit":null}
+  ],
+  "steps": [
+    {
+      "request": {
+        "requestId": "27e3972a-a58a-493c-8d15-9c4a0b7fad30",
+        "scope": {"projectId":"shop","runId":"form-run","agentId":"developer","sessionId":"form-session","taskId":"check-peers"},
+        "route": {"connectionId":"test-connection","model":"test-model","effort":"low"},
+        "messages": [
+          {"role":"system","text":"Ты работаешь над формой в проекте shop."},
+          {"role":"user","text":"Кому можно передать проверку формы?"}
+        ],
+        "tools": [
+          {"name":"list_peers","description":"Доступные соседи текущей вершины","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
+        ],
+        "maxOutputTokens": 256,
+        "deadline": "2030-01-01T10:01:00Z"
+      },
+      "reply": {
+        "requestId": "27e3972a-a58a-493c-8d15-9c4a0b7fad30",
+        "message": {
+          "role":"assistant","text":"",
+          "toolCalls":[{"callId":"call-1","name":"list_peers","arguments":{}}],
+          "continuationRef":"opaque-example-1"
+        },
+        "telemetry": {
+          "model":"test-model","providerRequestId":"test-physical-1",
+          "usage":{"inputTokens":100,"cachedInputTokens":20,"outputTokens":12},
+          "quotas":[{"scope":"test-connection","window":"minute","unit":"requests","remaining":9,"observedAt":"2030-01-01T10:00:02Z","resetsAt":"2030-01-01T10:01:00Z"}]
+        }
+      }
+    },
+    {
+      "request": {
+        "requestId": "26ca081c-8d5a-4a2d-b95d-1d70415fd646",
+        "scope": {"projectId":"shop","runId":"form-run","agentId":"developer","sessionId":"form-session","taskId":"check-peers"},
+        "route": {"connectionId":"test-connection","model":"test-model","effort":"low"},
+        "messages": [
+          {"role":"system","text":"Ты работаешь над формой в проекте shop."},
+          {"role":"user","text":"Кому можно передать проверку формы?"},
+          {"role":"assistant","text":"","toolCalls":[{"callId":"call-1","name":"list_peers","arguments":{}}],"continuationRef":"opaque-example-1"},
+          {"role":"tool","callId":"call-1","status":"ok","content":"[{\"agentId\":\"tester\",\"name\":\"Тестировщик\"}]"}
+        ],
+        "tools": [
+          {"name":"list_peers","description":"Доступные соседи текущей вершины","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
+        ],
+        "maxOutputTokens": 256,
+        "deadline": "2030-01-01T10:02:00Z"
+      },
+      "reply": {
+        "requestId":"26ca081c-8d5a-4a2d-b95d-1d70415fd646",
+        "message":{"role":"assistant","text":"Проверку формы можно передать тестировщику.","toolCalls":[]},
+        "telemetry":{"model":"test-model","providerRequestId":"test-physical-2","usage":{"inputTokens":140,"cachedInputTokens":null,"outputTokens":18},"quotas":[]}
+      }
+    }
+  ],
+  "errorExamples": [
+    {
+      "httpStatus": 409,
+      "body": {"requestId":"cde89568-1879-4c62-9fc9-dbc46e4fb9bc","code":"budget_policy_missing","message":"Для запуска не зарегистрированы лимиты.","dispatch":"not_sent","telemetry":{"model":null,"usage":{"inputTokens":null,"cachedInputTokens":null,"outputTokens":null},"quotas":[]}}
+    },
+    {
+      "httpStatus": 409,
+      "body": {"requestId":"cb631360-1f3a-43c6-bc7f-5521318bb458","code":"budget_unverifiable","message":"Сумму резервирования нельзя определить.","dispatch":"not_sent","telemetry":{"model":null,"usage":{"inputTokens":null,"cachedInputTokens":null,"outputTokens":null},"quotas":[]}}
+    },
+    {
+      "httpStatus": 429,
+      "body": {"requestId":"424b7bb1-89ea-41ee-8cca-14cc6093354e","code":"budget_exhausted","message":"Достигнут бюджет запуска.","dispatch":"not_sent","telemetry":{"model":null,"usage":{"inputTokens":null,"cachedInputTokens":null,"outputTokens":null},"quotas":[]}}
+    },
+    {
+      "httpStatus": 504,
+      "body": {"requestId":"f5030c49-6d3e-4128-aaab-c02dd652e684","code":"deadline_exceeded","message":"Ответ к сроку не получен.","dispatch":"unknown","telemetry":{"model":null,"usage":{"inputTokens":null,"cachedInputTokens":null,"outputTokens":null},"quotas":[]}}
+    },
+    {
+      "httpStatus": 409,
+      "body": {"requestId":"f21eef3c-56f2-4c8b-abae-2b18ad278959","code":"continuation_unavailable","message":"Контекст ответа недоступен для этой сессии и маршрута.","dispatch":"not_sent","telemetry":{"model":null,"usage":{"inputTokens":null,"cachedInputTokens":null,"outputTokens":null},"quotas":[]}}
+    }
+  ]
+}
