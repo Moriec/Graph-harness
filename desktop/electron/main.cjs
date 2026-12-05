@@ -37,6 +37,8 @@ function registerLlmHandlers(llm) {
 
   handle('llm:settings', llm.getLlmSettings);
   handle('llm:add-openai-connection', llm.addOpenAiConnection);
+  handle('llm:add-api-key-connection', llm.addApiKeyConnection);
+  handle('llm:open-chatgpt-device-page', llm.openChatGptDevicePage);
   handle('llm:remove-connection', llm.removeLlmConnection);
   handle('llm:start-chatgpt-sign-in', llm.startChatGptSignIn);
   handle('llm:cancel-chatgpt-sign-in', llm.cancelChatGptSignIn);

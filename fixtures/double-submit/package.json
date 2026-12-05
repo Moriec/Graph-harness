@@ -1,0 +1,11 @@
+{
+  "name": "graph-harness-double-submit-fixture",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.62.0"
+  }
+}

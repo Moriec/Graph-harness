@@ -11,13 +11,25 @@ function startBackend({ packaged, resourcesPath, storage, kernelDbFile, openExte
   const jar = packaged
     ? join(resourcesPath, 'harness-backend.jar')
     : join(__dirname, '..', '..', 'backend', 'target', 'harness-backend.jar');
+  const llmRuntime = packaged
+    ? join(resourcesPath, 'llm-runtime')
+    : join(__dirname, '..', '.bundle', 'llm-runtime');
+  const python = process.platform === 'win32'
+    ? join(llmRuntime, 'python.exe')
+    : join(llmRuntime, 'bin', 'python3');
   const token = randomBytes(32).toString('base64url');
   const env = { ...process.env };
-  const privateNames = ['HARNESS_API_TOKEN', 'HARNESS_LLM_STORAGE_KEY', 'HARNESS_LLM_STORAGE_FILE', 'HARNESS_KERNEL_DB_FILE'];
+  const appVariables = {
+    HARNESS_API_TOKEN: token,
+    HARNESS_KERNEL_DB_FILE: kernelDbFile,
+    HARNESS_LITELLM_PYTHON: python,
+    HARNESS_LITELLM_BRIDGE: join(llmRuntime, 'bridge.py'),
+  };
+  const privateNames = [...Object.keys(appVariables), 'HARNESS_LLM_STORAGE_KEY', 'HARNESS_LLM_STORAGE_FILE'];
   for (const name of Object.keys(env)) {
     if (privateNames.includes(name.toUpperCase())) delete env[name];
   }
-  Object.assign(env, storage.env, { HARNESS_API_TOKEN: token, HARNESS_KERNEL_DB_FILE: kernelDbFile });
+  Object.assign(env, storage.env, appVariables);
 
   const child = spawn(java, ['--enable-native-access=ALL-UNNAMED', '-jar', jar], {
     env,

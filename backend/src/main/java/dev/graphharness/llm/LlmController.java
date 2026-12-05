@@ -1,6 +1,5 @@
 package dev.graphharness.llm;
 
-import java.net.URI;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -32,13 +31,19 @@ final class LlmController {
     record ApiKeyInput(String label, String apiKey) {
         @Override
         public String toString() {
-            return "OpenAI connection input";
+            return "API key connection input";
+        }
+    }
+
+    record ProviderKeyInput(LlmSettings.Provider provider, String label, String apiKey) {
+        @Override
+        public String toString() {
+            return "API key connection input";
         }
     }
 
     record RoleInput(String name, String connectionId, String model) { }
     record Prompt(String prompt) { }
-    record Authorization(URI authorizationUrl) { }
     record Problem(String code, String message) { }
 
     @GetMapping("/settings")
@@ -49,7 +54,13 @@ final class LlmController {
     @PostMapping("/connections/openai")
     @ResponseStatus(HttpStatus.CREATED)
     LlmSettings.Connection addOpenAi(@RequestBody ApiKeyInput input) {
-        return settings.addApiKey(input.label(), input.apiKey());
+        return settings.addApiKey(input.label(), input.apiKey(), LlmSettings.Provider.OPENAI);
+    }
+
+    @PostMapping("/connections/api-key")
+    @ResponseStatus(HttpStatus.CREATED)
+    LlmSettings.Connection addProvider(@RequestBody ProviderKeyInput input) {
+        return settings.addApiKey(input.label(), input.apiKey(), input.provider());
     }
 
     @DeleteMapping("/connections/{id}")
@@ -59,8 +70,9 @@ final class LlmController {
     }
 
     @PostMapping("/chatgpt/sign-in")
-    Authorization startSignIn() {
-        return new Authorization(settings.startSignIn());
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void startSignIn() {
+        settings.startSignIn();
     }
 
     @DeleteMapping("/chatgpt/sign-in")
@@ -76,8 +88,8 @@ final class LlmController {
     }
 
     @GetMapping("/connections/{id}/models")
-    List<OpenAiResponses.Model> models(@PathVariable String id) {
-        return gateway.models(id);
+    List<LlmSettings.Model> models(@PathVariable String id) {
+        return settings.models(id);
     }
 
     @PutMapping("/roles/{id}")

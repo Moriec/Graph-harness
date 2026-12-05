@@ -14,9 +14,16 @@ const ERROR_MESSAGES = {
   openai_unavailable: 'OpenAI временно недоступен.',
   openai_rejected: 'OpenAI отклонил запрос.',
   openai_invalid_response: 'OpenAI вернул некорректный ответ.',
+  provider_auth_failed: 'Провайдер отклонил учётные данные подключения.',
+  provider_rate_limit: 'Достигнут лимит запросов для этого подключения.',
+  provider_unavailable: 'Провайдер временно недоступен.',
+  provider_rejected: 'Провайдер отклонил запрос.',
+  provider_invalid_response: 'Провайдер вернул некорректный ответ.',
+  litellm_runtime_missing: 'В этой сборке Harness отсутствует встроенный LiteLLM.',
+  litellm_unavailable: 'Служба LiteLLM временно недоступна.',
   inference_busy: 'Harness уже выполняет два запроса. Дождитесь завершения одного из них.',
   tool_check_failed: 'Модель не завершила проверку вызова функции.',
-  transport_error: 'Локальной службе не удалось подключиться к OpenAI.',
+  transport_error: 'Локальной службе не удалось подключиться к провайдеру.',
 };
 
 function publicFields(value, fields) {
@@ -43,17 +50,19 @@ function requestBody(input, requiredFields, nullableFields = []) {
   return publicFields(input, [...requiredFields, ...nullableFields]);
 }
 
-function authorizationUrl(value) {
-  try {
-    const url = new URL(value);
-    if (url.origin === 'https://auth.openai.com' && url.pathname === '/api/accounts/authorize'
-        && !url.username && !url.password && !url.href.includes('#')) {
-      return url.href;
-    }
-  } catch {
-    // Never include a malformed URL, which may contain the OAuth state, in an error.
-  }
-  throw new Error('ChatGPT вернул некорректный адрес авторизации.');
+const chatGptDeviceUrl = 'https://auth.openai.com/codex/device';
+const apiKeyProviders = new Set(['OPENAI', 'ANTHROPIC', 'GEMINI', 'ZAI']);
+
+function publicOAuth(oauth) {
+  const hasDeviceCode = oauth.status === 'PENDING'
+    && oauth.verificationUrl === chatGptDeviceUrl
+    && typeof oauth.userCode === 'string'
+    && /^[A-Za-z0-9-]{1,32}$/.test(oauth.userCode);
+  return {
+    ...publicFields(oauth, ['status', 'message']),
+    verificationUrl: hasDeviceCode ? chatGptDeviceUrl : null,
+    userCode: hasDeviceCode ? oauth.userCode : null,
+  };
 }
 
 function createLlmGateway({ baseUrl, token, openExternal, storageMessage }) {
@@ -88,7 +97,7 @@ function createLlmGateway({ baseUrl, token, openExternal, storageMessage }) {
     }
   }
 
-  // Keep cancellation ordered with browser launch, including cleanup after launch fails.
+  // Keep sign-in and cancellation requests ordered.
   let signInOperation = Promise.resolve();
   function queueSignIn(operation) {
     const result = signInOperation.then(operation);
@@ -103,7 +112,7 @@ function createLlmGateway({ baseUrl, token, openExternal, storageMessage }) {
       return {
         connections: settings.connections.map(publicConnection),
         roles: settings.roles.map(publicRole),
-        oauth: publicFields(settings.oauth, ['status', 'message']),
+        oauth: publicOAuth(settings.oauth),
         storagePersistent,
         storageMessage: storagePersistent ? null : storageMessage ?? settings.storageMessage ?? null,
       };
@@ -112,24 +121,25 @@ function createLlmGateway({ baseUrl, token, openExternal, storageMessage }) {
       return publicConnection(await request('POST', '/connections/openai',
         requestBody(input, ['label', 'apiKey'])));
     },
+    async addApiKeyConnection(input) {
+      const body = requestBody(input, ['provider', 'label', 'apiKey']);
+      if (!apiKeyProviders.has(body.provider)) throw new Error(ERROR_MESSAGES.invalid_input);
+      return publicConnection(await request('POST', '/connections/api-key', body));
+    },
     async removeLlmConnection(id) {
       await request('DELETE', `/connections/${pathId(id)}`);
     },
     startChatGptSignIn() {
       return queueSignIn(async () => {
-        const result = await request('POST', '/chatgpt/sign-in');
-        try {
-          const url = authorizationUrl(result?.authorizationUrl);
-          try {
-            await openExternal(url);
-          } catch {
-            throw new Error('Не удалось открыть браузер для входа через ChatGPT.');
-          }
-        } catch (error) {
-          await request('DELETE', '/chatgpt/sign-in').catch(() => {});
-          throw error;
-        }
+        await request('POST', '/chatgpt/sign-in');
       });
+    },
+    async openChatGptDevicePage() {
+      try {
+        await openExternal(chatGptDeviceUrl);
+      } catch {
+        throw new Error('Не удалось открыть браузер для входа через ChatGPT.');
+      }
     },
     cancelChatGptSignIn() {
       return queueSignIn(async () => {
@@ -154,10 +164,10 @@ function createLlmGateway({ baseUrl, token, openExternal, storageMessage }) {
     },
     async respondAsLlmRole(id, input) {
       return publicReply(await request('POST', `/roles/${pathId(id)}/respond`,
-        requestBody(input, ['prompt']), 150_000));
+        requestBody(input, ['prompt']), 195_000));
     },
     async testLlmRole(id) {
-      return publicReply(await request('POST', `/roles/${pathId(id)}/test`, undefined, 240_000));
+      return publicReply(await request('POST', `/roles/${pathId(id)}/test`, undefined, 285_000));
     },
   };
 }

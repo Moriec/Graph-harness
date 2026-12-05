@@ -108,7 +108,7 @@ function App() {
           <h1>{heading}</h1>
           <p>{page === 'roles'
             ? 'Выберите подключение и модель для каждого агента.'
-            : 'Подключите ChatGPT Plus или добавьте API-ключ OpenAI.'}</p>
+            : 'Подключите ChatGPT Plus или добавьте API-ключ провайдера.'}</p>
         </header>
         {settingsError ? (
           <div className="notice error">

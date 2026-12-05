@@ -14,7 +14,7 @@
   },
   "scripts": {
     "build": "tsc --noEmit && vite build --base ./",
-    "start": "npm run build && electron .",
+    "start": "npm run build && node scripts/prepare-llm-runtime.mjs && electron .",
     "package": "npm run build && node scripts/prepare-runtime.mjs && electron-forge package",
     "make": "electron-forge make --from-package",
     "smoke": "node scripts/smoke.mjs"
