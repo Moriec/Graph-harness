@@ -95,6 +95,15 @@ class ComparisonStoreTest {
     @Test
     void historicalAttemptsWithoutRecordedStateTimesStayUnknown() {
         var pair = comparisons.start(project.id(), input);
+        var traces = new TurnObservationStore(kernel);
+        var scope = new dev.graphharness.turn.TurnLoop.Scope(project.id(), pair.left().runId(),
+            pair.left().graph().entryAgentId(), pair.left().entrySessionId(), null);
+        var finished = traces.begin(scope, null);
+        traces.begin(scope, null);
+        kernel.database().write(c -> {
+            TurnObservationStore.finish(c, finished, "ok", 420);
+            return null;
+        });
         // Remove the baseline to reproduce an attempt created by a pre-timing kernel.
         kernel.database().write(c -> {
             KernelDatabase.execute(c, "DELETE FROM comparison_timing_runs WHERE project_id=? AND run_id=?",
@@ -104,6 +113,8 @@ class ComparisonStoreTest {
         var report = comparisons.report(project.id(), pair.id());
         assertThat(report.left().workMs()).isNull();
         assertThat(report.left().waitMs()).isNull();
+        assertThat(report.left().turnTiming()).isEqualTo(new TurnTiming(420L, 1, 2));
+        assertThat(report.right().turnTiming()).isNull();
         assertThat(report.right().workMs()).isZero();
         assertThat(report.right().waitMs()).isZero();
     }

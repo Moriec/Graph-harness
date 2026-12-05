@@ -2446,6 +2446,14 @@ components:
           format: int64
           minimum: 0
           description: Sum of session milliseconds in waiting state through the report or owner stop. Ready queue time is excluded. Null for attempts with no timing baseline.
+        turnTiming:
+          type: [object, 'null']
+          description: Available trace measurements when total session work time is unknown. The denominator counts recorded turn traces.
+          required: [durationMs, measuredTurns, tracedTurns]
+          properties:
+            durationMs: { type: integer, format: int64, minimum: 0 }
+            measuredTurns: { type: integer, minimum: 1 }
+            tracedTurns: { type: integer, minimum: 1 }
         costMicros: { type: [integer, 'null'], minimum: 0 }
     PresetComparisonUsage:
       type: object

@@ -178,6 +178,7 @@ export interface ComparisonResult {
   };
   workMs?: number | null;
   waitMs?: number | null;
+  turnTiming?: { durationMs: number; measuredTurns: number; tracedTurns: number } | null;
   costMicros: number | null;
 }
 export interface ComparisonReport {

@@ -76,6 +76,7 @@ function ComparisonSideReport({ title, result, side, criteria, currency, onOpenR
     <dl className="comparison-stats">
       <dt>Работа сессий</dt><dd>{duration(result.workMs)}</dd>
       <dt>Ожидание сессий</dt><dd>{duration(result.waitMs)}</dd>
+      {result.turnTiming && <><dt>Измеренные ходы</dt><dd>{duration(result.turnTiming.durationMs)} ({result.turnTiming.measuredTurns}/{result.turnTiming.tracedTurns} в трассе)</dd></>}
       <dt>Ходы через шлюз</dt><dd>{format.format(usage.gatewayTurns)}</dd>
       <dt>Модели</dt><dd>{usage.models.length ? usage.models.join(', ') : 'Нет данных'}</dd>
       <dt>Входные токены</dt><dd>{measured(usage.inputTokens, usage.measuredInput, usage.gatewayTurns)}</dd>
