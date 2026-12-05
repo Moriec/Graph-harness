@@ -1,8 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
+  renameSync, rmSync, statSync, unlinkSync, writeFileSync,
+} from 'node:fs';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -60,7 +63,7 @@ assertBundlePath(bundle);
 const runtime = join(bundle, 'llm-runtime');
 const pythonPath = process.platform === 'win32' ? 'python.exe' : join('bin', 'python3');
 const stamp = 'runtime.json';
-const manifest = JSON.stringify({ pythonVersion, pythonRelease, litellmVersion, precompiled: true, ...target });
+const manifest = JSON.stringify({ version: 2, pythonVersion, pythonRelease, litellmVersion, precompiled: true, ...target });
 const bridgeSource = join(desktop, 'litellm', 'bridge.py');
 const archiveName = ['cpython-' + pythonVersion + '%2B' + pythonRelease, target.python, 'install_only.tar.gz'].join('-');
 const archiveUrl = 'https://github.com/astral-sh/python-build-standalone/releases/download/' + pythonRelease + '/' + archiveName;
@@ -81,11 +84,11 @@ if (!isPrepared()) {
     for await (const chunk of createReadStream(archive)) hash.update(chunk);
     if (hash.digest('hex') !== target.sha256) throw new Error('Bundled CPython archive did not match its SHA-256 digest');
 
-    run('tar', ['-xzf', archive, '-C', stage]);
-    const extracted = join(stage, 'python');
-    const stagedRuntime = process.platform === 'win32' ? extracted : join(stage, 'runtime');
-    // Electron Packager copies extra resources without preserving relative symlink targets.
-    if (stagedRuntime !== extracted) cpSync(extracted, stagedRuntime, { recursive: true, dereference: true });
+    // A drive-letter colon in an archive path looks like a remote host to GNU tar.
+    run('tar', ['-xzf', basename(archive)], stage);
+    const stagedRuntime = join(stage, 'python');
+    // Electron Packager can turn relative links into paths outside the finished app.
+    materializeRuntimeLinks(stagedRuntime);
     const python = join(stagedRuntime, pythonPath);
     run(python, [
       '-I', '-B', '-m', 'pip', '--isolated', 'install', '--quiet', '--disable-pip-version-check',
@@ -130,9 +133,24 @@ if (!existsSync(bridge) || !readFileSync(bridge).equals(bridgeContents)) {
 
 function isPrepared() {
   const manifestPath = join(runtime, stamp);
-  return existsSync(join(runtime, pythonPath))
+  return lstatSync(join(runtime, pythonPath), { throwIfNoEntry: false })?.isFile()
     && existsSync(manifestPath)
     && readFileSync(manifestPath, 'utf8') === manifest;
+}
+
+function materializeRuntimeLinks(root) {
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isSymbolicLink()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const target = realpathSync(path);
+    const targetFromRoot = relative(root, target);
+    if (isAbsolute(targetFromRoot) || targetFromRoot === '..' || targetFromRoot.startsWith('..' + sep)
+        || !statSync(target).isFile()) {
+      throw new Error('Unexpected link in the bundled Python tree: ' + relative(root, path));
+    }
+    unlinkSync(path);
+    copyFileSync(target, path);
+  }
 }
 
 function assertBundlePath(path) {
@@ -144,8 +162,8 @@ function removeBundleDirectory(path) {
   rmSync(path, { recursive: true, force: true, maxRetries: 3 });
 }
 
-function run(command, args) {
-  const result = spawnSync(command, args, { stdio: 'inherit', windowsHide: true });
+function run(command, args, cwd) {
+  const result = spawnSync(command, args, { cwd, stdio: 'inherit', windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(command + ' exited with code ' + result.status);
 }

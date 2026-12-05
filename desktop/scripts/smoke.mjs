@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -40,6 +40,23 @@ async function smokeProxy() {
   const python = process.platform === 'win32' ? join(runtime, 'python.exe') : join(runtime, 'bin', 'python3');
   const tokenDirectory = join(profile, 'litellm');
   mkdirSync(tokenDirectory);
+  if (!lstatSync(python, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('Missing bundled Python executable: ' + python);
+  }
+  const probe = spawnSync(python, ['-I', '-B', '-X', 'utf8', '-c', 'import sys; print(sys.prefix)'], {
+    cwd: tokenDirectory,
+    encoding: 'utf8',
+    timeout: 10_000,
+    windowsHide: true,
+  });
+  if (probe.error) throw probe.error;
+  if (probe.status !== 0) {
+    throw new Error('Bundled Python failed to start: ' + probe.stderr.trim());
+  }
+  if (realpathSync(probe.stdout.trim()) !== realpathSync(runtime)) {
+    throw new Error('Bundled Python loaded its environment outside the package: ' + probe.stdout.trim());
+  }
+
   const masterKey = 'sk-harness-smoke';
   const alias = 'harness-smoke-model';
   const processUnderTest = spawn(python, ['-I', '-B', join(runtime, 'bridge.py'), 'proxy'], {
