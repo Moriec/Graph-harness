@@ -30,10 +30,15 @@ final class KernelDatabase {
             }
             write(connection -> {
                 int current = one(connection, "PRAGMA user_version", row -> row.getInt(1));
-                if (current == 0) {
-                    migrateV1(connection);
-                } else if (current != 1) {
+                if (current < 0 || current > 2) {
                     throw new SQLException("Unsupported kernel schema version: " + current);
+                }
+                if (current < 1) {
+                    migrate(connection, 1);
+                }
+                if (current < 2) {
+                    migrate(connection, 2);
+                    PresetLibrary.seed(connection);
                 }
                 return null;
             });
@@ -79,8 +84,8 @@ final class KernelDatabase {
         return DriverManager.getConnection(url, config.toProperties());
     }
 
-    private static void migrateV1(Connection connection) throws SQLException {
-        try (var resource = KernelDatabase.class.getResourceAsStream("/kernel/schema-v1.sql");
+    private static void migrate(Connection connection, int version) throws SQLException {
+        try (var resource = KernelDatabase.class.getResourceAsStream("/kernel/schema-v" + version + ".sql");
              var sql = connection.createStatement()) {
             if (resource == null) {
                 throw new SQLException("Kernel schema resource is missing");
@@ -91,7 +96,7 @@ final class KernelDatabase {
                     sql.execute(statement);
                 }
             }
-            sql.execute("PRAGMA user_version=1");
+            sql.execute("PRAGMA user_version=" + version);
         } catch (IOException exception) {
             throw new SQLException("Could not read the kernel schema", exception);
         }
