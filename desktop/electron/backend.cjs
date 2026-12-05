@@ -4,7 +4,7 @@ const { join } = require('node:path');
 const { createInterface } = require('node:readline');
 const { createLlmGateway } = require('./llm-gateway.cjs');
 
-function startBackend({ packaged, resourcesPath, storage, openExternal }) {
+function startBackend({ packaged, resourcesPath, storage, kernelDbFile, openExternal }) {
   const javaName = process.platform === 'win32' ? 'java.exe' : 'java';
   const javaHome = packaged ? join(resourcesPath, 'runtime') : process.env.JAVA_HOME;
   const java = javaHome ? join(javaHome, 'bin', javaName) : javaName;
@@ -21,6 +21,7 @@ function startBackend({ packaged, resourcesPath, storage, openExternal }) {
   const env = { ...process.env };
   const appVariables = {
     HARNESS_API_TOKEN: token,
+    HARNESS_KERNEL_DB_FILE: kernelDbFile,
     HARNESS_LITELLM_PYTHON: python,
     HARNESS_LITELLM_BRIDGE: join(llmRuntime, 'bridge.py'),
   };
@@ -30,7 +31,7 @@ function startBackend({ packaged, resourcesPath, storage, openExternal }) {
   }
   Object.assign(env, storage.env, appVariables);
 
-  const child = spawn(java, ['-jar', jar], {
+  const child = spawn(java, ['--enable-native-access=ALL-UNNAMED', '-jar', jar], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,

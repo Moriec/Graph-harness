@@ -1,0 +1,124 @@
+package dev.graphharness.kernel;
+
+import static dev.graphharness.kernel.KernelModels.*;
+
+import java.util.List;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+@RestController
+@RequestMapping("/api/v1/kernel")
+final class KernelController {
+    private final KernelStore store;
+    private final KernelEventStream streams;
+
+    KernelController(KernelStore store, KernelEventStream streams) {
+        this.store = store;
+        this.streams = streams;
+    }
+
+    @GetMapping("/projects")
+    List<Project> projects() {
+        return store.listProjects();
+    }
+
+    @PostMapping("/projects")
+    Project openProject(@RequestBody OpenProject request) {
+        return store.openProject(request.directory());
+    }
+
+    @PostMapping("/personal")
+    Project openPersonal() {
+        return store.openPersonal();
+    }
+
+    @GetMapping("/projects/{projectId}/snapshot")
+    Snapshot snapshot(@PathVariable String projectId) {
+        return store.snapshot(projectId);
+    }
+
+    @PutMapping("/projects/{projectId}/graph")
+    Graph saveGraph(@PathVariable String projectId, @RequestBody SaveGraph request) {
+        return store.saveGraph(projectId, request);
+    }
+
+    @PutMapping("/projects/{projectId}/layout/{agentId}")
+    AgentPosition savePosition(@PathVariable String projectId, @PathVariable String agentId,
+                               @RequestBody SavePosition request) {
+        return store.savePosition(projectId, agentId, request);
+    }
+
+    @PostMapping("/projects/{projectId}/runs")
+    @ResponseStatus(HttpStatus.CREATED)
+    Run startRun(@PathVariable String projectId, @RequestBody StartRun request) {
+        return store.startRun(projectId, request);
+    }
+
+    @GetMapping("/projects/{projectId}/runs/{runId}")
+    Run run(@PathVariable String projectId, @PathVariable String runId) {
+        return store.getRun(projectId, runId);
+    }
+
+    @PostMapping("/projects/{projectId}/runs/{runId}/sessions")
+    @ResponseStatus(HttpStatus.CREATED)
+    Session openRunSession(@PathVariable String projectId, @PathVariable String runId, @RequestBody OpenSession request) {
+        return store.openRunSession(projectId, runId, request);
+    }
+
+    @GetMapping("/projects/{projectId}/sessions/{sessionId}/messages")
+    List<Message> messages(@PathVariable String projectId, @PathVariable String sessionId) {
+        return store.messages(projectId, sessionId);
+    }
+
+    @PostMapping("/projects/{projectId}/sessions/{sessionId}/messages")
+    @ResponseStatus(HttpStatus.CREATED)
+    Message appendMessage(@PathVariable String projectId, @PathVariable String sessionId,
+                          @RequestBody AppendMessage request) {
+        return store.appendMessage(projectId, sessionId, request);
+    }
+
+    @GetMapping("/projects/{projectId}/events")
+    EventPage events(@PathVariable String projectId, @RequestParam(required = false) String after) {
+        return store.events(projectId, after);
+    }
+
+    @GetMapping(path = "/projects/{projectId}/events/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    ResponseEntity<SseEmitter> stream(@PathVariable String projectId, @RequestParam(required = false) String after,
+                                      @RequestHeader(name = "Last-Event-ID", required = false) String lastEventId) {
+        String cursor = lastEventId == null || lastEventId.isEmpty() ? after : lastEventId;
+        return ResponseEntity.ok().header("Cache-Control", "no-store")
+            .body(streams.open(projectId, cursor));
+    }
+
+    @ExceptionHandler(KernelProblem.class)
+    ResponseEntity<Problem> problem(KernelProblem failure) {
+        if (failure.getCause() != null) {
+            LoggerFactory.getLogger(KernelController.class).warn(failure.getMessage(), failure.getCause());
+        }
+        return ResponseEntity.status(failure.status).contentType(MediaType.APPLICATION_JSON)
+            .body(new Problem(failure.code, failure.getMessage()));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<Problem> invalidJson() {
+        return problem(KernelProblem.invalid("Request must contain valid JSON"));
+    }
+
+    private record OpenProject(String directory) {}
+    record Problem(String code, String message) {}
+}
