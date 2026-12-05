@@ -9,4 +9,5 @@ interface AgentCapability {
     record Context(Scope scope,KernelModels.Project project,KernelModels.Run run,JsonNode agent) {}
     List<Tool> tools(Context context);
     String execute(Context context,Call call);
+    default void afterTurn(String project,String session) {}
 }

@@ -25,6 +25,7 @@ final class SessionTurns {
     private final TurnJournal journal;
     private final Gateway gateway;
     private final TurnObservationStore observations;
+    private final ContextWindow window;
     private final List<AgentCapability> capabilities;
     private final ConcurrentHashMap<Key,AtomicBoolean> active = new ConcurrentHashMap<>();
     private final JsonMapper json = new JsonMapper();
@@ -34,6 +35,11 @@ final class SessionTurns {
     }
 
     SessionTurns(KernelStore store,Gateway gateway,List<AgentCapability> capabilities) {
+        this(store,gateway,capabilities,131072);
+    }
+
+    SessionTurns(KernelStore store,Gateway gateway,List<AgentCapability> capabilities,int contextBytes) {
+        this.window = new ContextWindow(contextBytes);
         this.capabilities = List.copyOf(capabilities);
         this.store = store;
         journal = new TurnJournal(store);
@@ -79,9 +85,18 @@ final class SessionTurns {
                         + String.join("\n",run.criteria()),null,null,null,null,null));
                 history.addAll(reservation.history());
                 var loop = new TurnLoop(request -> {
-                    checkRoute(scope,chosenRoute, key, reservation.leaseId(), "not_sent",Telemetry.unknown());
-                    var reply = gateway.complete(request);
-                    checkRoute(scope,chosenRoute, key, reservation.leaseId(), "sent", reply != null && reply.telemetry() != null
+                    var context = window.fit(request);
+                    if (context.request() != request) {
+                        store.database().write(c -> {
+                            KernelStore.appendEvent(c,project,"session.context_compacted",Map.of(
+                                "sessionId",sessionId,"requestId",request.requestId(),"originalMessages",request.messages().size(),
+                                "omittedMessages",context.omitted(),"requestBytes",context.bytes()));
+                            return null;
+                        });
+                    }
+                    checkRoute(scope,chosenRoute,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
+                    var reply = gateway.complete(context.request());
+                    checkRoute(scope,chosenRoute,key,reservation.leaseId(),"sent", reply != null && reply.telemetry() != null
                         ? reply.telemetry() : Telemetry.unknown());
                     return reply;
                 });
@@ -95,9 +110,18 @@ final class SessionTurns {
                 outcome = new Outcome(result.state(),"completed".equals(result.state()) ? delta.getLast().text() : null,
                         List.copyOf(trace));
             }
+        } catch (CapabilityUnavailable failure) {
+            outcome = new Outcome(failure.getMessage(),null,List.copyOf(trace));
         } catch (RuntimeException failure) {
             outcome = new Outcome("outcome_unknown",null,List.copyOf(trace));
         } finally {
+            for (var capability : capabilities) {
+                try { capability.afterTurn(project,sessionId); }
+                catch (RuntimeException failure) {
+                    System.getLogger(SessionTurns.class.getName()).log(System.Logger.Level.WARNING,
+                            "Session capability cleanup failed: {0}", capability.getClass().getSimpleName());
+                }
+            }
             active.remove(key,cancelled);
         }
         journal.finish(project,sessionId,input.commandId(),reservation.leaseId(),outcome,delta,observed,

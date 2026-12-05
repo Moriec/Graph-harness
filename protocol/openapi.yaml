@@ -5,6 +5,193 @@ info:
 security:
   - localToken: []
 paths:
+  /api/v1/kernel/projects/{projectId}/command-reviews:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' } ]
+    get:
+      operationId: listOwnerCommandReviews
+      summary: Read command review tickets for this project
+      responses:
+        '200':
+          description: Persisted review tickets
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/CommandReviewTicket' } }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/command-reviews/policy:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' } ]
+    get:
+      operationId: getOwnerCommandPolicy
+      responses:
+        '200':
+          description: Current versioned policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandReviewPolicy' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    put:
+      operationId: saveOwnerCommandPolicy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommandReviewPolicy' }
+      responses:
+        '200':
+          description: Saved policy with its new version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandReviewPolicy' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/command-reviews/{id}/decision:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: decideOwnerCommandReview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approve]
+              properties: { approve: { type: boolean } }
+      responses:
+        '200':
+          description: The resulting command ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandReviewTicket' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/turns/history:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
+    get:
+      operationId: getKernelSessionTurnHistory
+      summary: Read chronological full messages and paired tool calls for a session
+      responses:
+        '200':
+          description: Full persisted history, including messages omitted from compacted model requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [role]
+                  properties:
+                    role: { type: string }
+                    text: { type: string }
+                    continuationRef: { type: string }
+                    toolCalls:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          callId: { type: string }
+                          name: { type: string }
+                          arguments: { type: object }
+                    callId: { type: string }
+                    status: { type: string }
+                    content: { type: string }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
+    get:
+      operationId: findSessionMemory
+      summary: Search confirmed findings in the project scope derived from the session
+      parameters:
+        - { name: id, in: query, schema: { type: string } }
+        - { name: taskId, in: query, schema: { type: string } }
+        - { name: query, in: query, schema: { type: string, maxLength: 1000 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        '200':
+          description: Exact matches or ranked semantic matches with source URLs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [finding, score]
+                  properties:
+                    finding: { $ref: '#/components/schemas/MemoryFinding' }
+                    score: { type: [number, 'null'], minimum: -1, maximum: 1 }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/proposals:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
+    get:
+      operationId: listMemoryProposals
+      summary: Read the current session's proposals awaiting owner confirmation
+      responses:
+        '200': { description: Pending scoped proposals }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    post:
+      operationId: proposeSessionMemory
+      summary: Propose a sourced finding for owner confirmation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandId, messageId, kind, text]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                messageId: { type: string, format: uuid }
+                kind: { enum: [finding, artifact, decision] }
+                text: { type: string, maxLength: 4000 }
+                taskId: { type: string, format: uuid }
+      responses:
+        '200': { description: The sourced proposal }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/proposals/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { $ref: '#/components/parameters/KernelSessionId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getMemoryProposal
+      summary: Read the exact proposal before confirming it
+      responses:
+        '200': { description: The sourced proposal }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/proposals/{id}/confirm:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { $ref: '#/components/parameters/KernelSessionId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: confirmSessionMemory
+      summary: Persist a proposal after explicit owner confirmation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmed]
+              properties:
+                confirmed: { const: true }
+      responses:
+        '200':
+          description: Confirmed finding
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoryFinding' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/{id}/source:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { $ref: '#/components/parameters/KernelSessionId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getMemorySource
+      summary: Resolve the stored original message after checking finding visibility
+      responses:
+        '200': { description: Original message with its stored session and project IDs }
+        default: { $ref: '#/components/responses/KernelProblem' }
+
   /api/v1/kernel/personal/telegram:
     get:
       operationId: getTelegramBinding
@@ -1418,6 +1605,59 @@ components:
               code: { type: string }
               message: { type: string }
   schemas:
+    CommandReviewOperation:
+      type: object
+      required: [shell, cwd, script]
+      properties:
+        shell: { enum: [BASH, POWERSHELL] }
+        cwd: { type: string, minLength: 1, maxLength: 1024 }
+        script: { type: string, minLength: 1, maxLength: 8000 }
+    CommandReviewPolicy:
+      type: object
+      required: [version, allow, deny, reviewAuto, unknownRoute, shareWithReviewer, shareOutput]
+      properties:
+        version: { type: integer, minimum: 0 }
+        allow: { type: array, items: { $ref: '#/components/schemas/CommandReviewOperation' } }
+        deny: { type: array, items: { $ref: '#/components/schemas/CommandReviewOperation' } }
+        reviewAuto: { type: array, items: { $ref: '#/components/schemas/CommandReviewOperation' } }
+        unknownRoute: { enum: [owner, review] }
+        reviewerAgentId: { type: [string, 'null'] }
+        shareWithReviewer: { type: boolean }
+        shareOutput: { type: boolean }
+    CommandReviewTicket:
+      type: object
+      required: [id, scope, operation, graphRevision, policyVersion, state, reason]
+      properties:
+        id: { type: string, format: uuid }
+        scope:
+          type: object
+          required: [projectId, runId, agentId, sessionId]
+          properties:
+            projectId: { type: string }
+            runId: { type: string }
+            agentId: { type: string }
+            sessionId: { type: string }
+            taskId: { type: [string, 'null'] }
+        operation: { $ref: '#/components/schemas/CommandReviewOperation' }
+        graphRevision: { type: integer }
+        policyVersion: { type: integer }
+        state: { type: string }
+        reason: { type: string }
+        output: { type: [string, 'null'] }
+    MemoryFinding:
+      type: object
+      required: [id, seq, kind, text, sourceSessionId, sourceMessageId, confirmedAt, sourceUrl]
+      properties:
+        id: { type: string, format: uuid }
+        seq: { type: integer, minimum: 1 }
+        kind: { enum: [finding, artifact, decision] }
+        text: { type: string }
+        taskId: { type: [string, 'null'], format: uuid }
+        sourceSessionId: { type: string, format: uuid }
+        sourceMessageId: { type: string, format: uuid }
+        confirmedAt: { type: string, format: date-time }
+        sourceUrl: { type: string }
+
     OwnerTelegramStatus:
       type: object
       required: [bound]
