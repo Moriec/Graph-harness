@@ -52,10 +52,10 @@ def document(names):
     return {"path": "/".join(names), "text": text}
 
 
-def read_file(names, skills):
+def read_file(names, skills, scope_root):
     value = document(names)
     instructions = []
-    for depth in range(len(names)):
+    for depth in range(len(parts(scope_root)), len(names)):
         try:
             instructions.append(document(names[:depth] + ["AGENTS.md"]))
         except FileNotFoundError:
@@ -117,7 +117,7 @@ try:
     elif not path:
         raise ValueError("Expected a file path")
     elif operation == "file_read":
-        result = read_file(path, args["skills"])
+        result = read_file(path, args["skills"], args["scopeRoot"])
     elif operation == "file_edit":
         result = edit_file(path, args["before"], args["after"])
     else:
