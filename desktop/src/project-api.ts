@@ -61,7 +61,7 @@ export interface KernelTask {
   assigneeAgentId: string | null;
   sessionId: string | null;
   dependencies: string[];
-  status: 'open' | 'accepted' | 'completed';
+  status: 'open' | 'accepted' | 'completed' | 'stopped';
   transferToAgentId: string | null;
   result: string | null;
 }

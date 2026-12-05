@@ -2053,7 +2053,7 @@ components:
         runId: { type: string, format: uuid }
         taskId: { type: string, format: uuid }
         targetAgentId: { type: string }
-        status: { enum: [open, accepted, completed] }
+        status: { enum: [open, accepted, completed, stopped] }
         result: { type: [string, 'null'] }
     KernelWorkCommand:
       type: object
@@ -2129,7 +2129,7 @@ components:
         dependencies:
           type: array
           items: { type: string, format: uuid }
-        status: { enum: [open, accepted, completed] }
+        status: { enum: [open, accepted, completed, stopped] }
         assigneeAgentId: { type: [string, 'null'] }
         sessionId: { type: [string, 'null'], format: uuid }
         transferToAgentId: { type: [string, 'null'] }
