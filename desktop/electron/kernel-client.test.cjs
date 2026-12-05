@@ -22,6 +22,27 @@ async function fixture(t, handle) {
   });
 }
 
+test('previews exact personal calendar proposals and submits only the selected ID', async (t) => {
+  const draft = { id: '92edbf2c-e287-4f2e-8a91-a4b587abdcb0', summary: 'Personal test',
+    startsAt: '2026-12-07T08:30:00+03:00', endsAt: '2026-12-07T09:00:00+03:00', zone: 'Europe/Moscow' };
+  const path = '/api/v1/kernel/personal/calendar/proposals';
+  const client = await fixture(t, async (request, response) => {
+    if (request.method === 'GET') {
+      assert.equal(request.url, path);
+      response.end(JSON.stringify([draft]));
+    } else {
+      assert.equal(request.method, 'POST');
+      assert.equal(request.url, path + '/' + draft.id + '/confirm');
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      assert.equal(body, '');
+      response.end(JSON.stringify({ id: 'calendar-event', summary: draft.summary }));
+    }
+  });
+  assert.deepEqual(await client.calendarProposals(), [draft]);
+  assert.deepEqual(await client.confirmCalendarProposal(draft.id), { id: 'calendar-event', summary: draft.summary });
+});
+
 test('reads missed events from the exact cursor without changing the selected project', async (t) => {
   const cursor = `${projectId}:42`;
   const page = { nextCursor: `${projectId}:43`, events: [{ cursor: `${projectId}:43`, type: 'session.message' }] };

@@ -135,6 +135,10 @@ function createKernelClient({ endpoint, token }) {
       'POST', `${projectPath(id)}/sessions/${resourceId(sessionId)}/turns`, { commandId, text }, 100_000,
     ),
     openPersonal: () => request('POST', '/personal'),
+    calendarProposals: () => request('GET', '/personal/calendar/proposals'),
+    confirmCalendarProposal: (id) => request(
+      'POST', `/personal/calendar/proposals/${resourceId(id)}/confirm`, undefined, 60_000,
+    ),
     sessionWork: (id, sessionId) => request('GET', `${projectPath(id)}/sessions/${resourceId(sessionId)}/work`),
     board: (id) => request('GET', `${projectPath(id)}/board`),
     saveGraph: (id, graph) => request('PUT', `${projectPath(id)}/graph`, graph),

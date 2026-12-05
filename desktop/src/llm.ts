@@ -1,6 +1,6 @@
 import type { WorkDecisions } from './project-owner-api';
 import type { SessionWork } from './graph-activity';
-import type { CommandReview, MemoryFilter, MemoryHit, MemorySource } from './project-owner-api';
+import type { CalendarProposal, CommandReview, MemoryFilter, MemoryHit, MemorySource, OwnerCalendarEvent } from './project-owner-api';
 import type { RunCheck, RunTrace, UsageFilter, UsageSummary } from './observability-api';
 import type {
   ApplyPatch, ClaimTask, CompleteTask, ComparisonInput, ComparisonPlan, ComparisonReport, ComparisonSummary, CreatePreset, GraphChange, GraphLayout, KernelBoard, KernelChanges, KernelGraph,
@@ -113,6 +113,8 @@ export interface Harness {
   applyKernelPatch(targetId: number, id: string, runId: string, body: ApplyPatch): Promise<{ state: string; message?: string }>;
   executeKernelTurn(targetId: number, id: string, sessionId: string, commandId: string, text: string): Promise<{ state: string }>;
   openKernelPersonal(targetId: number): Promise<KernelProject>;
+  getCalendarProposals(targetId: number): Promise<CalendarProposal[]>;
+  confirmCalendarProposal(targetId: number, id: string): Promise<OwnerCalendarEvent>;
   getSessionWork(targetId: number, id: string, sessionId: string): Promise<SessionWork>;
   getKernelBoard(targetId: number, id: string): Promise<KernelBoard>;
   saveKernelGraph(targetId: number, id: string, graph: GraphChange): Promise<KernelGraph>;

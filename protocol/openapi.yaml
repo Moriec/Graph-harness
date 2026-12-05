@@ -407,6 +407,40 @@ paths:
                 $ref: '#/components/schemas/OwnerCalendarEvent'
         default:
           $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/calendar/proposals:
+    get:
+      operationId: listOwnerCalendarProposals
+      summary: Read exact event proposals awaiting owner confirmation
+      responses:
+        '200':
+          description: Recent pending personal calendar proposals
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OwnerCalendarProposal' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/personal/calendar/proposals/{proposalId}/confirm:
+    post:
+      operationId: confirmOwnerCalendarProposal
+      summary: Confirm one immutable proposal as the authenticated owner
+      parameters:
+        - name: proposalId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The event created from the proposal or its previously recorded result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerCalendarEvent' }
+        '409':
+          description: The proposal expired, its authorization changed, or its slot is unavailable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KernelProblem' }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance:
     parameters:
       - $ref: '#/components/parameters/KernelProjectId'
@@ -1836,6 +1870,17 @@ components:
         startsAt: { type: string, format: date-time }
         endsAt: { type: string, format: date-time }
         zone: { type: string }
+    OwnerCalendarProposal:
+      type: object
+      required: [id, summary, startsAt, endsAt, zone, expiresAt, state]
+      properties:
+        id: { type: string, format: uuid }
+        summary: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        zone: { type: string }
+        expiresAt: { type: string, format: date-time }
+        state: { const: waiting_for_owner }
     OwnerCalendarEventInput:
       allOf:
         - $ref: '#/components/schemas/KernelWorkCommand'

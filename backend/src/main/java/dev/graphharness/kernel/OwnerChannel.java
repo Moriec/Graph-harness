@@ -11,6 +11,7 @@ import dev.graphharness.kernel.KernelModels.AppendMessage;
 import dev.graphharness.kernel.KernelModels.Project;
 import dev.graphharness.kernel.KernelRouting.Transfer;
 import dev.graphharness.kernel.KernelRouting.TransferInput;
+import dev.graphharness.turn.TurnLoop.Scope;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -338,11 +339,18 @@ final class OwnerChannel {
     }
 
     Reminder remind(NewReminder input) {
+        return remind(input, null);
+    }
+
+    Reminder remind(NewReminder input, Scope scope) {
         initialize();
         requireText(input.text(), "Reminder text is required");
         var personal = store.openPersonal();
         return store.command(personal.id(), input.commandId(), "create_reminder", input, Reminder.class,
             (connection, project) -> {
+                if (scope != null) {
+                    PersonalTools.requireGrant(connection, project, scope, PersonalTools.REMINDERS);
+                }
                 var owner = owner(connection);
                 if (owner == null) {
                     throw KernelProblem.conflict("telegram_not_bound", "Bind Telegram before scheduling a reminder");
@@ -364,9 +372,16 @@ final class OwnerChannel {
     }
 
     Reminder cancelReminder(String id, String commandId) {
+        return cancelReminder(id, commandId, null);
+    }
+
+    Reminder cancelReminder(String id, String commandId, Scope scope) {
         initialize();
         var personal = store.openPersonal();
         return store.command(personal.id(), commandId, "cancel_reminder", id, Reminder.class, (connection, project) -> {
+            if (scope != null) {
+                PersonalTools.requireGrant(connection, project, scope, PersonalTools.REMINDERS);
+            }
             var existing = one(connection, """
                 SELECT id, text, local_time, zone, due_at, status FROM owner_reminders WHERE id = ? AND project_id = ?
                 """, OwnerChannel::readReminder, id, personal.id());

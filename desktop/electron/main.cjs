@@ -92,6 +92,8 @@ function registerHandlers(router) {
     'kernel:apply-patch': 'applyPatch',
     'kernel:execute-turn': 'executeTurn',
     'kernel:personal': 'openPersonal',
+    'kernel:calendar-proposals': 'calendarProposals',
+    'kernel:confirm-calendar-proposal': 'confirmCalendarProposal',
     'kernel:session-work': 'sessionWork',
     'kernel:board': 'board',
     'kernel:save-graph': 'saveGraph',

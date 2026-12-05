@@ -19,12 +19,14 @@ import org.springframework.web.bind.annotation.RestController;
 final class OwnerChannelController {
     private final OwnerChannel channel;
     private final OwnerCalendar calendar;
+    private final CalendarDrafts drafts;
     private final ScheduleLookup schedule;
 
-    OwnerChannelController(OwnerChannel channel, OwnerCalendar calendar, ScheduleLookup schedule) {
+    OwnerChannelController(OwnerChannel channel, OwnerCalendar calendar, ScheduleLookup schedule, CalendarDrafts drafts) {
         this.channel = channel;
         this.calendar = calendar;
         this.schedule = schedule;
+        this.drafts = drafts;
     }
 
     @PostMapping("/telegram/bind")
@@ -75,6 +77,16 @@ final class OwnerChannelController {
     @ResponseStatus(HttpStatus.CREATED)
     OwnerCalendar.CalendarEvent createEvent(@RequestBody OwnerCalendar.EventInput input) {
         return calendar.create(input);
+    }
+
+    @GetMapping("/calendar/proposals")
+    List<CalendarDrafts.Draft> pendingCalendarEvents() {
+        return drafts.pending();
+    }
+
+    @PostMapping("/calendar/proposals/{id}/confirm")
+    OwnerCalendar.CalendarEvent confirmCalendarEvent(@PathVariable String id) {
+        return drafts.confirm(id);
     }
 
     @ExceptionHandler(KernelProblem.class)

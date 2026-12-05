@@ -30,7 +30,7 @@ final class KernelDatabase {
             }
             write(connection -> {
                 int current = one(connection, "PRAGMA user_version", row -> row.getInt(1));
-                if (current < 0 || current > 2) {
+                if (current < 0 || current > 3) {
                     throw new SQLException("Unsupported kernel schema version: " + current);
                 }
                 if (current < 1) {
@@ -39,6 +39,9 @@ final class KernelDatabase {
                 if (current < 2) {
                     migrate(connection, 2);
                     PresetLibrary.seed(connection);
+                }
+                if (current < 3) {
+                    migrate(connection, 3);
                 }
                 return null;
             });
