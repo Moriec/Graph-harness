@@ -7,6 +7,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.GeneralSecurityException;
+import java.util.HexFormat;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
@@ -14,19 +18,27 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
 class LocalApiTokenFilter extends OncePerRequestFilter {
+    private static final String CHALLENGE_PATH = "/api/v1/service/challenge";
+    private static final String CHALLENGE_HEADER = "X-Harness-Challenge";
     private final byte[] expected;
+    private final SecretKeySpec challengeKey;
 
     LocalApiTokenFilter(@Value("${harness.api.token}") String token) {
         if (token.isBlank()) {
             throw new IllegalArgumentException("The local API token must not be blank");
         }
         expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
+        challengeKey = new SecretKeySpec(token.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
     }
 
     @Override
     protected void doFilterInternal(
         HttpServletRequest request, HttpServletResponse response, FilterChain chain
     ) throws ServletException, IOException {
+        if ("GET".equals(request.getMethod()) && CHALLENGE_PATH.equals(request.getRequestURI())) {
+            respondToChallenge(request, response);
+            return;
+        }
         var authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (authorization == null
             || !MessageDigest.isEqual(expected, authorization.getBytes(StandardCharsets.UTF_8))) {
@@ -34,5 +46,24 @@ class LocalApiTokenFilter extends OncePerRequestFilter {
             return;
         }
         chain.doFilter(request, response);
+    }
+
+    private void respondToChallenge(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        var nonce = request.getHeader(CHALLENGE_HEADER);
+        if (nonce == null || !nonce.matches("[0-9a-f]{64}")) {
+            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            return;
+        }
+        try {
+            var mac = Mac.getInstance("HmacSHA256");
+            mac.init(challengeKey);
+            var proof = mac.doFinal(nonce.getBytes(StandardCharsets.US_ASCII));
+            response.setContentType("text/plain");
+            response.setContentLength(proof.length * 2);
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+            response.getWriter().write(HexFormat.of().formatHex(proof));
+        } catch (GeneralSecurityException error) {
+            throw new IllegalStateException("Could not prove service identity", error);
+        }
     }
 }

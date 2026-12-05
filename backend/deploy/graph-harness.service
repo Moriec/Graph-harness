@@ -1,0 +1,23 @@
+[Unit]
+Description=Graph Harness
+After=network.target
+
+[Service]
+Type=exec
+User=graph-harness
+Group=graph-harness
+StateDirectory=graph-harness
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/graph-harness
+Environment=HARNESS_DATA_DIR=/var/lib/graph-harness
+Environment=HARNESS_LLM_STORAGE_FILE=/var/lib/graph-harness/llm-vault.json
+Environment=SERVER_PORT=17341
+EnvironmentFile=/etc/graph-harness/service.env
+ExecStart=/usr/bin/java --enable-native-access=ALL-UNNAMED -jar /opt/graph-harness/harness-backend.jar
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=30s
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
