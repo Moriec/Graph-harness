@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -19,12 +20,14 @@ final class SessionTurns {
     private final KernelStore store;
     private final TurnJournal journal;
     private final Gateway gateway;
+    private final TurnObservationStore observations;
     private final ConcurrentHashMap<Key,AtomicBoolean> active = new ConcurrentHashMap<>();
     private final JsonMapper json = new JsonMapper();
 
     SessionTurns(KernelStore store,Gateway gateway) {
         this.store = store;
         journal = new TurnJournal(store);
+        observations = new TurnObservationStore(store);
         this.gateway = gateway;
     }
 
@@ -40,17 +43,23 @@ final class SessionTurns {
         Outcome outcome;
         var trace = new ArrayList<Trace>();
         List<Message> delta = List.of();
+        TurnObservationStore.Correlation observed = null;
+        long started = System.nanoTime();
         try {
             var snapshot = store.snapshot(project);
             var session = snapshot.sessions().stream().filter(s -> s.id().equals(sessionId)).findFirst().orElseThrow();
             var agent = findAgent(snapshot.graph(),session.agentId());
             var route = agent == null ? null : agent.get("route");
-            if (route == null || route.path("model").asString("").isBlank()
-                    || route.path("connectionId").asString("").isBlank()) {
+            String runId = session.runId() == null ? UUID.randomUUID().toString() : session.runId();
+            var scope = new Scope(project,runId,session.agentId(),sessionId,null);
+            boolean supported = route != null && !route.path("model").asString("").isBlank()
+                && !route.path("connectionId").asString("").isBlank();
+            var chosenRoute = supported ? json.treeToValue(route,Route.class) : null;
+            var correlation = observations.begin(scope, chosenRoute);
+            observed = correlation;
+            if (chosenRoute == null) {
                 outcome = new Outcome("unsupported_route",null,List.of());
             } else {
-                String runId = session.runId() == null ? UUID.randomUUID().toString() : session.runId();
-                var scope = new Scope(project,runId,session.agentId(),sessionId,null);
                 var history = new ArrayList<Message>();
                 var run = session.runId() == null ? null : store.getRun(project,runId);
                 String goal = run == null ? input.text() : run.goal();
@@ -59,15 +68,19 @@ final class SessionTurns {
                 if (run != null) history.add(new Message("system","Goal: " + run.goal() + "\nCriteria: "
                         + String.join("\n",run.criteria()),null,null,null,null,null));
                 history.addAll(reservation.history());
-                var chosenRoute = json.treeToValue(route,Route.class);
                 var loop = new TurnLoop(request -> {
-                    checkRoute(scope,chosenRoute,"not_sent");
+                    checkRoute(scope,chosenRoute,"not_sent",Telemetry.unknown());
                     var reply = gateway.complete(request);
-                    checkRoute(scope,chosenRoute,"sent");
+                    checkRoute(scope,chosenRoute,"sent", reply != null && reply.telemetry() != null
+                        ? reply.telemetry() : Telemetry.unknown());
                     return reply;
                 });
                 var result = loop.run(scope,chosenRoute,history,new GraphTools(goal,chosenRoute),
-                        trace::add,cancelled::get,Instant.now().plusSeconds(90),8,1024);
+                        entry -> {
+                            observations.gateway(correlation, entry);
+                            trace.add(entry);
+                        }, entry -> observations.tool(correlation, entry), cancelled::get,
+                        Instant.now().plusSeconds(90),8,1024);
                 delta = result.messages().subList(history.size(),result.messages().size());
                 outcome = new Outcome(result.state(),"completed".equals(result.state()) ? delta.getLast().text() : null,
                         List.copyOf(trace));
@@ -77,7 +90,8 @@ final class SessionTurns {
         } finally {
             active.remove(key,cancelled);
         }
-        journal.finish(project,sessionId,input.commandId(),outcome,delta);
+        journal.finish(project,sessionId,input.commandId(),outcome,delta,observed,
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         return outcome;
     }
 
@@ -90,11 +104,11 @@ final class SessionTurns {
 
     List<Message> history(String project,String session) { return journal.history(project,session); }
 
-    private void checkRoute(Scope scope,Route expected,String dispatch) {
+    private void checkRoute(Scope scope,Route expected,String dispatch,Telemetry telemetry) {
         var agent = findAgent(store.snapshot(scope.projectId()).graph(),scope.agentId());
         var current = agent == null ? null : agent.get("route");
         if (current == null || !expected.equals(json.treeToValue(current,Route.class))) {
-            throw new GatewayFailure("permission_denied",dispatch,Telemetry.unknown());
+            throw new GatewayFailure("permission_denied",dispatch,telemetry);
         }
     }
 
@@ -123,7 +137,7 @@ final class SessionTurns {
             return GRAPH_TOOLS.stream().filter(t -> names.contains(t.name())).toList();
         }
         public String executeAuthorized(Scope scope,Call call) {
-            checkRoute(scope,route,"sent");
+            checkRoute(scope,route,"sent",Telemetry.unknown());
             var graph = store.snapshot(scope.projectId()).graph();
             if (allowed(graph,scope.agentId()).stream().noneMatch(t -> t.name().equals(call.name()))) {
                 throw new SecurityException();
