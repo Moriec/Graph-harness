@@ -1,0 +1,40 @@
+name: Container executor
+on:
+  pull_request:
+    paths:
+      - 'backend/src/**/dev/graphharness/sandbox/**'
+      - 'backend/src/main/resources/sandbox/**'
+      - 'backend/src/main/java/dev/graphharness/kernel/ProjectFileTools.java'
+      - 'backend/src/main/java/dev/graphharness/kernel/RunWorkspace.java'
+      - 'backend/src/test/java/dev/graphharness/kernel/ProjectFileTurnTest.java'
+      - '.github/workflows/sandbox.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Load shell images
+        run: |
+          docker pull public.ecr.aws/docker/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+          docker pull public.ecr.aws/docker/library/python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+          docker pull mcr.microsoft.com/powershell@sha256:62300a213a9293916333df2b014cd3a8f22fb0b0b65f2bb446aaf436bcf8c868
+      - name: Verify isolation and cancellation
+        env:
+          HARNESS_FILES_TEST: '1'
+          HARNESS_DOCKER_TEST: '1'
+          HARNESS_PWSH_TEST: '1'
+        run: mvn --batch-mode -f backend/pom.xml -Dtest=ContainerRunnerTest,WorkspaceToolsTest,RunWorkspaceTest,ProjectFileTurnTest test
