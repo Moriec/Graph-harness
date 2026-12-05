@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConnectionsPage } from './connections';
 import { errorMessage } from './llm';
-import type { LlmOperations, Role, ServiceInput, ServiceTarget, Settings } from './llm';
-import { Projects } from './projects';
+import type { Harness, LlmOperations, Role, ServiceInput, ServiceTarget, Settings } from './llm';
 import { RolesPage } from './roles';
+import { UsageDashboard } from './usage-dashboard';
+
+const Projects = lazy(() => import('./projects').then((module) => ({ default: module.Projects })));
 
 type Page = 'roles' | 'connections' | 'projects' | 'service';
 type Health = 'checking' | 'ready' | 'unavailable';
@@ -80,8 +82,12 @@ function App() {
       {targetError && <p className="notice error" role="alert">{targetError}</p>}
       {api && target && (
         page === 'service' ? <ServiceSettings target={target} onSelect={select} /> :
-          page === 'projects' ? <Projects key={target.id} api={api} target={target} ready={health === 'ready'} /> :
-            llm && <ModelWorkspace key={target.id} api={llm} page={page} health={health} onOpenConnections={() => setPage('connections')} />
+          page === 'projects' ? (
+            <Suspense fallback={<p role="status">Загрузка проектов…</p>}>
+              <Projects key={target.id} api={api} target={target} ready={health === 'ready'} />
+            </Suspense>
+          ) :
+            llm && <ModelWorkspace key={target.id} api={llm} root={api} target={target} page={page} health={health} onOpenConnections={() => setPage('connections')} />
       )}
     </main>
   </div>;
@@ -135,8 +141,8 @@ function ServiceSettings({ target, onSelect }: {
   </>;
 }
 
-function ModelWorkspace({ api, page, health, onOpenConnections }: {
-  api: LlmOperations; page: 'roles' | 'connections'; health: Health; onOpenConnections: () => void;
+function ModelWorkspace({ api, root, target, page, health, onOpenConnections }: {
+  api: LlmOperations; root: Harness; target: ServiceTarget; page: 'roles' | 'connections'; health: Health; onOpenConnections: () => void;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsError, setSettingsError] = useState('');
@@ -219,7 +225,8 @@ function ModelWorkspace({ api, page, health, onOpenConnections }: {
     {health === 'ready' && settings
       ? page === 'roles'
         ? <RolesPage api={api} settings={settings} onSave={updateRole} onDelete={removeRole} onOpenConnections={onOpenConnections} />
-        : <ConnectionsPage api={api} settings={settings} onChange={refreshSettings} />
+        : <><UsageDashboard root={root} target={target} connections={settings.connections} />
+          <ConnectionsPage api={api} settings={settings} onChange={refreshSettings} /></>
       : null}
   </>;
 }

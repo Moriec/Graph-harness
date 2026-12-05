@@ -1,0 +1,323 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import {
+  Background, Controls, MarkerType, ReactFlow,
+} from '@xyflow/react';
+import type { Edge, Node, NodeChangeset, Viewport, XYPosition } from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { errorMessage } from './llm';
+import { waitingReason } from './project-board';
+import type {
+  GraphAgent, GraphLink, KernelGraph, KernelSnapshot, KernelTask, ProjectResource,
+} from './project-api';
+
+interface ProjectGraphProps {
+  snapshot: KernelSnapshot;
+  project: ProjectResource;
+  tasks: KernelTask[];
+  viewportKey: string;
+  ready: boolean;
+  onGraph: (graph: KernelGraph) => void;
+  onSession: (id: string) => void;
+}
+
+const positionFallback = (index: number) => ({ x: (index % 3) * 230, y: Math.floor(index / 3) * 125 });
+
+function visibleAgents(graph: KernelGraph, center: string | null) {
+  if (!center) return graph.agents;
+  const ids = new Set([center]);
+  for (const link of graph.links) {
+    if (link.fromAgentId === center) ids.add(link.toAgentId);
+    if (link.toAgentId === center) ids.add(link.fromAgentId);
+  }
+  return graph.agents.filter(({ id }) => ids.has(id));
+}
+
+function viewportFromStorage(projectId: string): Viewport | undefined {
+  try {
+    const source = localStorage.getItem(`graph-harness:viewport:${projectId}`);
+    const value = source && JSON.parse(source);
+    if (value && [value.x, value.y, value.zoom].every(Number.isFinite) && value.zoom > 0) return value;
+  } catch {
+    // A previous or missing client preference does not affect the service graph.
+  }
+}
+
+function persistViewport(projectId: string, value: Viewport) {
+  try {
+    localStorage.setItem(`graph-harness:viewport:${projectId}`, JSON.stringify(value));
+  } catch {
+    // A read-only renderer profile can still use the graph.
+  }
+}
+
+export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, onGraph, onSession }: ProjectGraphProps) {
+  const { graph, layout } = snapshot;
+  const [selected, setSelected] = useState<string | null>(null);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const [neighbors, setNeighbors] = useState(false);
+  const [nodes, setNodes] = useState<Node[]>([]);
+  const [error, setError] = useState('');
+  const [positionError, setPositionError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState<'agent' | 'link' | null>(null);
+  const persistedViewport = useMemo(() => viewportFromStorage(viewportKey), [viewportKey]);
+  const localPositions = useRef(new Map<string, XYPosition>());
+  const pendingWrites = useRef(new Map<string, Promise<unknown>>());
+  const movementTimers = useRef(new Map<string, number>());
+
+  useEffect(() => {
+    const timers = movementTimers.current;
+    return () => { timers.forEach(window.clearTimeout); timers.clear(); };
+  }, []);
+
+  const agent = graph.agents.find((entry) => entry.id === selected);
+  const center = neighbors ? agent?.id ?? null : null;
+  const scopedAgents = useMemo(() => visibleAgents(graph, center), [center, graph]);
+  const scopedIds = useMemo(() => new Set(scopedAgents.map(({ id }) => id)), [scopedAgents]);
+
+  useEffect(() => {
+    const positions = new Map(layout.map(({ agentId, x, y }) => [agentId, { x, y }]));
+    setNodes((current) => {
+      const currentNodes = new Map(current.map((node) => [node.id, node]));
+      return graph.agents.filter(({ id }) => scopedIds.has(id)).map(({ id, name }) => ({
+        ...currentNodes.get(id),
+        id,
+        position: localPositions.current.get(id) ?? positions.get(id) ??
+          positionFallback(graph.agents.findIndex((entry) => entry.id === id)),
+        data: { label: <div>
+          <div>{name}{graph.entryAgentId === id ? ' · вход' : ''}</div>
+          {tasks.some((task) => task.assigneeAgentId === id && task.status === 'accepted') && <small>В работе</small>}
+          {tasks.some((task) => (task.targetAgentId === id || task.assigneeAgentId === id) && waitingReason(task, tasks)) &&
+            <small>Ожидание</small>}
+        </div> },
+        className: id === highlighted ? 'graph-agent highlighted' : 'graph-agent',
+        selected: id === selected,
+        draggable: ready,
+      }));
+    });
+  }, [graph, layout, selected, highlighted, ready, scopedIds, tasks]);
+
+  const edges = graph.links.flatMap((link, index): Edge[] => {
+    if (!scopedIds.has(link.fromAgentId) || !scopedIds.has(link.toAgentId)) return [];
+    const lit = (highlighted ?? selected) === link.fromAgentId || (highlighted ?? selected) === link.toAgentId;
+    return [{
+      id: `${link.fromAgentId}:${link.toAgentId}:${index}`,
+      source: link.fromAgentId,
+      target: link.toAgentId,
+      markerEnd: { type: MarkerType.ArrowClosed, color: lit ? '#d1ef91' : '#89958a' },
+      style: { stroke: lit ? '#d1ef91' : '#89958a', strokeWidth: lit ? 2 : 1 },
+    }];
+  });
+
+  function queuePosition(id: string, position: XYPosition) {
+    window.clearTimeout(movementTimers.current.get(id));
+    const timer = window.setTimeout(() => {
+      movementTimers.current.delete(id);
+      const older = pendingWrites.current.get(id);
+      const commandId = crypto.randomUUID();
+      const write = Promise.resolve(older).catch(() => undefined)
+        .then(() => project.savePosition(id, commandId, position))
+        .then(() => { setPositionError(''); }, (failure: unknown) => {
+          if (localPositions.current.get(id) === position) {
+            localPositions.current.delete(id);
+            const saved = layout.find((entry) => entry.agentId === id);
+            const reverted = saved ?? positionFallback(graph.agents.findIndex((entry) => entry.id === id));
+            setNodes((current) => current.map((entry) => entry.id === id ? { ...entry, position: reverted } : entry));
+            setPositionError(errorMessage(failure, 'Не удалось сохранить координаты вершины.'));
+          }
+        })
+        .finally(() => {
+          if (pendingWrites.current.get(id) === write) pendingWrites.current.delete(id);
+        });
+      pendingWrites.current.set(id, write);
+    }, 140);
+    movementTimers.current.set(id, timer);
+  }
+
+  function changeNodes(changes: NodeChangeset<Node>) {
+    setNodes((current) => changes.applyTo(current));
+    for (const change of changes) {
+      if (change.type === 'select' && change.selected) setSelected(change.id);
+      if (change.type !== 'position' || !change.position || !ready) continue;
+      localPositions.current.set(change.id, change.position);
+      if (!change.dragging) queuePosition(change.id, change.position);
+    }
+  }
+
+  useEffect(() => {
+    for (const { agentId, x, y } of layout) {
+      const optimistic = localPositions.current.get(agentId);
+      if (optimistic?.x === x && optimistic.y === y) localPositions.current.delete(agentId);
+    }
+  }, [layout]);
+
+  async function save(next: Omit<KernelGraph, 'revision'>) {
+    if (!ready || busy) return;
+    setBusy(true);
+    try {
+      onGraph(await project.saveGraph({
+        ...next, commandId: crypto.randomUUID(), expectedRevision: graph.revision,
+      }));
+      setAdding(null);
+      setError('');
+    } catch (failure) {
+      setError(errorMessage(failure, 'Не удалось сохранить граф.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function saveAgent(event: FormEvent<HTMLFormElement>, existing?: GraphAgent) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get('name') ?? '').trim();
+    if (!name) return;
+    const model = String(form.get('model') ?? '').trim();
+    const connectionId = String(form.get('connectionId') ?? '').trim();
+    if (Boolean(connectionId) !== Boolean(model)) {
+      setError('Укажите модель и подключение вместе.');
+      return;
+    }
+    const instructions = String(form.get('instructions') ?? '');
+    const selectedTools = form.getAll('permissions').map(String);
+    const permissions = [...new Set([...(existing?.permissions ?? []).filter((id) =>
+      id !== 'read_goal' && id !== 'list_peers'), ...selectedTools])];
+    const updated = { ...existing, id: existing?.id ?? crypto.randomUUID(), name, instructions, permissions,
+      route: connectionId && model ? { ...existing?.route, connectionId, model } : undefined,
+    };
+    const agents = existing ? graph.agents.map((entry) => entry.id === updated.id ? updated : entry) : [...graph.agents, updated];
+    const entryAgentId = form.get('entry') || !graph.entryAgentId ? updated.id : graph.entryAgentId;
+    void save({ entryAgentId, agents, links: graph.links });
+  }
+
+  function addLink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const fromAgentId = String(form.get('from') ?? '');
+    const toAgentId = String(form.get('to') ?? '');
+    if (fromAgentId === toAgentId) {
+      setError('Выберите две разные вершины.');
+      return;
+    }
+    const permission = String(form.get('permission') ?? '');
+    const existing = graph.links.find((link) => link.fromAgentId === fromAgentId && link.toAgentId === toAgentId);
+    if (existing?.permissions?.includes(permission)) {
+      setError('Это взаимодействие уже разрешено.');
+      return;
+    }
+    const link: GraphLink = { ...existing, fromAgentId, toAgentId, permissions: [...(existing?.permissions ?? []), permission] };
+    const links = existing ? graph.links.map((item) => item === existing ? link : item) : [...graph.links, link];
+    void save({ entryAgentId: graph.entryAgentId, agents: graph.agents, links });
+  }
+
+  const editable = ready && !busy;
+  const linkSource = agent?.id ?? graph.agents[0]?.id;
+  return <section className="graph-workspace" aria-label="Граф проекта">
+    <div className="project-toolbar">
+      <button type="button" disabled={!editable || snapshot.project.kind === 'personal'} onClick={() => setAdding('agent')}>Создать вершину</button>
+      <button type="button" disabled={!editable || graph.agents.length < 2} onClick={() => setAdding('link')}>Добавить связь</button>
+      <button type="button" disabled={!agent} aria-pressed={neighbors} onClick={() => setNeighbors(!neighbors)}>
+        {neighbors ? 'Весь граф' : 'Соседи'}
+      </button>
+      <span className="field-note">Ревизия {graph.revision}</span>
+    </div>
+    {adding === 'agent' && <AgentForm editable={editable} onSave={saveAgent} onClose={() => setAdding(null)} />}
+    {adding === 'link' && <form className="surface graph-form" onSubmit={addLink}>
+      <label>Отправитель <select name="from" defaultValue={linkSource}>
+        {graph.agents.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      <label>Адресат <select name="to" defaultValue={graph.agents.find(({ id }) => id !== linkSource)?.id}>
+        {graph.agents.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      <label>Разрешённое взаимодействие <select name="permission">
+        <option value="question">Вопрос</option>
+        <option value="handoff">Передача поручения</option>
+        <option value="task">Задача</option>
+      </select></label>
+      <div className="project-toolbar">
+        <button type="submit" className="primary" disabled={!editable}>Сохранить связь</button>
+        <button type="button" onClick={() => setAdding(null)}>Отмена</button>
+      </div>
+    </form>}
+    {error && <p className="notice error" role="alert">{error}</p>}
+    {positionError && <p className="notice error" role="alert">{positionError}</p>}
+    <div className="graph-canvas" onFocusCapture={(event) => {
+      const target = event.target as HTMLElement;
+      setHighlighted(target.closest<HTMLElement>('.react-flow__node')?.dataset.id ?? null);
+    }} onBlurCapture={() => setHighlighted(null)}>
+      <ReactFlow nodes={nodes} edges={edges}
+        fitView={!persistedViewport}
+        defaultViewport={persistedViewport}
+        onMoveEnd={(_event, value) => persistViewport(viewportKey, value)}
+        onNodesChange={changeNodes}
+        onNodeClick={(_event, item) => setSelected(item.id)}
+        onNodeMouseEnter={(_event, item) => setHighlighted(item.id)}
+        onNodeMouseLeave={() => setHighlighted(null)}
+        onPaneClick={() => { setSelected(null); setNeighbors(false); }}
+        nodesConnectable={false}
+        deleteKeyCode={null}
+        maxZoom={2.5}
+        minZoom={0.2}
+        className="dark"
+        ariaLabelConfig={{
+          'node.a11yDescription.default': 'Выберите вершину клавишей Enter и перемещайте её стрелками.',
+          'controls.zoomIn.ariaLabel': 'Приблизить',
+          'controls.zoomOut.ariaLabel': 'Отдалить',
+          'controls.fitView.ariaLabel': 'Вписать граф',
+        }}>
+        <Background gap={20} color="#354438" />
+        <Controls showInteractive={false} />
+      </ReactFlow>
+    </div>
+    {agent && <section className="surface graph-agent-card">
+      <h3>{agent.name}</h3>
+      <AgentForm key={agent.id} agent={agent} isEntry={graph.entryAgentId === agent.id} editable={editable} onSave={saveAgent} />
+      <h4>Сессии вершины</h4>
+      <ul>{snapshot.sessions.filter((session) => session.agentId === agent.id).map((session) => (
+        <li key={session.id}>
+          <button type="button" onClick={() => onSession(session.id)}>{session.id}</button>
+          {tasks.filter((task) => task.sessionId === session.id).map((task) =>
+            <p key={task.id} className="field-note">{task.title} · {waitingReason(task, tasks) || (
+              task.status === 'completed' ? 'Завершено' : 'В работе'
+            )}</p>,
+          )}
+        </li>
+      ))}</ul>
+      {graph.links.some((link) => link.fromAgentId === agent.id || link.toAgentId === agent.id) && <h4>Связи</h4>}
+      <ul>{graph.links.map((link, index) => {
+        if (link.fromAgentId !== agent.id && link.toAgentId !== agent.id) return null;
+        const name = (id: string) => graph.agents.find((item) => item.id === id)?.name ?? id;
+        return <li key={index} className="project-toolbar">
+          {name(link.fromAgentId)} → {name(link.toAgentId)}
+          <button type="button" disabled={!editable} onClick={() => {
+            void save({ entryAgentId: graph.entryAgentId, agents: graph.agents,
+              links: graph.links.filter((_item, current) => current !== index) });
+          }}>Удалить связь</button>
+        </li>;
+      })}</ul>
+    </section>}
+    {!graph.agents.length && <p className="field-note">Добавьте входную вершину, чтобы запустить работу в проекте.</p>}
+  </section>;
+}
+
+function AgentForm({ agent, isEntry, editable, onSave, onClose }: {
+  agent?: GraphAgent; isEntry?: boolean; editable: boolean;
+  onSave: (event: FormEvent<HTMLFormElement>, agent?: GraphAgent) => void; onClose?: () => void;
+}) {
+  return <form className={agent ? 'graph-form' : 'surface graph-form'} onSubmit={(event) => onSave(event, agent)}>
+    <label>Имя вершины <input name="name" required maxLength={100} defaultValue={agent?.name} /></label>
+    <label>ID подключения <input name="connectionId" defaultValue={agent?.route?.connectionId} /></label>
+    <label>Модель <input name="model" defaultValue={agent?.route?.model ?? agent?.model} /></label>
+    <label>Инструкции <textarea name="instructions" defaultValue={agent?.instructions} /></label>
+    <label className="checkbox"><input type="checkbox" name="permissions" value="read_goal"
+      defaultChecked={agent?.permissions?.includes('read_goal')} /> Читать цель</label>
+    <label className="checkbox"><input type="checkbox" name="permissions" value="list_peers"
+      defaultChecked={agent?.permissions?.includes('list_peers')} /> Читать соседей</label>
+    <label className="checkbox"><input type="checkbox" name="entry" defaultChecked={isEntry} disabled={isEntry} /> Входная вершина</label>
+    <div className="project-toolbar">
+      <button className="primary" type="submit" disabled={!editable}>{agent ? 'Сохранить' : 'Добавить вершину'}</button>
+      {onClose && <button type="button" onClick={onClose}>Отмена</button>}
+    </div>
+  </form>;
+}
