@@ -24,8 +24,8 @@ export function RolesPage({ api, settings, onSave, onDelete, onOpenConnections }
 
   return (
     <div className="roles-layout">
-      <section className="surface role-list" aria-label="Список ролей">
-        <button type="button" className="primary" onClick={createRole} disabled={draftRole !== null}>Создать роль</button>
+      <section className="surface role-list" aria-label="Список агентов">
+        <button type="button" className="primary" onClick={createRole} disabled={draftRole !== null}>Создать агента</button>
         {settings.roles.length ? (
           <ul>
             {settings.roles.map((item) => (
@@ -38,7 +38,7 @@ export function RolesPage({ api, settings, onSave, onDelete, onOpenConnections }
               </li>
             ))}
           </ul>
-        ) : <p className="surface-description">Ролей пока нет.</p>}
+        ) : <p className="surface-description">Агентов пока нет.</p>}
       </section>
       {role ? (
         <RoleCard key={role.id} api={api} role={role} isNew={draftRole !== null} connections={settings.connections}
@@ -48,10 +48,10 @@ export function RolesPage({ api, settings, onSave, onDelete, onOpenConnections }
           onOpenConnections={onOpenConnections} />
       ) : (
         <section className="surface empty-role">
-          <h2>Добавьте первую роль</h2>
+          <h2>Добавьте первого агента</h2>
           <p className="surface-description">{hasConnectedProfile
-            ? 'В карточке роли можно выбрать модель и отправить пробный запрос.'
-            : 'Для запросов роли подключите ChatGPT Plus или добавьте API-ключ OpenAI.'}</p>
+            ? 'В карточке агента можно выбрать модель и отправить пробный запрос.'
+            : 'Для запросов агента подключите ChatGPT Plus или добавьте API-ключ OpenAI.'}</p>
           {!hasConnectedProfile ? <button type="button" onClick={onOpenConnections}>Открыть подключения</button> : null}
         </section>
       )}
@@ -152,21 +152,21 @@ function RoleCard({ api, role, isNew, connections, onSave, onDelete, onCancel, o
       setSaved(true);
       onSave(updated);
     } catch (cause) {
-      setFormError(errorMessage(cause, 'Не удалось сохранить роль.'));
+      setFormError(errorMessage(cause, 'Не удалось сохранить агента.'));
     } finally {
       setOperation(null);
     }
   }
 
   async function deleteRole() {
-    if (busy || !window.confirm(`Удалить роль «${role.name}»?`)) return;
+    if (busy || !window.confirm(`Удалить агента «${role.name}»?`)) return;
     setOperation('delete');
     setFormError('');
     try {
       await api.deleteLlmRole(role.id);
       onDelete();
     } catch (cause) {
-      setFormError(errorMessage(cause, 'Не удалось удалить роль.'));
+      setFormError(errorMessage(cause, 'Не удалось удалить агента.'));
     } finally {
       setOperation(null);
     }
@@ -193,11 +193,11 @@ function RoleCard({ api, role, isNew, connections, onSave, onDelete, onCancel, o
   return (
     <article className="surface role-card" aria-labelledby="role-name">
       <div className="surface-heading">
-        <h2 id="role-name">{isNew ? 'Новая роль' : role.name}</h2>
+        <h2 id="role-name">{isNew ? 'Новый агент' : role.name}</h2>
       </div>
       <form onSubmit={save}>
         <fieldset disabled={busy}>
-          <label htmlFor="role-label">Название роли
+          <label htmlFor="role-label">Имя агента
             <input id="role-label" name="name" value={draft.name} onChange={(event) => changeDraft({ name: event.target.value })}
               placeholder="Например, аналитик" required autoFocus={isNew} />
           </label>
@@ -221,7 +221,7 @@ function RoleCard({ api, role, isNew, connections, onSave, onDelete, onCancel, o
               </select>
             </label>
           </div>
-          {disconnectedChoice ? <p className="field-note warning-text">Подключение недоступно. Выберите другое подключение или сохраните роль без модели.</p> : null}
+          {disconnectedChoice ? <p className="field-note warning-text">Подключение недоступно. Выберите другое подключение или сохраните агента без модели.</p> : null}
           {!connected.length ? (
             <p className="field-note"><button className="link-button" type="button" onClick={onOpenConnections}>Открыть подключения</button></p>
           ) : null}
@@ -238,12 +238,12 @@ function RoleCard({ api, role, isNew, connections, onSave, onDelete, onCancel, o
           ) : null}
           {formError ? <p className="notice error" role="alert">{formError}</p> : null}
           <div className="actions">
-            <button type="submit" className="primary" disabled={!canSave}>Сохранить роль</button>
+            <button type="submit" className="primary" disabled={!canSave}>Сохранить агента</button>
             {isNew
               ? <button type="button" onClick={onCancel}>Отмена</button>
-              : <button type="button" className="danger" onClick={() => void deleteRole()}>Удалить роль</button>}
+              : <button type="button" className="danger" onClick={() => void deleteRole()}>Удалить агента</button>}
             {operation === 'save' ? <span className="field-note" role="status">Сохранение…</span> : null}
-            {saved ? <span className="success-text" role="status">Роль сохранена.</span> : null}
+            {saved ? <span className="success-text" role="status">Агент сохранён.</span> : null}
           </div>
         </fieldset>
       </form>
@@ -252,7 +252,7 @@ function RoleCard({ api, role, isNew, connections, onSave, onDelete, onCancel, o
           <h3 id="test-heading">Пробный запрос</h3>
           {route ? <p className="request-route">{route}</p> : null}
           {dirty ? <p className="field-note">Сохраните изменения перед проверкой.</p> : null}
-          {!route && !dirty ? <p className="field-note">Выберите подключение и модель, затем сохраните роль.</p> : null}
+          {!route && !dirty ? <p className="field-note">Выберите подключение и модель, затем сохраните агента.</p> : null}
           <form onSubmit={(event) => { event.preventDefault(); void test('prompt'); }}>
             <fieldset disabled={!canTest || busy}>
               <label htmlFor="test-prompt">Текст запроса

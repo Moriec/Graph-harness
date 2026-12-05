@@ -169,7 +169,7 @@ final class LlmSettings {
     }
 
     Role saveRole(UUID id, String rawName, String connectionId, String rawModel) {
-        String name = text(rawName, 80, "Укажи имя роли.");
+        String name = text(rawName, 80, "Укажи имя агента.");
         boolean configured = connectionId != null && !connectionId.isBlank();
         String model = configured ? text(rawModel, 160, "Выбери модель для подключения.") : null;
         if (model != null && !model.matches("[A-Za-z0-9._:/-]+")) {
@@ -209,7 +209,7 @@ final class LlmSettings {
 
     Credential credential(String connection) {
         if (connection == null) {
-            throw new LlmProblem(HttpStatus.CONFLICT, "connection_required", "Выбери подключение и модель для роли.");
+            throw new LlmProblem(HttpStatus.CONFLICT, "connection_required", "Выбери подключение и модель для агента.");
         }
         if (PLUS_ID.equals(connection)) {
             return new Credential(Kind.CHATGPT_PLUS, chatGptToken());
@@ -283,7 +283,7 @@ final class LlmSettings {
     }
 
     private static LlmProblem roleNotFound() {
-        return new LlmProblem(HttpStatus.NOT_FOUND, "role_not_found", "Роль не найдена.");
+        return new LlmProblem(HttpStatus.NOT_FOUND, "role_not_found", "Агент не найден.");
     }
 
     private static LlmProblem signInRequired() {

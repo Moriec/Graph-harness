@@ -88,7 +88,7 @@ function App() {
     void refreshSettings();
   }
 
-  const heading = page === 'roles' ? 'Роли' : 'Подключения';
+  const heading = page === 'roles' ? 'Агенты' : 'Подключения';
   const storageNotice = settings?.storageMessage || (
     settings?.storagePersistent === false ? 'Защищённое хранилище недоступно. Подключения действуют до выхода.' : ''
   );
@@ -98,7 +98,7 @@ function App() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark" aria-hidden="true">GH</span>Graph Harness</div>
         <nav aria-label="Рабочая область">
-          <button type="button" aria-current={page === 'roles' ? 'page' : undefined} onClick={() => openPage('roles')}>Роли</button>
+          <button type="button" aria-current={page === 'roles' ? 'page' : undefined} onClick={() => openPage('roles')}>Агенты</button>
           <button type="button" aria-current={page === 'connections' ? 'page' : undefined} onClick={() => openPage('connections')}>Подключения</button>
         </nav>
         <p className={`health ${health}`} role="status"><span className="dot" aria-hidden="true" />{healthText[health]}</p>
@@ -107,7 +107,7 @@ function App() {
         <header className="page-heading">
           <h1>{heading}</h1>
           <p>{page === 'roles'
-            ? 'Выберите подключение и модель для каждой роли.'
+            ? 'Выберите подключение и модель для каждого агента.'
             : 'Подключите ChatGPT Plus или добавьте API-ключ OpenAI.'}</p>
         </header>
         {settingsError ? (
