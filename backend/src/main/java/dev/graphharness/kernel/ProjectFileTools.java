@@ -29,7 +29,8 @@ final class ProjectFileTools implements AgentCapability {
     private static final List<Tool> TOOLS = List.of(
         tool("file_tree","List one directory of the current run copy","path"),
         tool("file_read","Read text with applicable instructions in root-to-leaf order and selected skills","path"),
-        tool("file_edit","Replace the previously read text. Supply the returned contextId.","path","contextId","before","after")
+        tool("file_edit", "Replace the whole file or an exact fragment that occurs once. Supply contextId from file_read, "
+            + "the original text in before, and the replacement in after.", "path", "contextId", "before", "after")
     );
 
     public List<Tool> tools(Context context) {
@@ -58,14 +59,17 @@ final class ProjectFileTools implements AgentCapability {
                 case "file_tree" -> files.tree(path).toString();
                 case "file_read" -> {
                     var value = (ObjectNode)files.read(path);
-                    String id = digest(value);
+                    String id = digest(value.toString());
                     yield value.put("contextId",id).toString();
                 }
                 case "file_edit" -> {
-                    if (!digest(files.read(path)).equals(call.arguments().get("contextId"))) {
+                    var current = files.read(path);
+                    if (!digest(current.toString()).equals(call.arguments().get("contextId"))) {
                         throw new IllegalArgumentException("File or instructions changed");
                     }
-                    yield files.edit(path,(String)call.arguments().get("before"),(String)call.arguments().get("after")).toString();
+                    String fileDigest = digest(current.path("text").asString(""));
+                    yield files.edit(path, (String)call.arguments().get("before"),
+                        (String)call.arguments().get("after"), fileDigest).toString();
                 }
                 default -> throw new SecurityException();
                 };
@@ -81,10 +85,10 @@ final class ProjectFileTools implements AgentCapability {
     private static List<String> strings(JsonNode agent,String property) {
         return agent.path(property).valueStream().map(n -> n.asString("")).toList();
     }
-    private static String digest(JsonNode value) {
+    private static String digest(String value) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(value.toString().getBytes(StandardCharsets.UTF_8)));
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
 }

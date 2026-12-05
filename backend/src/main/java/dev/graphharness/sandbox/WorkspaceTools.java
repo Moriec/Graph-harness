@@ -51,6 +51,12 @@ public final class WorkspaceTools {
         return invoke("file_edit", Map.of("path",file,"before",previous,"after",replacement));
     }
 
+    public JsonNode edit(String file, String previous, String replacement, String expectedDigest)
+            throws IOException, InterruptedException {
+        return invoke("file_edit", Map.of("path", file, "before", previous, "after", replacement,
+            "expectedDigest", expectedDigest));
+    }
+
     public static boolean hasProjectSkill(Path project, String name) {
         if (!name.matches("[a-z0-9][a-z0-9-]{0,63}")) return false;
         try {
