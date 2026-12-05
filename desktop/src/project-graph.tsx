@@ -113,12 +113,13 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
   const edges = graph.links.flatMap((link, index): Edge[] => {
     if (!scopedIds.has(link.fromAgentId) || !scopedIds.has(link.toAgentId)) return [];
     const lit = (highlighted ?? selected) === link.fromAgentId || (highlighted ?? selected) === link.toAgentId;
+    const stroke = lit ? 'var(--accent)' : 'var(--edge)';
     return [{
       id: `${link.fromAgentId}:${link.toAgentId}:${index}`,
       source: link.fromAgentId,
       target: link.toAgentId,
-      markerEnd: { type: MarkerType.ArrowClosed, color: lit ? '#d1ef91' : '#89958a' },
-      style: { stroke: lit ? '#d1ef91' : '#89958a', strokeWidth: lit ? 2 : 1 },
+      markerEnd: { type: MarkerType.ArrowClosed, color: stroke },
+      style: { stroke, strokeWidth: lit ? 2 : 1 },
     }];
   });
 
@@ -281,7 +282,7 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
               'controls.zoomOut.ariaLabel': 'Отдалить',
               'controls.fitView.ariaLabel': 'Вписать граф',
             }}>
-            <Background gap={20} color="#354438" />
+            <Background gap={20} />
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>

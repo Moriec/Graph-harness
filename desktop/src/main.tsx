@@ -21,6 +21,7 @@ const healthText: Record<Health, string> = {
 function App() {
   const api = window.harness;
   const [page, setPage] = useState<Page>('roles');
+  const [openedProjects, setOpenedProjects] = useState(false);
   const [target, setTarget] = useState<ServiceTarget>();
   const [health, setHealth] = useState<Health>('checking');
   const [targetError, setTargetError] = useState('');
@@ -48,6 +49,11 @@ function App() {
     return () => { active = false; window.clearTimeout(timer); };
   }, [api, target]);
 
+  function openProjects() {
+    setOpenedProjects(true);
+    setPage('projects');
+  }
+
   async function select(input: ServiceInput) {
     if (!api) return;
     setSwitching(true);
@@ -55,7 +61,7 @@ function App() {
       const updated = await api.selectService(input);
       setHealth('checking');
       setTarget(updated);
-      setPage('projects');
+      openProjects();
     } catch (failure) {
       setTarget(await api.getServiceTarget());
       throw failure;
@@ -70,7 +76,7 @@ function App() {
       <nav aria-label="Рабочая область">
         <button type="button" disabled={switching} aria-current={page === 'roles' ? 'page' : undefined} onClick={() => setPage('roles')}>Агенты</button>
         <button type="button" disabled={switching} aria-current={page === 'connections' ? 'page' : undefined} onClick={() => setPage('connections')}>Подключения</button>
-        <button type="button" disabled={switching} aria-current={page === 'projects' ? 'page' : undefined} onClick={() => setPage('projects')}>Проекты</button>
+        <button type="button" disabled={switching} aria-current={page === 'projects' ? 'page' : undefined} onClick={openProjects}>Проекты</button>
         <button type="button" aria-current={page === 'service' ? 'page' : undefined} onClick={() => setPage('service')}>Служба</button>
       </nav>
       <div className="service-status">
@@ -80,15 +86,14 @@ function App() {
     </aside>
     <main>
       {targetError && <p className="notice error" role="alert">{targetError}</p>}
-      {api && target && (
-        page === 'service' ? <ServiceSettings target={target} onSelect={select} /> :
-          page === 'projects' ? (
-            <Suspense fallback={<p role="status">Загрузка проектов…</p>}>
-              <Projects key={target.id} api={api} target={target} ready={health === 'ready'} />
-            </Suspense>
-          ) :
-            llm && <ModelWorkspace key={target.id} api={llm} root={api} target={target} page={page} health={health} onOpenConnections={() => setPage('connections')} />
-      )}
+      {api && target && openedProjects && <div hidden={page !== 'projects'}>
+        <Suspense fallback={<p role="status">Загрузка проектов…</p>}>
+          <Projects key={target.id} api={api} target={target} ready={health === 'ready' && page === 'projects'} />
+        </Suspense>
+      </div>}
+      {api && target && page === 'service' && <ServiceSettings target={target} onSelect={select} />}
+      {api && target && llm && (page === 'roles' || page === 'connections') &&
+        <ModelWorkspace key={target.id} api={llm} root={api} target={target} page={page} health={health} onOpenConnections={() => setPage('connections')} />}
     </main>
   </div>;
 }
