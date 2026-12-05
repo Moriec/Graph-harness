@@ -1,0 +1,50 @@
+name: Controlled form acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'fixtures/double-submit/**'
+      - '.github/workflows/controlled-form.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  double-submit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: fixtures/double-submit/package-lock.json
+      - name: Install Chromium for controlled fixture checks
+        working-directory: fixtures/double-submit
+        run: |
+          npm ci
+          npx playwright-core install --with-deps chromium
+      - name: Load the file tools image
+        run: docker pull public.ecr.aws/docker/library/python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+      - name: Replay both presets through the kernel
+        env:
+          HARNESS_GH16_TEST: '1'
+          HARNESS_GH16_ARTIFACTS: ${{ github.workspace }}/backend/target/gh16-evidence
+        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml -Dtest=DoubleSubmitScenarioTest test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: controlled-form-evidence
+          path: backend/target/gh16-evidence/
+          if-no-files-found: warn
