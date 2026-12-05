@@ -19,10 +19,16 @@ final class SessionTurns {
     private final KernelStore store;
     private final TurnJournal journal;
     private final Gateway gateway;
+    private final List<AgentCapability> capabilities;
     private final ConcurrentHashMap<Key,AtomicBoolean> active = new ConcurrentHashMap<>();
     private final JsonMapper json = new JsonMapper();
 
     SessionTurns(KernelStore store,Gateway gateway) {
+        this(store,gateway,List.of());
+    }
+
+    SessionTurns(KernelStore store,Gateway gateway,List<AgentCapability> capabilities) {
+        this.capabilities = List.copyOf(capabilities);
         this.store = store;
         journal = new TurnJournal(store);
         this.gateway = gateway;
@@ -114,7 +120,11 @@ final class SessionTurns {
         GraphTools(String goal,Route route) { this.goal = goal; this.route = route; }
 
         public List<Tool> allowed(Scope scope) {
-            return allowed(store.snapshot(scope.projectId()).graph(),scope.agentId());
+            var snap = store.snapshot(scope.projectId());
+            var allowed = new ArrayList<>(allowed(snap.graph(),scope.agentId()));
+            var context = context(scope,snap);
+            if (context != null) capabilities.forEach(capability -> allowed.addAll(capability.tools(context)));
+            return allowed;
         }
         private List<Tool> allowed(KernelModels.Graph graph,String agentId) {
             var agent = findAgent(graph,agentId);
@@ -122,9 +132,24 @@ final class SessionTurns {
             var names = agent.path("permissions").valueStream().map(n -> n.asString("")).toList();
             return GRAPH_TOOLS.stream().filter(t -> names.contains(t.name())).toList();
         }
+        private AgentCapability.Context context(Scope scope, KernelModels.Snapshot snap) {
+            var agent = findAgent(snap.graph(),scope.agentId());
+            if (agent == null) return null;
+            var run = snap.runs().stream().filter(r -> scope.runId().equals(r.id())).findFirst().orElse(null);
+            return new AgentCapability.Context(scope,snap.project(),run,agent);
+        }
         public String executeAuthorized(Scope scope,Call call) {
             checkRoute(scope,route,"sent");
-            var graph = store.snapshot(scope.projectId()).graph();
+            var snap = store.snapshot(scope.projectId());
+            var graph = snap.graph();
+            var context = context(scope,snap);
+            if (context != null) {
+                for (var capability : capabilities) {
+                    if (capability.tools(context).stream().anyMatch(tool -> tool.name().equals(call.name()))) {
+                        return capability.execute(context,call);
+                    }
+                }
+            }
             if (allowed(graph,scope.agentId()).stream().noneMatch(t -> t.name().equals(call.name()))) {
                 throw new SecurityException();
             }

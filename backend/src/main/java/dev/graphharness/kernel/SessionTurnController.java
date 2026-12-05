@@ -17,14 +17,17 @@ final class SessionTurnController {
 
     SessionTurnController(KernelStore store,@Value("${HARNESS_TURN_GATEWAY_URL:}") String url,
                           @Value("${HARNESS_TURN_GATEWAY_TOKEN:${harness.api.token}}") String token,
-                          @Value("${HARNESS_DEMO_TURNS:false}") boolean demo) {
+                          @Value("${HARNESS_DEMO_TURNS:false}") boolean demo,
+                          @Value("${HARNESS_KERNEL_DB_FILE:}") String database) {
         http = url.isBlank() ? null : new HttpTurnGateway(URI.create(url),token);
         var fixture = new DemoTurnGateway();
+        List<AgentCapability> capabilities = database.isBlank() ? List.of() : List.of(
+            new ProjectFileTools(new RunWorkspace(java.nio.file.Path.of(database).toAbsolutePath().getParent())));
         turns = new SessionTurns(store,r -> {
             if (demo && "fixture".equals(r.route().connectionId())) return fixture.complete(r);
             if (http == null) throw new TurnLoop.GatewayFailure("gateway_unavailable","not_sent",TurnLoop.Telemetry.unknown());
             return http.complete(r);
-        });
+        },capabilities);
     }
 
     @PostMapping SessionTurns.Outcome execute(@PathVariable String project,@PathVariable String session,
