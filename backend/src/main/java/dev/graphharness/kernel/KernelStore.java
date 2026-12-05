@@ -44,6 +44,11 @@ public final class KernelStore {
         storage = filename == null ? null : new KernelDatabase(filename);
     }
 
+    public List<Project> listProjects() {
+        return database().read(connection -> list(connection, "SELECT content FROM projects ORDER BY rowid",
+            row -> read(row, Project.class)));
+    }
+
     public Project openProject(String directory) {
         requireText(directory, "Directory is required");
         String canonical = KernelGit.repository(directory);
@@ -97,15 +102,42 @@ public final class KernelStore {
     }
 
     public Run startRun(String projectId, StartRun input) {
-        return command(projectId, input.commandId(), "start_run", input, Run.class, (connection, project) -> {
-            requireText(input.goal(), "Run goal is required");
+        var key = commandKey(projectId, input.commandId(), "start_run", input);
+        var checked = database().read(connection -> {
+            var project = project(connection, projectId);
+            var prior = replay(connection, key, Run.class);
+            if (prior != null) {
+                return new RunState(project, null, prior);
+            }
             var graph = graph(connection, projectId);
             if (graph.entryAgentId() == null) {
                 throw KernelProblem.conflict("missing_entry_agent", "Graph has no entry agent");
             }
-            var criteria = input.criteria() == null ? List.<String>of() : input.criteria();
-            criteria.forEach(item -> requireText(item, "Run criteria must contain text"));
-            String base = KernelGit.base(project.directory(), input.gitBase());
+            return new RunState(project, graph, null);
+        });
+        if (checked.recorded() != null) {
+            return checked.recorded();
+        }
+
+        requireText(input.goal(), "Run goal is required");
+        var criteria = input.criteria() == null ? List.<String>of() : input.criteria();
+        criteria.forEach(item -> requireText(item, "Run criteria must contain text"));
+        String base;
+        try {
+            base = KernelGit.base(checked.project().directory(), input.gitBase());
+        } catch (KernelProblem failure) {
+            var concurrentResult = database().read(connection -> replay(connection, key, Run.class));
+            if (concurrentResult != null) {
+                return concurrentResult;
+            }
+            throw failure;
+        }
+
+        return command(key, Run.class, (connection, project) -> {
+            var graph = graph(connection, projectId);
+            if (graph.revision() != checked.graph().revision()) {
+                throw KernelProblem.conflict("graph_revision_conflict", "Graph revision has changed");
+            }
             String runId = id();
             var session = new Session(id(), runId, graph.entryAgentId());
             var run = new Run(runId, input.goal(), List.copyOf(criteria), base, graph.revision(), graph.entryAgentId(),
@@ -127,15 +159,52 @@ public final class KernelStore {
     }
 
     public Snapshot snapshot(String projectId) {
-        return database().read(connection -> new Snapshot(
-            project(connection, projectId),
-            graph(connection, projectId),
-            list(connection, "SELECT content FROM runs WHERE project_id = ? ORDER BY rowid",
-                row -> read(row, Run.class), projectId),
-            list(connection, "SELECT content FROM sessions WHERE project_id = ? ORDER BY rowid",
-                row -> read(row, Session.class), projectId),
-            cursor(projectId, one(connection, "SELECT COALESCE(MAX(sequence), 0) FROM events WHERE project_id = ?",
-                row -> row.getLong(1), projectId))));
+        return database().read(connection -> {
+            var project = project(connection, projectId);
+            var graph = graph(connection, projectId);
+            var runs = list(connection, "SELECT content FROM runs WHERE project_id = ? ORDER BY rowid",
+                row -> read(row, Run.class), projectId);
+            var sessions = list(connection, "SELECT content FROM sessions WHERE project_id = ? ORDER BY rowid",
+                row -> read(row, Session.class), projectId);
+            var agentIds = new HashSet<String>();
+            graph.agents().forEach(agent -> agentIds.add(agent.path("id").stringValue()));
+            var layout = list(connection, """
+                SELECT agent_id, x, y FROM agent_layout WHERE project_id = ? ORDER BY agent_id
+                """, row -> new AgentPosition(row.getString(1), row.getDouble(2), row.getDouble(3)), projectId)
+                .stream().filter(position -> agentIds.contains(position.agentId())).toList();
+            long position = one(connection, "SELECT COALESCE(MAX(sequence), 0) FROM events WHERE project_id = ?",
+                row -> row.getLong(1), projectId);
+            return new Snapshot(project, graph, runs, sessions, layout, cursor(projectId, position));
+        });
+    }
+
+    public AgentPosition savePosition(String projectId, String agentId, SavePosition input) {
+        return command(projectId, input.commandId(), "save_position", new PositionCommand(agentId, input),
+            AgentPosition.class, (connection, project) -> {
+                requireAgent(graph(connection, projectId), agentId);
+                if (input.x() == null || input.y() == null || !Double.isFinite(input.x()) || !Double.isFinite(input.y())) {
+                    throw KernelProblem.invalid("Agent position requires finite x and y");
+                }
+                var position = new AgentPosition(agentId, input.x(), input.y());
+                execute(connection, """
+                    INSERT INTO agent_layout (project_id, agent_id, x, y) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (project_id, agent_id) DO UPDATE SET x = excluded.x, y = excluded.y
+                    """, projectId, agentId, position.x(), position.y());
+                appendEvent(connection, projectId, "layout.saved", position);
+                return position;
+            });
+    }
+
+    public Session openRunSession(String projectId, String runId, OpenSession input) {
+        return command(projectId, input.commandId(), "open_session", new RunSession(runId, input),
+            Session.class, (connection, project) -> {
+                run(connection, projectId, runId);
+                requireAgent(graph(connection, projectId), input.agentId());
+                var session = new Session(id(), runId, input.agentId());
+                insertSession(connection, projectId, session);
+                appendEvent(connection, projectId, "session.opened", session);
+                return session;
+            });
     }
 
     public Message appendMessage(String projectId, String sessionId, AppendMessage input) {
@@ -178,33 +247,48 @@ public final class KernelStore {
         });
     }
 
-    private <T> T command(String projectId, String commandId, String operation, Object input, Class<T> resultType,
-                          Command<T> action) {
-        requireText(commandId, "Command ID is required");
-        if (commandId.length() > 200) {
-            throw KernelProblem.invalid("Command ID is too long");
-        }
-        String fingerprint = fingerprint(input);
+    <T> T command(String projectId, String commandId, String operation, Object input, Class<T> resultType,
+                  Command<T> action) {
+        return command(commandKey(projectId, commandId, operation, input), resultType, action);
+    }
+
+    private <T> T command(CommandKey key, Class<T> resultType, Command<T> action) {
         return database().write(connection -> {
-            var project = project(connection, projectId);
-            var existing = one(connection, """
-                SELECT operation, fingerprint, result FROM commands WHERE project_id = ? AND id = ?
-                """, row -> new SavedCommand(row.getString(1), row.getString(2), row.getString(3)), projectId, commandId);
-            if (existing != null) {
-                if (!operation.equals(existing.operation()) || !fingerprint.equals(existing.fingerprint())) {
-                    throw KernelProblem.conflict("command_id_conflict", "Command ID already used with different content");
-                }
-                return JSON.readValue(existing.result(), resultType);
+            var project = project(connection, key.projectId());
+            T recorded = replay(connection, key, resultType);
+            if (recorded != null) {
+                return recorded;
             }
             T result = action.run(connection, project);
             execute(connection, """
                 INSERT INTO commands (project_id, id, operation, fingerprint, result) VALUES (?, ?, ?, ?, ?)
-                """, projectId, commandId, operation, fingerprint, JSON.writeValueAsString(result));
+                """, key.projectId(), key.id(), key.operation(), key.fingerprint(), JSON.writeValueAsString(result));
             return result;
         });
     }
 
-    private KernelDatabase database() {
+    private static CommandKey commandKey(String projectId, String commandId, String operation, Object input) {
+        requireText(commandId, "Command ID is required");
+        if (commandId.length() > 200) {
+            throw KernelProblem.invalid("Command ID is too long");
+        }
+        return new CommandKey(projectId, commandId, operation, fingerprint(input));
+    }
+
+    private static <T> T replay(Connection connection, CommandKey key, Class<T> resultType) throws SQLException {
+        var existing = one(connection, """
+            SELECT operation, fingerprint, result FROM commands WHERE project_id = ? AND id = ?
+            """, row -> new SavedCommand(row.getString(1), row.getString(2), row.getString(3)), key.projectId(), key.id());
+        if (existing == null) {
+            return null;
+        }
+        if (!key.operation().equals(existing.operation()) || !key.fingerprint().equals(existing.fingerprint())) {
+            throw KernelProblem.conflict("command_id_conflict", "Command ID already used with different content");
+        }
+        return JSON.readValue(existing.result(), resultType);
+    }
+
+    KernelDatabase database() {
         if (storage == null) {
             throw KernelProblem.unavailable("Kernel storage is not configured", null);
         }
@@ -226,7 +310,7 @@ public final class KernelStore {
         appendEvent(connection, project.id(), "project.opened", project);
     }
 
-    private static Graph graph(Connection connection, String projectId) throws SQLException {
+    static Graph graph(Connection connection, String projectId) throws SQLException {
         return one(connection, "SELECT content FROM graphs WHERE project_id = ? ORDER BY revision DESC LIMIT 1",
             row -> read(row, Graph.class), projectId);
     }
@@ -266,7 +350,7 @@ public final class KernelStore {
         return new Graph(revision, input.entryAgentId(), List.copyOf(input.agents()), List.copyOf(input.links()));
     }
 
-    private static Run run(Connection connection, String projectId, String runId) throws SQLException {
+    static Run run(Connection connection, String projectId, String runId) throws SQLException {
         var result = one(connection, "SELECT content FROM runs WHERE project_id = ? AND id = ?",
             row -> read(row, Run.class), projectId, runId);
         if (result == null) {
@@ -275,7 +359,7 @@ public final class KernelStore {
         return result;
     }
 
-    private static Session session(Connection connection, String projectId, String sessionId) throws SQLException {
+    static Session session(Connection connection, String projectId, String sessionId) throws SQLException {
         var result = one(connection, "SELECT content FROM sessions WHERE project_id = ? AND id = ?",
             row -> read(row, Session.class), projectId, sessionId);
         if (result == null) {
@@ -289,7 +373,7 @@ public final class KernelStore {
             projectId, session.id(), session.runId(), JSON.writeValueAsString(session));
     }
 
-    private static void appendEvent(Connection connection, String projectId, String type, Object content)
+    static void appendEvent(Connection connection, String projectId, String type, Object content)
         throws SQLException {
         execute(connection, "INSERT INTO events (project_id, type, content) VALUES (?, ?, ?)",
             projectId, type, JSON.writeValueAsString(content));
@@ -332,6 +416,12 @@ public final class KernelStore {
         return JSON.readValue(row.getString(1), type);
     }
 
+    private static void requireAgent(Graph graph, String agentId) {
+        if (graph.agents().stream().noneMatch(agent -> agent.path("id").stringValue().equals(agentId))) {
+            throw KernelProblem.missing("Agent");
+        }
+    }
+
     private static void requireText(String value, String message) {
         if (value == null || value.isBlank()) {
             throw KernelProblem.invalid(message);
@@ -349,10 +439,14 @@ public final class KernelStore {
     }
 
     @FunctionalInterface
-    private interface Command<T> {
+    interface Command<T> {
         T run(Connection connection, Project project) throws SQLException;
     }
 
+    private record RunState(Project project, Graph graph, Run recorded) {}
+    private record CommandKey(String projectId, String id, String operation, String fingerprint) {}
     private record SavedCommand(String operation, String fingerprint, String result) {}
     private record SessionMessage(String sessionId, AppendMessage message) {}
+    private record PositionCommand(String agentId, SavePosition position) {}
+    private record RunSession(String runId, OpenSession session) {}
 }

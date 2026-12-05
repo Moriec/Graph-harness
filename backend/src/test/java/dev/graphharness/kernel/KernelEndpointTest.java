@@ -1,0 +1,223 @@
+package dev.graphharness.kernel;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "harness.api.token=kernel-test")
+class KernelEndpointTest {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    @TempDir
+    static Path databaseDirectory;
+    @TempDir
+    Path directories;
+    @LocalServerPort
+    int port;
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    @DynamicPropertySource
+    static void storage(DynamicPropertyRegistry registry) {
+        registry.add("HARNESS_KERNEL_DB_FILE", () -> databaseDirectory.resolve("kernel.sqlite").toString());
+    }
+
+    @AfterEach
+    void closeClient() {
+        client.close();
+    }
+
+    @Test
+    void servesScopedSnapshotAndIdempotentWritesThroughAuthenticatedApi() throws Exception {
+        assertThat(client.send(HttpRequest.newBuilder(uri("/personal")).POST(HttpRequest.BodyPublishers.noBody()).build(),
+            HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        String project = open("first");
+        String other = open("second");
+        assertThat(project).isNotEqualTo(other);
+        assertThat(open("first")).isEqualTo(project);
+        assertThat(request("GET", "/projects", null, 200).findValuesAsString("id"))
+            .contains(project, other);
+
+        var snapshot = request("GET", projectPath(project) + "/snapshot", null, 200);
+        assertThat(snapshot.path("graph").path("revision").longValue()).isZero();
+        String cursor = snapshot.path("cursor").stringValue();
+        saveGraph(project);
+        saveGraph(other);
+
+        String body = """
+            {"commandId":"start","goal":"Fix the form","criteria":["Only one submission"]}
+            """;
+        var firstRun = request("POST", projectPath(project) + "/runs", body, 201);
+        var secondRun = request("POST", projectPath(other) + "/runs", body, 201);
+        assertThat(firstRun.path("id")).isNotEqualTo(secondRun.path("id"));
+        assertThat(request("POST", projectPath(project) + "/runs", body, 201)).isEqualTo(firstRun);
+        var conflict = request("POST", projectPath(project) + "/runs", body.replace("Fix the form", "Other goal"), 409);
+        assertThat(conflict.path("code").stringValue()).isEqualTo("command_id_conflict");
+
+        String id = firstRun.path("id").stringValue();
+        assertThat(request("GET", projectPath(project) + "/runs/" + id, null, 200)).isEqualTo(firstRun);
+        request("GET", projectPath(other) + "/runs/" + id, null, 404);
+        var saved = request("GET", projectPath(project) + "/snapshot", null, 200);
+        assertThat(saved.path("sessions").get(0).path("id")).isEqualTo(firstRun.path("entrySessionId"));
+        var events = request("GET", projectPath(project) + "/events?after=" + cursor, null, 200);
+        assertThat(events.path("events").findValuesAsString("type")).containsExactly("graph.saved", "run.started");
+        assertThat(events.path("nextCursor")).isEqualTo(saved.path("cursor"));
+        assertThat(request("GET", projectPath(other) + "/events?after=" + cursor, null, 410)
+            .path("code").stringValue()).isEqualTo("cursor_unavailable");
+    }
+
+    @Test
+    void personalSessionKeepsTheSameIdAndHistoryForBothClients() throws Exception {
+        var telegram = request("POST", "/personal", null, 200);
+        var electron = request("POST", "/personal", null, 200);
+        assertThat(electron).isEqualTo(telegram);
+        String id = telegram.path("id").stringValue();
+        String session = telegram.path("personalSessionId").stringValue();
+        String messages = projectPath(id) + "/sessions/" + session + "/messages";
+        var append = """
+            {"commandId":"personal-telegram","role":"user","text":"Telegram"}
+            """;
+        assertThat(request("POST", messages, append, 201)).isEqualTo(request("POST", messages, append, 201));
+        request("POST", messages, """
+            {"commandId":"personal-electron","role":"user","text":"Electron"}
+            """, 201);
+        assertThat(request("GET", messages, null, 200).findValuesAsString("text")).contains("Telegram", "Electron");
+        assertThat(request("GET", projectPath(id) + "/snapshot", null, 200).path("graph").path("agents").size())
+            .isEqualTo(1);
+        request("GET", projectPath(open("repository")) + "/sessions/" + session + "/messages", null, 404);
+    }
+
+    @Test
+    void streamsLiveEventsAndResumesFromLastEventId() throws Exception {
+        String project = open("stream");
+        String other = open("stream-other");
+        String initial = request("GET", projectPath(project) + "/snapshot", null, 200).path("cursor").stringValue();
+        var stream = client.send(authenticated(projectPath(project) + "/events/stream?after=" + initial)
+            .header("Accept", "text/event-stream").GET().build(), HttpResponse.BodyHandlers.ofInputStream());
+        assertThat(stream.statusCode()).isEqualTo(200);
+        String delivered;
+        try (var reader = new BufferedReader(new InputStreamReader(stream.body()))) {
+            saveGraph(other);
+            saveGraph(project);
+            var first = nextEvent(reader);
+            assertThat(first).contains("event:graph.saved").noneMatch(line -> line.contains(other));
+            delivered = first.stream().filter(line -> line.startsWith("id:")).findFirst().orElseThrow().substring(3);
+        }
+
+        request("POST", projectPath(project) + "/runs", "{\"commandId\":\"stream-run\",\"goal\":\"Work\"}", 201);
+        var reconnected = client.send(authenticated(projectPath(project) + "/events/stream?after=" + initial)
+            .header("Accept", "text/event-stream").header("Last-Event-ID", delivered).GET().build(),
+            HttpResponse.BodyHandlers.ofInputStream());
+        assertThat(reconnected.statusCode()).isEqualTo(200);
+        try (var reader = new BufferedReader(new InputStreamReader(reconnected.body()))) {
+            assertThat(nextEvent(reader)).contains("event:run.started");
+        }
+
+        var foreign = client.send(authenticated(projectPath(other) + "/events/stream?after=" + delivered)
+            .header("Accept", "text/event-stream").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(foreign.statusCode()).isEqualTo(410);
+        assertThat(JSON.readTree(foreign.body()).path("code").stringValue()).isEqualTo("cursor_unavailable");
+    }
+
+    @Test
+    void tracksLayoutWithoutChangingGraphRevisionAndAllowsIndependentSessionsInOneRun() throws Exception {
+        String project = open("layout");
+        saveGraph(project);
+        String path = projectPath(project);
+        request("PUT", path + "/layout/entry", "{\"commandId\":\"layout\",\"x\":4,\"y\":9}", 200);
+        var opened = request("POST", path + "/runs", "{\"commandId\":\"run\",\"goal\":\"Work\"}", 201);
+        String run = opened.path("id").stringValue();
+        var separate = request("POST", path + "/runs/" + run + "/sessions",
+            "{\"commandId\":\"session\",\"agentId\":\"entry\"}", 201);
+        assertThat(separate.path("id")).isNotEqualTo(opened.path("entrySessionId"));
+        var snapshot = request("GET", path + "/snapshot", null, 200);
+        assertThat(snapshot.path("graph").path("revision").longValue()).isEqualTo(1);
+        assertThat(snapshot.path("graph").path("agents").get(0).has("x")).isFalse();
+        assertThat(snapshot.path("layout").get(0).path("x").doubleValue()).isEqualTo(4);
+        assertThat(snapshot.path("sessions").size()).isEqualTo(2);
+        String other = open("layout-other");
+        saveGraph(other);
+        request("POST", projectPath(other) + "/runs/" + run + "/sessions",
+            "{\"commandId\":\"foreign\",\"agentId\":\"entry\"}", 404);
+
+        request("PUT", path + "/graph", """
+            {"commandId":"remove","expectedRevision":1,"agents":[],"links":[]}
+            """, 200);
+        var changed = request("GET", path + "/snapshot", null, 200);
+        assertThat(changed.path("layout").size()).isZero();
+        assertThat(changed.path("sessions").size()).isEqualTo(2);
+    }
+
+    private static java.util.List<String> nextEvent(BufferedReader reader) throws Exception {
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var pending = executor.submit(() -> {
+                var event = new java.util.ArrayList<String>();
+                for (String line; (line = reader.readLine()) != null; ) {
+                    if (line.isEmpty() && !event.isEmpty()) {
+                        return event;
+                    }
+                    if (!line.isEmpty() && !line.startsWith(":")) {
+                        event.add(line);
+                    }
+                }
+                return event;
+            });
+            return pending.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    private String open(String name) throws Exception {
+        Path path = directories.resolve(name);
+        if (Files.notExists(path)) {
+            KernelStoreTest.initGit(Files.createDirectory(path));
+        }
+        String body = JSON.createObjectNode().put("directory", path.toString()).toString();
+        return request("POST", "/projects", body, 200).path("id").stringValue();
+    }
+
+    private void saveGraph(String project) throws Exception {
+        request("PUT", projectPath(project) + "/graph", """
+            {"commandId":"graph","expectedRevision":0,"entryAgentId":"entry",
+             "agents":[{"id":"entry","name":"Dispatcher"}],"links":[]}
+            """, 200);
+    }
+
+    private JsonNode request(String method, String path, String body, int expectedStatus) throws Exception {
+        var response = client.send(authenticated(path).header("Content-Type", "application/json")
+            .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body))
+            .build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as("%s %s: %s", method, path, response.body()).isEqualTo(expectedStatus);
+        return JSON.readTree(response.body());
+    }
+
+    private HttpRequest.Builder authenticated(String path) {
+        return HttpRequest.newBuilder(uri(path)).timeout(Duration.ofSeconds(8))
+            .header("Authorization", "Bearer kernel-test");
+    }
+
+    private URI uri(String path) {
+        return URI.create("http://127.0.0.1:" + port + "/api/v1/kernel" + path);
+    }
+
+    private static String projectPath(String project) {
+        return "/projects/" + project;
+    }
+}

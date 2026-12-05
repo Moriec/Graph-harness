@@ -17,9 +17,14 @@ public final class KernelModels {
         String responsibleAgentId, String entrySessionId
     ) {}
     public record Session(String id, String runId, String agentId) {}
+    public record OpenSession(String commandId, String agentId) {}
+    public record AgentPosition(String agentId, double x, double y) {}
+    public record SavePosition(String commandId, Double x, Double y) {}
     public record Message(String id, String role, String text) {}
     public record AppendMessage(String commandId, String role, String text) {}
     public record Event(String cursor, String type, JsonNode data) {}
     public record EventPage(String nextCursor, List<Event> events) {}
-    public record Snapshot(Project project, Graph graph, List<Run> runs, List<Session> sessions, String cursor) {}
+    public record Snapshot(
+        Project project, Graph graph, List<Run> runs, List<Session> sessions, List<AgentPosition> layout, String cursor
+    ) {}
 }

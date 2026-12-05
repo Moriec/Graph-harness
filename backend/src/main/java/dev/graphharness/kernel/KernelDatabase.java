@@ -29,13 +29,11 @@ final class KernelDatabase {
                 }
             }
             write(connection -> {
-                try (var sql = connection.createStatement(); var version = sql.executeQuery("PRAGMA user_version")) {
-                    int current = version.getInt(1);
-                    if (current == 0) {
-                        migrateV1(connection);
-                    } else if (current != 1) {
-                        throw new SQLException("Unsupported kernel schema version: " + current);
-                    }
+                int current = one(connection, "PRAGMA user_version", row -> row.getInt(1));
+                if (current == 0) {
+                    migrateV1(connection);
+                } else if (current != 1) {
+                    throw new SQLException("Unsupported kernel schema version: " + current);
                 }
                 return null;
             });
@@ -55,13 +53,14 @@ final class KernelDatabase {
     private <T> T transaction(boolean immediate, Operation<T> operation) {
         try (var connection = connect(immediate)) {
             connection.setAutoCommit(false);
-            try {
+            try (var sql = connection.createStatement()) {
                 T result = operation.run(connection);
-                connection.commit();
+                // SQLite JDBC commit() immediately begins another transaction, which could fail after committing.
+                sql.execute("COMMIT");
                 return result;
             } catch (SQLException | RuntimeException exception) {
-                try {
-                    connection.rollback();
+                try (var sql = connection.createStatement()) {
+                    sql.execute("ROLLBACK");
                 } catch (SQLException rollbackFailure) {
                     exception.addSuppressed(rollbackFailure);
                 }

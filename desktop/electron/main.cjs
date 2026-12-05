@@ -78,11 +78,13 @@ if (require('electron-squirrel-startup')) {
   });
 
   async function start() {
-    const storage = await prepareLlmStorage({ safeStorage, userDataPath: app.getPath('userData') });
+    const userDataPath = app.getPath('userData');
+    const storage = await prepareLlmStorage({ safeStorage, userDataPath });
     backend = startBackend({
       packaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
       storage,
+      kernelDbFile: join(userDataPath, 'kernel.sqlite'),
       openExternal: (url) => shell.openExternal(url),
     });
     ipcMain.handle('backend:health', async () => {
