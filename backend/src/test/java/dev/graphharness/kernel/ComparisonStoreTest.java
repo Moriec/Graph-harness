@@ -51,6 +51,10 @@ class ComparisonStoreTest {
         assertThat(preview.total()).isEqualTo(new Budget(2000L, 10000L, "USD"));
 
         var pair = comparisons.start(project.id(), input);
+        assertThatThrownBy(() -> acceptance.setCriteria(project.id(), pair.left().runId(),
+            new AcceptanceModels.SetCriteria("change-experiment", 1L,
+                List.of(new AcceptanceModels.Criterion("other", "Different goal", "Different check")))))
+            .isInstanceOf(KernelProblem.class).hasMessage("Comparison criteria are pinned");
         assertThat(comparisons.start(project.id(), input)).isEqualTo(pair);
         assertThat(pair.left().runId()).isNotEqualTo(pair.right().runId());
         assertThat(pair.left().entrySessionId()).isNotEqualTo(pair.right().entrySessionId());
