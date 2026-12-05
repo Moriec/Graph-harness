@@ -142,7 +142,11 @@ final class KernelController {
     }
 
     @ExceptionHandler(KernelProblem.class)
-    ResponseEntity<Problem> problem(KernelProblem failure) {
+    ResponseEntity<Problem> onProblem(KernelProblem failure) {
+        return problem(failure);
+    }
+
+    static ResponseEntity<Problem> problem(KernelProblem failure) {
         if (failure.getCause() != null) {
             LoggerFactory.getLogger(KernelController.class).warn(failure.getMessage(), failure.getCause());
         }
