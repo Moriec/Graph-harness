@@ -494,17 +494,9 @@ public final class KernelStore {
         return database().read(connection -> ComparisonStore.requiredBudget(connection, projectId, runId));
     }
 
-    Graph sessionGraph(String projectId, String sessionId) {
-        return database().read(connection -> graphForRun(connection, projectId, session(connection, projectId, sessionId).runId()));
-    }
-
-    boolean canUseComparisonReferences(String projectId, String sessionId) {
-        return database().read(connection -> {
-            var active = session(connection, projectId, sessionId);
-            var project = project(connection, projectId);
-            var graph = graphForRun(connection, projectId, active.runId());
-            return unresolved(project, graph).stream().noneMatch(reference -> reference.agentId().equals(active.agentId()));
-        });
+    boolean canUsePresetReferences(String projectId, Graph graph, String agentId) {
+        return graph.sourcePreset() == null || database().read(connection ->
+            unresolvedPresetReferences(project(connection, projectId), graph, agentId).isEmpty());
     }
 
     static Graph graphForRun(Connection connection, String projectId, String runId) throws SQLException {
