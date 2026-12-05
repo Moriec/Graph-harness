@@ -36,6 +36,11 @@ class TurnConfiguration {
     }
 
     @Bean
+    McpTools mcpTools(@Value("${HARNESS_MCP_CONFIG_FILE:}") String file) {
+        return new McpTools(file.isBlank() ? null : Path.of(file));
+    }
+
+    @Bean
     ConfiguredGateway gateway(
             @Value("${HARNESS_TURN_GATEWAY_URL:}") String url,
             @Value("${HARNESS_TURN_GATEWAY_TOKEN:}") String token,

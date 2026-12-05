@@ -78,9 +78,18 @@ final class SessionTurns {
                 outcome = new Outcome(result.state(),"completed".equals(result.state()) ? delta.getLast().text() : null,
                         List.copyOf(trace));
             }
+        } catch (CapabilityUnavailable failure) {
+            outcome = new Outcome(failure.getMessage(),null,List.copyOf(trace));
         } catch (RuntimeException failure) {
             outcome = new Outcome("outcome_unknown",null,List.copyOf(trace));
         } finally {
+            for (var capability : capabilities) {
+                try { capability.afterTurn(project,sessionId); }
+                catch (RuntimeException failure) {
+                    System.getLogger(SessionTurns.class.getName()).log(System.Logger.Level.WARNING,
+                            "Session capability cleanup failed: {0}", capability.getClass().getSimpleName());
+                }
+            }
             active.remove(key,cancelled);
         }
         journal.finish(project,sessionId,input.commandId(),outcome,delta);

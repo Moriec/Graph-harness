@@ -76,6 +76,10 @@ public final class TurnLoop {
         String executeAuthorized(Scope scope, Call call);
     }
 
+    public static class ToolFailure extends RuntimeException {
+        public ToolFailure(String code) { super(code); }
+    }
+
     public static final class GatewayFailure extends RuntimeException {
         public final String code;
         public final String dispatch;
@@ -138,6 +142,9 @@ public final class TurnLoop {
                 } catch (SecurityException denied) {
                     messages.add(Message.tool(call, "error", "Permission denied"));
                     return finishBatch("permission_denied", messages, calls, i + 1);
+                } catch (ToolFailure failure) {
+                    messages.add(Message.tool(call, "error", failure.getMessage()));
+                    return finishBatch(failure.getMessage(), messages, calls, i + 1);
                 } catch (RuntimeException failure) {
                     messages.add(Message.tool(call, "error", "Tool failed"));
                     return finishBatch("tool_error", messages, calls, i + 1);
