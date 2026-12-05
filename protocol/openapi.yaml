@@ -22,8 +22,231 @@ paths:
                     const: ok
         '401':
           description: Missing or invalid launch token
+  /api/v1/llm/settings:
+    get:
+      operationId: getLlmSettings
+      responses:
+        '200':
+          description: Role assignments, connection status, and storage status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LlmSettings'
+  /api/v1/llm/connections/openai:
+    post:
+      operationId: addOpenAiConnection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, apiKey]
+              properties:
+                label: { type: string, minLength: 1, maxLength: 80 }
+                apiKey: { type: string, minLength: 8, maxLength: 512, writeOnly: true }
+      responses:
+        '201':
+          description: Connection created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LlmConnection'
+        default:
+          $ref: '#/components/responses/LlmProblem'
+  /api/v1/llm/connections/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ConnectionId'
+    delete:
+      operationId: removeLlmConnection
+      responses:
+        '204':
+          description: OpenAI key removed and affected roles cleared, or ChatGPT session signed out
+        default:
+          $ref: '#/components/responses/LlmProblem'
+  /api/v1/llm/connections/{id}/models:
+    parameters:
+      - $ref: '#/components/parameters/ConnectionId'
+    get:
+      operationId: listLlmModels
+      responses:
+        '200':
+          description: Model catalog for the selected connection
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, label]
+                  properties:
+                    id: { type: string }
+                    label: { type: string }
+        default:
+          $ref: '#/components/responses/LlmProblem'
+  /api/v1/llm/chatgpt/sign-in:
+    post:
+      operationId: startChatGptSignIn
+      responses:
+        '200':
+          description: One-time authorization URL for Electron to open in the system browser
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: { type: string, format: uri }
+        default:
+          $ref: '#/components/responses/LlmProblem'
+    delete:
+      operationId: cancelChatGptSignIn
+      responses:
+        '204':
+          description: Pending sign-in cancelled
+  /api/v1/llm/chatgpt/registration:
+    delete:
+      operationId: forgetChatGptRegistration
+      responses:
+        '204':
+          description: Local account registration forgotten and associated roles cleared for reassignment
+        default:
+          $ref: '#/components/responses/LlmProblem'
+  /api/v1/llm/roles/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    put:
+      operationId: saveLlmRole
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LlmRoleInput'
+      responses:
+        '200':
+          description: Saved role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LlmRole'
+        default:
+          $ref: '#/components/responses/LlmProblem'
+    delete:
+      operationId: deleteLlmRole
+      responses:
+        '204':
+          description: Role deleted
+        default:
+          $ref: '#/components/responses/LlmProblem'
+  /api/v1/llm/roles/{id}/respond:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    post:
+      operationId: respondAsLlmRole
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string, minLength: 1, maxLength: 20000 }
+      responses:
+        '200':
+          $ref: '#/components/responses/LlmReply'
+        default:
+          $ref: '#/components/responses/LlmProblem'
+  /api/v1/llm/roles/{id}/test:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    post:
+      operationId: testLlmRoleToolCall
+      responses:
+        '200':
+          $ref: '#/components/responses/LlmReply'
+        default:
+          $ref: '#/components/responses/LlmProblem'
 components:
   securitySchemes:
     localToken:
       type: http
       scheme: bearer
+  parameters:
+    ConnectionId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    RoleId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    LlmReply:
+      description: Model reply and usage when reported by the provider
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [model, text, inputTokens, outputTokens]
+            properties:
+              model: { type: string }
+              text: { type: string }
+              inputTokens: { type: [integer, 'null'], minimum: 0 }
+              outputTokens: { type: [integer, 'null'], minimum: 0 }
+    LlmProblem:
+      description: Local LLM or upstream error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, message]
+            properties:
+              code: { type: string }
+              message: { type: string }
+  schemas:
+    LlmSettings:
+      type: object
+      required: [connections, roles, oauth, storagePersistent, storageMessage]
+      properties:
+        connections:
+          type: array
+          items:
+            $ref: '#/components/schemas/LlmConnection'
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/LlmRole'
+        oauth:
+          type: object
+          required: [status, message]
+          properties:
+            status: { enum: [IDLE, PENDING, ERROR] }
+            message: { type: [string, 'null'] }
+        storagePersistent: { type: boolean }
+        storageMessage: { type: [string, 'null'] }
+    LlmConnection:
+      type: object
+      required: [id, label, kind, connected]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        kind: { enum: [CHATGPT_PLUS, OPENAI_API_KEY] }
+        connected: { type: boolean }
+    LlmRoleInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        connectionId: { type: [string, 'null'] }
+        model: { type: [string, 'null'], maxLength: 160 }
+    LlmRole:
+      allOf:
+        - $ref: '#/components/schemas/LlmRoleInput'
+        - type: object
+          required: [id, connectionId, model]
+          properties:
+            id: { type: string, format: uuid }

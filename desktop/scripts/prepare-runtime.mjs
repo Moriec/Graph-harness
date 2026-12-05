@@ -22,7 +22,7 @@ if (lstatSync(runtime, { throwIfNoEntry: false })) {
 
 const jlink = join(javaHome, 'bin', process.platform === 'win32' ? 'jlink.exe' : 'jlink');
 const result = spawnSync(jlink, [
-  '--add-modules', 'java.se,jdk.crypto.ec,jdk.management,jdk.unsupported,jdk.zipfs',
+  '--add-modules', 'java.se,jdk.crypto.ec,jdk.httpserver,jdk.management,jdk.unsupported,jdk.zipfs',
   '--strip-debug',
   '--no-header-files',
   '--no-man-pages',
