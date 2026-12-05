@@ -97,7 +97,8 @@ class KernelStoreTest {
     void eventFailureRollsBackRunSessionAndCommand() throws Exception {
         var project = store.openProject(repository.toString());
         store.saveGraph(project.id(), graph("graph", 0));
-        try (var sql = DriverManager.getConnection("jdbc:sqlite:" + database).createStatement()) {
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var sql = connection.createStatement()) {
             sql.execute("""
                 CREATE TRIGGER reject_run_event BEFORE INSERT ON events
                 WHEN NEW.type = 'run.started'
@@ -172,7 +173,8 @@ class KernelStoreTest {
         assertThat(store.events(project.id(), events.nextCursor()).events()).isEmpty();
         assertThatThrownBy(() -> store.events(personal.id(), cursor))
             .isInstanceOf(KernelProblem.class).hasMessage("Event cursor unavailable");
-        try (var sql = DriverManager.getConnection("jdbc:sqlite:" + database).createStatement()) {
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var sql = connection.createStatement()) {
             sql.execute("DELETE FROM events WHERE type = 'graph.saved'");
         }
         assertThatThrownBy(() -> store.events(project.id(), events.events().getFirst().cursor()))
