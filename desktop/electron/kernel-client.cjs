@@ -111,6 +111,7 @@ function createKernelClient({ endpoint, token }) {
       'POST', `${projectPath(id)}/sessions/${resourceId(sessionId)}/turns`, { commandId, text }, 100_000,
     ),
     openPersonal: () => request('POST', '/personal'),
+    sessionWork: (id, sessionId) => request('GET', `${projectPath(id)}/sessions/${resourceId(sessionId)}/work`),
     board: (id) => request('GET', `${projectPath(id)}/board`),
     saveGraph: (id, graph) => request('PUT', `${projectPath(id)}/graph`, graph),
     savePosition: (id, agentId, commandId, { x, y }) => request(

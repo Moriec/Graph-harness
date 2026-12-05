@@ -8,6 +8,7 @@ import type {
 } from './project-api';
 import { ProjectAcceptance } from './project-acceptance';
 import { ProjectBoard } from './project-board';
+import { emptyActivity, foldActivity } from './graph-activity';
 import { ProjectGraph } from './project-graph';
 import { ProjectCommandReview } from './project-command-review';
 import { ProjectMemory } from './project-memory';
@@ -28,6 +29,7 @@ export function Projects({ api, target, ready }: ProjectsProps) {
   const [showing, setShowing] = useState('');
   const [visited, setVisited] = useState<string[]>([]);
   const [directory, setDirectory] = useState('');
+  const [opening, setOpening] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
@@ -44,6 +46,7 @@ export function Projects({ api, target, ready }: ProjectsProps) {
   function select(project: KernelProject) {
     setVisited((current) => current.includes(project.id) ? current : [...current, project.id]);
     setShowing(project.id);
+    setOpening(false);
   }
 
   async function open(load: () => Promise<KernelProject>) {
@@ -62,8 +65,10 @@ export function Projects({ api, target, ready }: ProjectsProps) {
   }
 
   return <>
-    <header className="page-heading"><h1>Проекты</h1></header>
-    <form className="surface" onSubmit={(event) => {
+    <header className="page-heading projects-heading"><h1>Проекты</h1>
+      {showing && <button type="button" aria-expanded={opening} onClick={() => setOpening(!opening)}>Открыть проект</button>}
+    </header>
+    {(!showing || opening) && <form className="surface" onSubmit={(event) => {
       event.preventDefault();
       void open(() => service.open(directory.trim()));
     }}>
@@ -73,7 +78,7 @@ export function Projects({ api, target, ready }: ProjectsProps) {
         <button className="primary" type="submit" disabled={!ready || pending}>Открыть репозиторий</button>
         <button type="button" disabled={!ready || pending} onClick={() => void open(service.openPersonal)}>Личное пространство</button>
       </div>
-    </form>
+    </form>}
     {error ? <p className="notice error" role="alert">{error}</p> : null}
     <ul className="project-list">
       {projects.map((item) => <li key={item.id}>
@@ -100,6 +105,13 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
   const [snapshot, setSnapshot] = useState<KernelSnapshot>();
   const [tasks, setTasks] = useState<KernelTask[]>([]);
   const [boardRevision, refreshBoard] = useState(0);
+  const [activity, setActivity] = useState(emptyActivity);
+  const replay = useRef<{
+    after: string; until: string; activity: ReturnType<typeof emptyActivity>; live: KernelEvent[];
+  } | null>(null);
+  const [selectedTask, setSelectedTask] = useState('');
+  const [returnAgent, setReturnAgent] = useState('');
+  const projectBody = useRef<HTMLElement>(null);
   const [events, setEvents] = useState<KernelEvent[]>([]);
   const [selectedSession, setSelectedSession] = useState('');
   const [selectedRun, setSelectedRun] = useState('');
@@ -135,6 +147,29 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
       setSnapshot((previous) => previous && previous.graph.revision > next.graph.revision
         ? { ...next, graph: previous.graph } : next);
     }
+    let replaying = false;
+    async function restoreActivity() {
+      const history = replay.current;
+      if (!history || replaying) return;
+      replaying = true;
+      try {
+        while (history.after !== history.until) {
+          const past = await api.changes(history.after);
+          if (stopped || replay.current !== history) return;
+          if ('snapshot' in past || !past.page.events.length) break;
+          const end = past.page.events.findIndex((event) => event.cursor === history.until);
+          const batch = end < 0 ? past.page.events : past.page.events.slice(0, end + 1);
+          history.activity = foldActivity(history.activity, batch);
+          history.after = batch[batch.length - 1].cursor;
+        }
+        setActivity(foldActivity(history.activity, history.live));
+        replay.current = null;
+      } catch {
+        // Resume from the last successful page on the next poll. Live state remains available.
+      } finally {
+        replaying = false;
+      }
+    }
     async function poll() {
       try {
         if (!cursor.current) {
@@ -142,12 +177,17 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
           if (stopped) return;
           applySnapshot(next);
           cursor.current = next.cursor;
+          if (project.kind === 'repository') {
+            replay.current = { after: project.id + ':0', until: next.cursor, activity: emptyActivity(), live: [] };
+          }
         } else {
           const changes = await api.changes(cursor.current);
           if (stopped) return;
           if ('snapshot' in changes) {
             applySnapshot(changes.snapshot);
             setEvents([]);
+            setActivity(emptyActivity());
+            replay.current = { after: project.id + ':0', until: changes.snapshot.cursor, activity: emptyActivity(), live: [] };
             cursor.current = changes.snapshot.cursor;
           } else if (changes.page.events.length) {
             const next = await api.snapshot();
@@ -155,9 +195,13 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
             applySnapshot(next);
             const { events: received, nextCursor } = changes.page;
             setEvents((current) => [...current, ...received].slice(-100));
+            setActivity((current) => foldActivity(current, received));
+            if (replay.current) replay.current.live.push(...received.filter(event =>
+              event.type === 'session.state_changed' || event.type.startsWith('question.')));
             cursor.current = nextCursor;
           }
         }
+        void restoreActivity();
         setReadError('');
       } catch (failure) {
         if (!stopped) setReadError(errorMessage(failure, 'Не удалось прочитать события проекта.'));
@@ -167,7 +211,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
     }
     void poll();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [api, ready]);
+  }, [api, project.id, project.kind, ready]);
 
   useEffect(() => {
     if (!ready || !sessionId) return;
@@ -189,6 +233,21 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
     return () => { active = false; };
   }, [api, boardRevision, events, project.kind, ready]);
 
+  function returnToGraph() {
+    setPage('graph');
+    requestAnimationFrame(() => projectBody.current?.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${CSS.escape(returnAgent)}"]`,
+    )?.focus({ preventScroll: true }));
+    setReturnAgent('');
+  }
+
+  function showTask(id: string, agentId: string) {
+    setSelectedTask(id);
+    setReturnAgent(agentId);
+    setPage('board');
+    requestAnimationFrame(() => projectBody.current?.querySelector<HTMLElement>('.selected-task h3')?.focus());
+  }
+
   function openSession(id: string) {
     if (sessionId !== id) {
       setMessages([]);
@@ -196,6 +255,8 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
       setTurnState('');
     }
     setSelectedSession(id);
+    const runId = snapshot?.sessions.find(entry => entry.id === id)?.runId;
+    if (runId) setSelectedRun(runId);
     setPage('history');
   }
 
@@ -252,15 +313,16 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
     }
   }
 
-  return <section className="surface project-details" aria-label="Состояние проекта">
-    <h2>{projectName(project)}</h2>
-    <p className="field-note">ID проекта {project.id}</p>
-    {project.directory && <p className="field-note">{project.directory}</p>}
+  return <section ref={projectBody} className="surface project-details" aria-label="Состояние проекта">
+    <details className="project-id"><summary><h2>{projectName(project)}</h2></summary>
+      <p className="field-note">ID проекта {project.id}</p>
+      {project.directory && <p className="field-note">{project.directory}</p>}
+    </details>
     {snapshot && <>
       <nav className="project-toolbar" aria-label="Раздел проекта">
-        <button type="button" aria-pressed={page === 'graph'} onClick={() => setPage('graph')}>Граф</button>
+        <button type="button" aria-pressed={page === 'graph'} onClick={() => returnAgent ? returnToGraph() : setPage('graph')}>Граф</button>
         {project.kind === 'repository' && (
-          <button type="button" aria-pressed={page === 'board'} onClick={() => setPage('board')}>Доска</button>
+          <button type="button" aria-pressed={page === 'board'} onClick={() => { setReturnAgent(''); setPage('board'); }}>Доска</button>
         )}
         <button type="button" aria-pressed={page === 'history'} onClick={() => setPage('history')}>История</button>
         {project.kind === 'repository' && <>
@@ -271,25 +333,31 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
           onClick={() => setPage('commands')}>Команды</button>}
         <button type="button" aria-pressed={page === 'memory'} onClick={() => setPage('memory')}>Память</button>
       </nav>
-      <form className="run-form" onSubmit={(event) => void startRun(event)}>
-        <label htmlFor={`run-goal-${project.id}`}>Цель запуска</label>
-        <input id={`run-goal-${project.id}`} value={goal} onChange={(event) => setGoal(event.target.value)} required maxLength={1000} />
-        <button type="submit" disabled={!ready || pending || !snapshot.graph.entryAgentId}>Запустить</button>
-      </form>
-      {runError && <p className="notice error" role="alert">{runError}</p>}
-      <div hidden={page !== 'graph'}>
-        {project.kind === 'repository' && <details className="project-presets">
+      <div className="project-options">
+        <details className="run-entry"><summary>Новый запуск</summary>
+          <form className="run-form" onSubmit={(event) => void startRun(event)}>
+            <label htmlFor={`run-goal-${project.id}`}>Цель запуска</label>
+            <input id={`run-goal-${project.id}`} value={goal} onChange={(event) => setGoal(event.target.value)} required maxLength={1000} />
+            <button type="submit" disabled={!ready || pending || !snapshot.graph.entryAgentId}>Запустить</button>
+          </form>
+        </details>
+        {project.kind === 'repository' && page === 'graph' && <details className="project-presets">
           <summary>Пресет проекта</summary>
           <ProjectPresetSelector loadPresets={service.presets} createPreset={service.createPreset} project={api} ready={ready}
             onApplied={(graph) => setSnapshot((current) => current && { ...current, graph })} />
         </details>}
+      </div>
+      {runError && <p className="notice error" role="alert">{runError}</p>}
+      <div hidden={page !== 'graph'}>
         <ProjectGraph snapshot={snapshot} project={api} tasks={tasks} viewportKey={viewportKey} ready={ready}
+          visible={page === 'graph'} activity={activity} boardError={boardError} onTask={showTask}
           onGraph={(graph) => setSnapshot((current) => current && { ...current, graph })} onSession={openSession} />
       </div>
       {project.kind === 'repository' && <div hidden={page !== 'board'}>
         {boardError
           ? <p className="notice error" role="alert">{boardError}</p>
-          : <ProjectBoard snapshot={snapshot} tasks={tasks} project={api} ready={ready} onSession={openSession}
+          : <ProjectBoard snapshot={snapshot} tasks={tasks} project={api} ready={ready}
+              selectedTask={selectedTask} onSelect={setSelectedTask} onBack={returnAgent ? returnToGraph : undefined} onSession={openSession}
               onRun={(runId) => {
                 const session = snapshot.runs.find((run) => run.id === runId)?.entrySessionId;
                 setSelectedRun(runId);

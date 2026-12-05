@@ -9,7 +9,7 @@ export interface KernelProject {
 }
 export interface KernelRun { id: string; goal: string; entrySessionId: string; responsibleAgentId: string; gitBase?: string | null; }
 export interface KernelSession { id: string; runId: string | null; agentId: string; }
-export interface KernelEvent { cursor: string; type: string; }
+export interface KernelEvent { cursor: string; type: string; data?: unknown; }
 export interface KernelMessage { id: string; role: string; text: string; }
 export interface GraphAgent {
   id: string;
@@ -223,6 +223,7 @@ export function projectApi(api: Harness, targetId: number) {
       executeTurn: (sessionId: string, commandId: string, text: string) => api.executeKernelTurn(
         targetId, id, sessionId, commandId, text,
       ),
+      sessionWork: (sessionId: string) => api.getSessionWork(targetId, id, sessionId),
       board: () => api.getKernelBoard(targetId, id),
       publish: (runId: string, task: PublishTask) => api.publishKernelTask(targetId, id, runId, task),
       claim: (taskId: string, body: ClaimTask) => api.claimKernelTask(targetId, id, taskId, body),
