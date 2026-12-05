@@ -443,7 +443,7 @@ public final class KernelStore {
         return storage;
     }
 
-    private static Project project(Connection connection, String id) throws SQLException {
+    static Project project(Connection connection, String id) throws SQLException {
         var project = one(connection, "SELECT content FROM projects WHERE id = ?", row -> read(row, Project.class), id);
         if (project == null) {
             throw KernelProblem.missing("Project");
@@ -516,7 +516,7 @@ public final class KernelStore {
         return result;
     }
 
-    private static void insertSession(Connection connection, String projectId, Session session) throws SQLException {
+    static void insertSession(Connection connection, String projectId, Session session) throws SQLException {
         execute(connection, "INSERT INTO sessions (project_id, id, run_id, content) VALUES (?, ?, ?, ?)",
             projectId, session.id(), session.runId(), JSON.writeValueAsString(session));
     }
