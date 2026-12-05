@@ -65,3 +65,152 @@ test('forwards a repository path verbatim to the Linux service without local fil
 
   assert.deepEqual(await client.openProject(directory), { id: projectId, directory });
 });
+
+test('saves node coordinates separately from graph revisions', async (t) => {
+  const agentId = 'agent-1';
+  const position = { agentId, x: -40, y: 120 };
+  const commandId = '99f38c9a-3c33-4b13-854b-a31e282e2238';
+  const client = await fixture(t, async (request, response) => {
+    assert.equal(request.method, 'PUT');
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/layout/${agentId}`);
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    assert.deepEqual(JSON.parse(body), { commandId, x: -40, y: 120 });
+    response.end(JSON.stringify(position));
+  });
+
+  assert.deepEqual(await client.savePosition(projectId, agentId, commandId, { x: -40, y: 120 }), position);
+});
+
+test('saves a directed graph change with the current server revision', async (t) => {
+  const change = {
+    commandId: 'aa70d557-fdd5-4db4-b4b2-b8c0eb2cdc57',
+    expectedRevision: 7,
+    entryAgentId: 'first',
+    agents: [{ id: 'first', name: 'Author', model: 'configured' }, { id: 'second', name: 'Reviewer' }],
+    links: [{ fromAgentId: 'first', toAgentId: 'second', kind: 'consultation' }],
+  };
+  const keyedGraph = { ...change, revision: 8 };
+  const client = await fixture(t, async (request, response) => {
+    assert.equal(request.method, 'PUT');
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/graph`);
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    assert.deepEqual(JSON.parse(body), change);
+    response.end(JSON.stringify(keyedGraph));
+  });
+
+  assert.deepEqual(await client.saveGraph(projectId, change), keyedGraph);
+});
+
+test('reads the board belonging to the selected project', async (t) => {
+  const board = { tasks: [{ id: 'task-from-server', status: 'accepted' }], cursor: `${projectId}:28` };
+  const client = await fixture(t, (request, response) => {
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/board`);
+    response.end(JSON.stringify(board));
+  });
+
+  assert.deepEqual(await client.board(projectId), board);
+});
+
+test('reads acceptance from the selected project and run without changing state', async (t) => {
+  const runId = 'c08f21b3-cdb3-49d5-9690-2be023623605';
+  const acceptance = { criteria: [], patches: [], reports: [], rounds: [], admission: 'waiting' };
+  const client = await fixture(t, (request, response) => {
+    assert.equal(request.method, 'GET');
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/runs/${runId}/acceptance`);
+    response.end(JSON.stringify(acceptance));
+  });
+
+  assert.deepEqual(await client.acceptance(projectId, runId), acceptance);
+});
+
+test('reads, renames and versions the exact preset ID over the selected service', async (t) => {
+  const calls = [];
+  const client = await fixture(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    calls.push([request.method, request.url, body ? JSON.parse(body) : undefined]);
+    response.end(JSON.stringify({ id: 'artel', name: 'Пара', version: 1 }));
+  });
+  const configuration = { entryAgentId: null, agents: [], links: [] };
+
+  await client.preset('artel', 1);
+  await client.renamePreset('artel', 'Пара');
+  await client.savePresetVersion('artel', { expectedVersion: 1, configuration });
+  assert.deepEqual(calls, [
+    ['GET', '/api/v1/kernel/presets/artel?version=1', undefined],
+    ['PATCH', '/api/v1/kernel/presets/artel', { name: 'Пара' }],
+    ['POST', '/api/v1/kernel/presets/artel/versions', { expectedVersion: 1, configuration }],
+  ]);
+});
+
+test('previews and starts comparisons on the selected project', async (t) => {
+  const calls = [];
+  const comparisonId = 'c08f21b3-cdb3-49d5-9690-2be023623605';
+  const client = await fixture(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    calls.push([request.method, request.url, body ? JSON.parse(body) : undefined]);
+    response.end(JSON.stringify({ id: comparisonId }));
+  });
+  const input = {
+    commandId: 'compare',
+    left: { presetId: 'artel', version: 1 },
+    right: { presetId: 'specialists', version: 2 },
+    scenario: { goal: 'Fix form', base: 'a'.repeat(40), standVersion: 'gh16-form-v1', criteria: [], initialContext: [] },
+    perSide: { tokens: 1000 },
+  };
+  const path = '/api/v1/kernel/projects/' + projectId + '/comparisons';
+  await client.comparisons(projectId);
+  await client.previewComparison(projectId, input);
+  await client.startComparison(projectId, input);
+  await client.comparison(projectId, comparisonId);
+  assert.deepEqual(calls, [
+    ['GET', path, undefined],
+    ['POST', path + '/preview', input],
+    ['POST', path, input],
+    ['GET', path + '/' + comparisonId, undefined],
+  ]);
+});
+
+test('scopes observability to the selected run and query parameters', async (t) => {
+  const runId = 'c08f21b3-cdb3-49d5-9690-2be023623605';
+  const client = await fixture(t, (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    assert.equal(url.pathname, '/api/v1/kernel/observability/summary');
+    assert.equal(url.searchParams.get('projectId'), projectId);
+    assert.equal(url.searchParams.get('runId'), runId);
+    assert.equal(url.searchParams.get('connectionId'), 'fixture-connection');
+    assert.equal(url.searchParams.has('token'), false);
+    response.end(JSON.stringify({ summary: { calls: 2 } }));
+  });
+
+  assert.deepEqual(await client.usageSummary({ projectId, runId, connectionId: 'fixture-connection', token: 'ignored' }),
+    { summary: { calls: 2 } });
+});
+
+test('reports the server state after one owner decision on the scoped command', async (t) => {
+  const review = 'f7a4af74-63c5-4588-a2b9-9b9ba97ffb67';
+  const client = await fixture(t, async (request, response) => {
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/command-reviews/${review}/decision`);
+    assert.equal(request.method, 'POST');
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    assert.deepEqual(JSON.parse(body), { approve: false });
+    response.end(JSON.stringify({ id: review, state: 'executing' }));
+  });
+
+  assert.deepEqual(await client.decideCommand(projectId, review, false), { id: review, state: 'executing' });
+});
+
+test('memory source uses the server route in the current project and session', async (t) => {
+  const sessionId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
+  const finding = '01d687e4-438d-4c36-ab65-d3ba35778a4c';
+  const client = await fixture(t, (request, response) => {
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/sessions/${sessionId}/memory/${finding}/source`);
+    response.end(JSON.stringify({ sessionId, message: { id: 'existing', text: 'Confirmed origin' } }));
+  });
+
+  assert.equal((await client.memorySource(projectId, sessionId, finding)).message.text, 'Confirmed origin');
+});

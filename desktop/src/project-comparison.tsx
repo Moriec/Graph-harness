@@ -1,0 +1,253 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { errorMessage } from './llm';
+import type {
+  ComparisonInput, ComparisonLabel, ComparisonPlan, ComparisonReport, ComparisonResult, ComparisonSide,
+  ComparisonSummary, KernelPreset, ProjectApi, ProjectResource,
+} from './project-api';
+
+interface Props {
+  service: ProjectApi;
+  project: ProjectResource;
+  ready: boolean;
+  suggestedBase?: string | null;
+  onOpenRun: (side: ComparisonSide) => void;
+}
+
+const format = new Intl.NumberFormat('ru-RU');
+const outcomeLabels: Record<string, string> = {
+  pending: 'Ожидает проверки',
+  passed: 'Пройдено',
+  failed: 'Условие не выполнено',
+  unavailable: 'Стенд недоступен',
+  budget_exhausted: 'Достигнут лимит',
+  budget_policy_missing: 'Лимиты не подтверждены шлюзом',
+  completed: 'Ход завершён',
+  running: 'В работе',
+  open: 'Идёт голосование',
+  accepted: 'Принято',
+  returned: 'На доработке',
+  replaced: 'Раунд заменён',
+  invalidated: 'Допуск отозван',
+  applied: 'Патч применён',
+  applying: 'Патч применяется',
+  conflict: 'Конфликт применения',
+  unknown: 'Исход неизвестен',
+};
+
+function label(state: string | null) {
+  return state ? outcomeLabels[state] ?? state : 'Ожидается';
+}
+
+function presetLabel(preset: ComparisonLabel) {
+  return `${preset.name} · версия ${preset.selection.version}`;
+}
+
+function measured(value: number | null, measuredTurns: number, turns: number) {
+  return value == null ? 'Нет данных' : `${format.format(value)} (${measuredTurns}/${turns} ходов)`;
+}
+
+function ComparisonSideReport({ title, result, side, criteria, onOpenRun }: {
+  title: string;
+  result: ComparisonResult;
+  side: ComparisonSide;
+  criteria: Record<string, string>;
+  onOpenRun: (side: ComparisonSide) => void;
+}) {
+  const { usage } = result;
+  return <section className="surface graph-form" aria-label={title}>
+    <h4>{title}</h4>
+    <dl className="comparison-stats">
+      <dt>Ходы через шлюз</dt><dd>{format.format(usage.gatewayTurns)}</dd>
+      <dt>Модели</dt><dd>{usage.models.length ? usage.models.join(', ') : 'Нет данных'}</dd>
+      <dt>Входные токены</dt><dd>{measured(usage.inputTokens, usage.measuredInput, usage.gatewayTurns)}</dd>
+      <dt>Из кэша</dt><dd>{measured(usage.cachedInputTokens, usage.measuredCachedInput, usage.gatewayTurns)}</dd>
+      <dt>Выходные токены</dt><dd>{measured(usage.outputTokens, usage.measuredOutput, usage.gatewayTurns)}</dd>
+      {result.costMicros == null && <><dt>Стоимость</dt><dd>Неизвестна</dd></>}
+      <dt>Бюджет</dt><dd>{result.budgetState === 'registered' ? 'Подтверждён' : 'Ожидает подтверждения шлюзом'}</dd>
+      {result.turnState && <><dt>Последний ход</dt><dd>{label(result.turnState)}</dd></>}
+      <dt>Голосование</dt><dd>{label(result.reviewState)}</dd>
+      {result.application && <><dt>Применение</dt><dd>{label(result.application.state)}</dd></>}
+    </dl>
+    <ul className="comparison-observations">{result.observations.map((observation) => <li key={observation.criterionId}>
+      <strong>{criteria[observation.criterionId] ?? observation.criterionId}</strong>
+      <p>{label(observation.status)}</p>
+      {observation.observation && <p>{observation.observation}</p>}
+      {observation.artifactRef && <p className="field-note">Отчёт {observation.artifactRef}</p>}
+    </li>)}</ul>
+    <div><button type="button" onClick={() => onOpenRun(side)}>Открыть запуск</button></div>
+  </section>;
+}
+
+export function ProjectComparison({ service, project, ready, suggestedBase, onOpenRun }: Props) {
+  const [presets, setPresets] = useState<KernelPreset[]>([]);
+  const [saved, setSaved] = useState<ComparisonSummary[]>([]);
+  const [leftId, setLeftId] = useState('');
+  const [rightId, setRightId] = useState('');
+  const [leftVersion, setLeftVersion] = useState('1');
+  const [rightVersion, setRightVersion] = useState('1');
+  const [goal, setGoal] = useState('Исправить двойную отправку формы');
+  const [base, setBase] = useState(suggestedBase ?? '');
+  const [conditions, setConditions] = useState('Один POST при двойном Enter или клике\nИндикатор ожидания\nПовтор после ошибки');
+  const [materials, setMaterials] = useState('');
+  const [tokens, setTokens] = useState('2048');
+  const [preview, setPreview] = useState<{ plan: ComparisonPlan; input: ComparisonInput }>();
+  const [report, setReport] = useState<ComparisonReport>();
+  const [selected, setSelected] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    void Promise.all([service.presets(), project.comparisons()]).then(
+      ([items, pairs]) => {
+        if (!active) return;
+        setPresets(items);
+        setSaved(pairs);
+      },
+      (failure: unknown) => { if (active) setError(errorMessage(failure, 'Не удалось прочитать сравнения или пресеты.')); },
+    );
+    return () => { active = false; };
+  }, [ready, service, project]);
+
+  useEffect(() => {
+    if (suggestedBase) setBase((current) => current || suggestedBase);
+  }, [suggestedBase]);
+
+  const left = presets.find((preset) => preset.id === leftId);
+  const right = presets.find((preset) => preset.id === rightId);
+
+  async function action(run: () => Promise<void>, fallback: string) {
+    if (pending || !ready) return;
+    setError('');
+    setPending(true);
+    try {
+      await run();
+    } catch (failure) {
+      setError(errorMessage(failure, fallback));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function showPreview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!left || !right) return;
+    const checks = conditions.split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
+    const perSide = Number(tokens);
+    if (!checks.length || !Number.isSafeInteger(perSide) || perSide < 1 || perSide > Math.floor(Number.MAX_SAFE_INTEGER / 2)) {
+      setError('Укажите обязательные условия и целочисленный лимит токенов.');
+      return;
+    }
+    const input: ComparisonInput = {
+      commandId: crypto.randomUUID(),
+      left: { presetId: left.id, version: Number(leftVersion) },
+      right: { presetId: right.id, version: Number(rightVersion) },
+      scenario: {
+        goal: goal.trim(),
+        base: base.trim(),
+        standVersion: 'gh16-form-v1',
+        initialContext: materials.split(/\r?\n/).map((text) => text.trim()).filter(Boolean),
+        criteria: checks.map((expected, index) => ({ id: `check-${index + 1}`, expected, method: 'Chromium' })),
+      },
+      perSide: { tokens: perSide },
+    };
+    void action(async () => setPreview({ plan: await project.previewComparison(input), input }), 'Не удалось подготовить сравнение.');
+  }
+
+  function start() {
+    if (!preview) return;
+    void action(async () => {
+      const pair = await project.startComparison(preview.input);
+      setPreview(undefined);
+      setSelected(pair.id);
+      setReport(undefined);
+      setSaved((pairs) => pairs.some(({ id }) => id === pair.id) ? pairs : [{
+        id: pair.id, goal: pair.plan.scenario.goal, left: pair.plan.left, right: pair.plan.right,
+      }, ...pairs]);
+      setReport(await project.comparison(pair.id));
+    }, 'Не удалось запустить пару или прочитать результат.');
+  }
+
+  function readReport(id: string) {
+    if (!id) {
+      setSelected('');
+      setReport(undefined);
+      return;
+    }
+    setSelected(id);
+    if (report?.comparison.id !== id) setReport(undefined);
+    void action(async () => setReport(await project.comparison(id)), 'Не удалось прочитать отчёт.');
+  }
+
+  return <section className="graph-form" aria-label="Сравнение пресетов">
+    <h3>Сравнение пресетов</h3>
+    <form className="surface graph-form" onSubmit={showPreview} onChange={() => { setPreview(undefined); setError(''); }}>
+      <fieldset className="comparison-fieldset graph-form" disabled={!ready || pending}>
+        <legend>Двойная отправка формы</legend>
+        <p className="field-note">Форма использует стенд gh16-form-v1. Каждое обязательное условие проверяется в Chromium.</p>
+        <div className="comparison-columns">
+          <div className="graph-form">
+            <label>Первый пресет <select aria-label="Первый пресет" required value={leftId} onChange={(event) => {
+              const next = presets.find((preset) => preset.id === event.target.value);
+              setLeftId(event.target.value);
+              setLeftVersion(String(next?.version ?? 1));
+            }}>
+              <option value="">Выберите пресет</option>
+              {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name} · {preset.id.slice(0, 8)}</option>)}
+            </select></label>
+            <label>Версия первого пресета <input type="number" min={1} max={left?.version} required value={leftVersion}
+              onChange={(event) => setLeftVersion(event.target.value)} /></label>
+          </div>
+          <div className="graph-form">
+            <label>Второй пресет <select aria-label="Второй пресет" required value={rightId} onChange={(event) => {
+              const next = presets.find((preset) => preset.id === event.target.value);
+              setRightId(event.target.value);
+              setRightVersion(String(next?.version ?? 1));
+            }}>
+              <option value="">Выберите пресет</option>
+              {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name} · {preset.id.slice(0, 8)}</option>)}
+            </select></label>
+            <label>Версия второго пресета <input type="number" min={1} max={right?.version} required value={rightVersion}
+              onChange={(event) => setRightVersion(event.target.value)} /></label>
+          </div>
+        </div>
+        <label>Цель <input value={goal} onChange={(event) => setGoal(event.target.value)} required maxLength={1000} /></label>
+        <label>Git-коммит <input value={base} placeholder="Полный хеш коммита" onChange={(event) => setBase(event.target.value)}
+          pattern="[0-9a-fA-F]{40}|[0-9a-fA-F]{64}" required /></label>
+        <label>Обязательные условия, по одному на строку
+          <textarea value={conditions} onChange={(event) => setConditions(event.target.value)} required rows={3} />
+        </label>
+        <label>Общий исходный контекст
+          <textarea value={materials} onChange={(event) => setMaterials(event.target.value)} rows={2} />
+        </label>
+        <label>Лимит токенов на попытку <input type="number" min={1} required value={tokens}
+          onChange={(event) => setTokens(event.target.value)} /></label>
+        <div><button type="submit">Предпросмотр сравнения</button></div>
+      </fieldset>
+    </form>
+    {preview && <section className="surface graph-form" aria-label="План сравнения">
+      <h4>План сравнения</h4>
+      <p>{presetLabel(preview.plan.left)} · {presetLabel(preview.plan.right)}</p>
+      <p>Git-коммит <code>{preview.plan.scenario.base}</code></p>
+      <p>{format.format(preview.plan.perSide.tokens ?? 0)} токенов на сторону, {format.format(preview.plan.total.tokens ?? 0)} суммарно</p>
+      <div><button type="button" className="primary" disabled={!ready || pending} onClick={start}>Создать два запуска</button></div>
+    </section>}
+    <div className="project-toolbar">
+      <label>Сохранённое сравнение <select value={selected} disabled={!ready || pending}
+        onChange={(event) => readReport(event.target.value)}>
+        <option value="">Выберите сравнение</option>
+        {saved.map((pair) => <option key={pair.id} value={pair.id}>{pair.goal} · {pair.left.name} / {pair.right.name} · {pair.id.slice(0, 8)}</option>)}
+      </select></label>
+      <button type="button" disabled={!ready || pending || !selected} onClick={() => readReport(selected)}>Обновить отчёт</button>
+    </div>
+    {report && <div className="comparison-columns">
+      <ComparisonSideReport title={presetLabel(report.comparison.plan.left)} result={report.left} side={report.comparison.left}
+        criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))} onOpenRun={onOpenRun} />
+      <ComparisonSideReport title={presetLabel(report.comparison.plan.right)} result={report.right} side={report.comparison.right}
+        criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))} onOpenRun={onOpenRun} />
+    </div>}
+    {error && <p className="notice error" role="alert">{error}</p>}
+  </section>;
+}

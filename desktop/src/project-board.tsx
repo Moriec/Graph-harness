@@ -1,0 +1,147 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { errorMessage } from './llm';
+import type { KernelSnapshot, KernelTask, ProjectResource } from './project-api';
+
+interface BoardProps {
+  snapshot: KernelSnapshot;
+  tasks: KernelTask[];
+  project: ProjectResource;
+  ready: boolean;
+  onSession: (sessionId: string) => void;
+  onRun: (runId: string) => void;
+  onChanged: () => void;
+}
+
+const statuses = {
+  open: 'В очереди',
+  accepted: 'В работе',
+  completed: 'Завершено',
+} as const;
+
+export function waitingReason(task: KernelTask, tasks: KernelTask[]) {
+  if (task.status === 'completed') return '';
+  if (task.transferToAgentId) return 'Ожидает принятия передачи';
+  const unmet = task.dependencies.filter((id) => !tasks.some((entry) => entry.id === id && entry.status === 'completed'));
+  if (unmet.length) return `Ожидает ${unmet.length} зависимостей`;
+  if (task.status === 'open') return task.targetAgentId ? 'Ожидает адресата' : 'Ожидает исполнителя';
+  return '';
+}
+
+export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun, onChanged }: BoardProps) {
+  const [selectedTask, setSelectedTask] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const task = tasks.find((entry) => entry.id === selectedTask);
+  const agentName = (id: string | null) => id ? snapshot.graph.agents.find((agent) => agent.id === id)?.name ?? id : '—';
+
+  async function mutate(action: () => Promise<KernelTask>) {
+    if (!ready || busy) return;
+    setBusy(true);
+    try {
+      const updated = await action();
+      setSelectedTask(updated.id);
+      setCreating(false);
+      setError('');
+      onChanged();
+    } catch (failure) {
+      setError(errorMessage(failure, 'Не удалось сохранить задачу.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function publish(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const authorSessionId = String(data.get('authorSessionId') ?? '');
+    const author = snapshot.sessions.find((session) => session.id === authorSessionId);
+    const runId = author?.runId;
+    if (!runId) return;
+    const targetAgentId = String(data.get('targetAgentId') ?? '');
+    void mutate(() => project.publish(runId, {
+      commandId: crypto.randomUUID(),
+      authorSessionId,
+      title: String(data.get('title') ?? '').trim(),
+      expectedResult: String(data.get('expectedResult') ?? '').trim(),
+      targetAgentId: targetAgentId || undefined,
+    }));
+  }
+
+  const mutable = ready && !busy;
+  return <section className="board-workspace" aria-label="Доска проекта">
+    <div className="project-toolbar">
+      <button type="button" disabled={!mutable || !snapshot.runs.length} onClick={() => setCreating(true)}>Опубликовать задачу</button>
+    </div>
+    {creating && <form className="surface graph-form" onSubmit={publish}>
+      <label>Название <input name="title" required /></label>
+      <label>Ожидаемый результат <textarea name="expectedResult" required /></label>
+      <label>Сессия автора <select name="authorSessionId" required>
+        {snapshot.sessions.filter((session) => session.runId).map((session) => <option key={session.id} value={session.id}>
+          {agentName(session.agentId)} · {snapshot.runs.find((run) => run.id === session.runId)?.goal}
+        </option>)}
+      </select></label>
+      <label>Адресат <select name="targetAgentId">
+        <option value="">Открытая задача</option>
+        {snapshot.graph.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+      </select></label>
+      <div className="project-toolbar">
+        <button type="submit" className="primary" disabled={!mutable}>Опубликовать</button>
+        <button type="button" onClick={() => setCreating(false)}>Отмена</button>
+      </div>
+    </form>}
+    <div className="board-columns">
+      {(Object.keys(statuses) as (keyof typeof statuses)[]).map((status) =>
+        <section key={status} className="board-column" aria-label={statuses[status]}>
+          <h3>{statuses[status]}</h3>
+          <ul>{tasks.filter((item) => item.status === status).map((item) => <li key={item.id}>
+            <button type="button" aria-pressed={selectedTask === item.id} onClick={() => setSelectedTask(item.id)}>
+              <strong>{item.title}</strong>
+              <span>{item.assigneeAgentId ? agentName(item.assigneeAgentId) : 'Исполнитель не назначен'}</span>
+              {waitingReason(item, tasks) && <span>{waitingReason(item, tasks)}</span>}
+            </button>
+          </li>)}</ul>
+        </section>,
+      )}
+    </div>
+    {task && <section className="surface selected-task">
+      <h3>{task.title}</h3>
+      <p className="field-note">ID задачи {task.id}</p>
+      <p>{task.expectedResult}</p>
+      <dl>
+        <dt>Автор</dt><dd>{agentName(task.authorAgentId)}</dd>
+        <dt>Адресат</dt><dd>{agentName(task.targetAgentId)}</dd>
+        <dt>Исполнитель</dt><dd>{agentName(task.assigneeAgentId)}</dd>
+        {waitingReason(task, tasks) && <><dt>Причина ожидания</dt><dd>{waitingReason(task, tasks)}</dd></>}
+      </dl>
+      {task.sessionId && <button type="button" onClick={() => onSession(task.sessionId!)}>Открыть сессию</button>}
+      <button type="button" onClick={() => onRun(task.runId)}>Открыть запуск</button>
+      {task.status === 'open' && <form className="graph-form" onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const agentId = String(data.get('agentId') ?? '');
+        if (agentId) void mutate(() => project.claim(task.id, { agentId, commandId: crypto.randomUUID() }));
+      }}>
+        <label>Принять от имени <select name="agentId" required>
+          {snapshot.graph.agents.filter(({ id }) => !task.targetAgentId || id === task.targetAgentId).map((agent) =>
+            <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+        </select></label>
+        <button type="submit" disabled={!mutable}>Принять задачу</button>
+      </form>}
+      {task.status === 'accepted' && task.sessionId && <form className="graph-form" onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const result = String(data.get('result') ?? '').trim();
+        if (result) void mutate(() => project.complete(task.id, {
+          result, sessionId: task.sessionId!, commandId: crypto.randomUUID(),
+        }));
+      }}>
+        <label>Результат <textarea name="result" required /></label>
+        <button type="submit" disabled={!mutable}>Завершить задачу</button>
+      </form>}
+      {task.result && <div><h4>Результат</h4><p>{task.result}</p></div>}
+    </section>}
+    {error && <p className="notice error" role="alert">{error}</p>}
+  </section>;
+}
