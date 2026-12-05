@@ -593,12 +593,178 @@ paths:
                 $ref: '#/components/schemas/KernelProblem'
         default:
           $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    get:
+      operationId: getRunAcceptance
+      summary: Read patch, criteria, evidence, review rounds and application status
+      responses:
+        '200':
+          description: Acceptance state or command result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunAcceptance' }
+        '401':
+          description: Missing or invalid launch token
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance/criteria:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    put:
+      operationId: setRunAcceptanceCriteria
+      summary: Create a version of mandatory criteria
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetAcceptanceCriteria' }
+      responses:
+        '200':
+          description: Acceptance state or command result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptanceCriteria' }
+        '401':
+          description: Missing or invalid launch token
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance/patches:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: publishRunPatch
+      summary: Publish a version of the exact Git diff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishAcceptancePatch' }
+      responses:
+        '200':
+          description: Acceptance state or command result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptancePatch' }
+        '401':
+          description: Missing or invalid launch token
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance/reports:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: recordPatchCheck
+      summary: Record check evidence for an exact patch and criteria version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordAcceptanceReport' }
+      responses:
+        '200':
+          description: Acceptance state or command result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptanceCheckOutcome' }
+        '401':
+          description: Missing or invalid launch token
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance/rounds:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: openPatchReviewRound
+      summary: Open or explicitly replace a two or three participant review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenAcceptanceRound' }
+      responses:
+        '200':
+          description: Acceptance state or command result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptanceRound' }
+        '401':
+          description: Missing or invalid launch token
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance/rounds/{roundId}/votes:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+      - $ref: '#/components/parameters/AcceptanceRoundId'
+    post:
+      operationId: voteOnPatchReview
+      summary: Cast one vote from an assigned review session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CastAcceptanceVote' }
+      responses:
+        '200':
+          description: Acceptance state or command result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptanceRound' }
+        '401':
+          description: Missing or invalid launch token
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance/rounds/{roundId}/sessions/{sessionId}:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+      - $ref: '#/components/parameters/AcceptanceRoundId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    get:
+      operationId: getPatchReviewContext
+      summary: Read the assigned review context
+      responses:
+        '200':
+          description: Acceptance state or command result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptanceReviewContext' }
+        '401':
+          description: Missing or invalid launch token
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance/apply:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: applyAcceptedPatch
+      summary: Confirm applying the exact accepted patch and round to Git
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmAcceptanceApplication' }
+      responses:
+        '200':
+          description: Acceptance state or command result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptanceApplication' }
+        '401':
+          description: Missing or invalid launch token
+        default: { $ref: '#/components/responses/KernelProblem' }
 components:
   securitySchemes:
     localToken:
       type: http
       scheme: bearer
   parameters:
+    AcceptanceRoundId:
+      name: roundId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     GraphPresetId:
       name: id
       in: path
@@ -697,6 +863,192 @@ components:
         kind: { enum: [repository, personal] }
         directory: { type: [string, 'null'] }
         personalSessionId: { type: [string, 'null'], format: uuid }
+    AcceptancePair:
+      type: object
+      required: [patchVersion, criteriaVersion]
+      properties:
+        patchVersion: { type: integer, minimum: 1 }
+        criteriaVersion: { type: integer, minimum: 1 }
+    AcceptanceCriterion:
+      type: object
+      required: [id, expected, method]
+      properties:
+        id: { type: string }
+        expected: { type: string }
+        method: { type: string }
+    AcceptanceCriteria:
+      type: object
+      required: [version, items]
+      properties:
+        version: { type: integer, minimum: 1 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceCriterion' }
+    AcceptancePatch:
+      type: object
+      required: [version, base, branch, contentHash, diff, diffBase64, authorIds]
+      properties:
+        version: { type: integer, minimum: 1 }
+        base: { type: string }
+        branch: { type: string }
+        contentHash: { type: string }
+        diff: { type: string }
+        diffBase64: { type: [string, 'null'], contentEncoding: base64 }
+        authorIds:
+          type: array
+          items: { type: string }
+    AcceptanceReport:
+      type: object
+      required: [pair, criterionId, checkId, status, observation, artifactRef]
+      properties:
+        pair: { $ref: '#/components/schemas/AcceptancePair' }
+        criterionId: { type: string }
+        checkId: { type: string }
+        status: { enum: [passed, failed, unavailable] }
+        observation: { type: string }
+        artifactRef: { type: string }
+    AcceptanceCheckOutcome:
+      type: object
+      required: [report, admission]
+      properties:
+        report: { $ref: '#/components/schemas/AcceptanceReport' }
+        admission: { enum: [waiting, changes_required, admitted] }
+    AcceptanceReviewer:
+      type: object
+      required: [agentId, sessionId]
+      properties:
+        agentId: { type: string }
+        sessionId: { type: string, format: uuid }
+    AcceptanceVote:
+      type: object
+      required: [agentId, sessionId, decision, reason, author]
+      properties:
+        agentId: { type: string }
+        sessionId: { type: string, format: uuid }
+        decision: { enum: [approve, return] }
+        reason: { type: string }
+        author: { type: boolean }
+    AcceptanceRound:
+      type: object
+      required: [id, pair, threshold, reviewers, votes, state]
+      properties:
+        id: { type: string, format: uuid }
+        pair: { $ref: '#/components/schemas/AcceptancePair' }
+        threshold: { type: integer, minimum: 2 }
+        reviewers:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceReviewer' }
+        votes:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceVote' }
+        state: { enum: [open, accepted, returned, replaced, invalidated] }
+    AcceptanceReviewContext:
+      type: object
+      required: [roundId, pair, reviewer, criteria, patch, reports, visibleVotes]
+      properties:
+        roundId: { type: string, format: uuid }
+        pair: { $ref: '#/components/schemas/AcceptancePair' }
+        reviewer: { $ref: '#/components/schemas/AcceptanceReviewer' }
+        criteria: { $ref: '#/components/schemas/AcceptanceCriteria' }
+        patch: { $ref: '#/components/schemas/AcceptancePatch' }
+        reports:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceReport' }
+        visibleVotes:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceVote' }
+    AcceptanceApplication:
+      type: object
+      required: [id, pair, roundId, state, message]
+      properties:
+        id: { type: string, format: uuid }
+        pair: { $ref: '#/components/schemas/AcceptancePair' }
+        roundId: { type: string, format: uuid }
+        state: { enum: [applying, applied, conflict, unknown] }
+        message: { type: string }
+    RunAcceptance:
+      type: object
+      required: [criteria, patches, reports, rounds, admission, application]
+      properties:
+        criteria:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceCriteria' }
+        patches:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptancePatch' }
+        reports:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceReport' }
+        rounds:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceRound' }
+        admission: { enum: [waiting, changes_required, admitted] }
+        application:
+          anyOf:
+            - { $ref: '#/components/schemas/AcceptanceApplication' }
+            - type: 'null'
+    SetAcceptanceCriteria:
+      type: object
+      required: [commandId, expectedVersion, criteria]
+      properties:
+        commandId: { $ref: '#/components/schemas/KernelCommandId' }
+        expectedVersion: { type: integer, minimum: 0 }
+        criteria:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceCriterion' }
+    PublishAcceptancePatch:
+      type: object
+      required: [commandId, expectedVersion, base, branch, authorIds]
+      oneOf:
+        - required: [diff]
+        - required: [diffBase64]
+      properties:
+        commandId: { $ref: '#/components/schemas/KernelCommandId' }
+        expectedVersion: { type: integer, minimum: 0 }
+        base: { type: string }
+        branch: { type: string }
+        diff: { type: string }
+        diffBase64: { type: string, contentEncoding: base64 }
+        authorIds:
+          type: array
+          items: { type: string }
+    RecordAcceptanceReport:
+      type: object
+      required: [commandId, pair, criterionId, checkId, status, observation, artifactRef]
+      properties:
+        commandId: { $ref: '#/components/schemas/KernelCommandId' }
+        pair: { $ref: '#/components/schemas/AcceptancePair' }
+        criterionId: { type: string }
+        checkId: { type: string }
+        status: { enum: [passed, failed, unavailable] }
+        observation: { type: string }
+        artifactRef: { type: string }
+    OpenAcceptanceRound:
+      type: object
+      required: [commandId, pair, reviewerIds]
+      properties:
+        commandId: { $ref: '#/components/schemas/KernelCommandId' }
+        pair: { $ref: '#/components/schemas/AcceptancePair' }
+        reviewerIds:
+          type: array
+          items: { type: string }
+        replaceRoundId: { type: [string, 'null'], format: uuid }
+    CastAcceptanceVote:
+      type: object
+      required: [commandId, sessionId, decision, reason]
+      properties:
+        commandId: { $ref: '#/components/schemas/KernelCommandId' }
+        sessionId: { type: string, format: uuid }
+        decision: { enum: [approve, return] }
+        reason: { type: string }
+    ConfirmAcceptanceApplication:
+      type: object
+      required: [commandId, pair, roundId, confirmed]
+      properties:
+        commandId: { $ref: '#/components/schemas/KernelCommandId' }
+        pair: { $ref: '#/components/schemas/AcceptancePair' }
+        roundId: { type: string, format: uuid }
+        confirmed: { const: true }
     GraphPreset:
       type: object
       required: [id, name, builtIn, version, configuration]
