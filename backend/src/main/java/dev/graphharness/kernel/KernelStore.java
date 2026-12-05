@@ -97,6 +97,7 @@ public final class KernelStore {
             }
             insertGraph(connection, projectId, updated);
             appendEvent(connection, projectId, "graph.saved", updated);
+            GraphQuestions.graphChanged(connection, projectId, updated);
             return updated;
         });
     }
@@ -138,17 +139,22 @@ public final class KernelStore {
             if (graph.revision() != checked.graph().revision()) {
                 throw KernelProblem.conflict("graph_revision_conflict", "Graph revision has changed");
             }
-            String runId = id();
-            var session = new Session(id(), runId, graph.entryAgentId());
-            var run = new Run(runId, input.goal(), List.copyOf(criteria), base, graph.revision(), graph.entryAgentId(),
-                session.id());
-            execute(connection, "INSERT INTO runs (project_id, id, graph_revision, content) VALUES (?, ?, ?, ?)",
-                projectId, run.id(), run.graphRevision(), JSON.writeValueAsString(run));
-            insertSession(connection, projectId, session);
-            appendEvent(connection, projectId, "run.started", JSON.createObjectNode()
-                .set("run", JSON.valueToTree(run)).set("session", JSON.valueToTree(session)));
-            return run;
+            return insertRun(connection, project, graph, input.goal(), criteria, base);
         });
+    }
+
+    Run insertRun(Connection connection, Project project, Graph graph, String goal, List<String> criteria,
+                  String base) throws SQLException {
+        String projectId = project.id();
+        String runId = id();
+        var session = new Session(id(), runId, graph.entryAgentId());
+        var run = new Run(runId, goal, List.copyOf(criteria), base, graph.revision(), graph.entryAgentId(), session.id());
+        execute(connection, "INSERT INTO runs (project_id, id, graph_revision, content) VALUES (?, ?, ?, ?)",
+            projectId, run.id(), run.graphRevision(), JSON.writeValueAsString(run));
+        insertSession(connection, projectId, session);
+        appendEvent(connection, projectId, "run.started", JSON.createObjectNode()
+            .set("run", JSON.valueToTree(run)).set("session", JSON.valueToTree(session)));
+        return run;
     }
 
     public Run getRun(String projectId, String runId) {
@@ -215,13 +221,18 @@ public final class KernelStore {
                     throw KernelProblem.invalid("Message role must be user or assistant");
                 }
                 requireText(input.text(), "Message text is required");
-                var message = new Message(id(), input.role(), input.text());
-                execute(connection, "INSERT INTO messages (project_id, session_id, content) VALUES (?, ?, ?)",
-                    projectId, sessionId, JSON.writeValueAsString(message));
-                appendEvent(connection, projectId, "session.message_appended", JSON.createObjectNode()
-                    .put("sessionId", sessionId).set("message", JSON.valueToTree(message)));
-                return message;
+                return insertMessage(connection, projectId, sessionId, input.role(), input.text());
             });
+    }
+
+    static Message insertMessage(Connection connection, String projectId, String sessionId, String role, String text)
+        throws SQLException {
+        var message = new Message(id(), role, text);
+        execute(connection, "INSERT INTO messages (project_id, session_id, content) VALUES (?, ?, ?)",
+            projectId, sessionId, JSON.writeValueAsString(message));
+        appendEvent(connection, projectId, "session.message_appended", JSON.createObjectNode()
+            .put("sessionId", sessionId).set("message", JSON.valueToTree(message)));
+        return message;
     }
 
     public List<Message> messages(String projectId, String sessionId) {
@@ -252,7 +263,7 @@ public final class KernelStore {
         return command(commandKey(projectId, commandId, operation, input), resultType, action);
     }
 
-    private <T> T command(CommandKey key, Class<T> resultType, Command<T> action) {
+    <T> T command(CommandKey key, Class<T> resultType, Command<T> action) {
         return database().write(connection -> {
             var project = project(connection, key.projectId());
             T recorded = replay(connection, key, resultType);
@@ -267,7 +278,7 @@ public final class KernelStore {
         });
     }
 
-    private static CommandKey commandKey(String projectId, String commandId, String operation, Object input) {
+    static CommandKey commandKey(String projectId, String commandId, String operation, Object input) {
         requireText(commandId, "Command ID is required");
         if (commandId.length() > 200) {
             throw KernelProblem.invalid("Command ID is too long");
@@ -275,7 +286,7 @@ public final class KernelStore {
         return new CommandKey(projectId, commandId, operation, fingerprint(input));
     }
 
-    private static <T> T replay(Connection connection, CommandKey key, Class<T> resultType) throws SQLException {
+    static <T> T replay(Connection connection, CommandKey key, Class<T> resultType) throws SQLException {
         var existing = one(connection, """
             SELECT operation, fingerprint, result FROM commands WHERE project_id = ? AND id = ?
             """, row -> new SavedCommand(row.getString(1), row.getString(2), row.getString(3)), key.projectId(), key.id());
@@ -444,7 +455,7 @@ public final class KernelStore {
     }
 
     private record RunState(Project project, Graph graph, Run recorded) {}
-    private record CommandKey(String projectId, String id, String operation, String fingerprint) {}
+    record CommandKey(String projectId, String id, String operation, String fingerprint) {}
     private record SavedCommand(String operation, String fingerprint, String result) {}
     private record SessionMessage(String sessionId, AppendMessage message) {}
     private record PositionCommand(String agentId, SavePosition position) {}

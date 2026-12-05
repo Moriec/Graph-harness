@@ -139,6 +139,7 @@ final class KernelBoard {
                     null, result);
                 BoardSessions.close(connection, projectId, sessionId);
                 saveTask(connection, projectId, completed, "task.completed");
+                ProjectTransfers.completed(connection, projectId, completed);
                 return completed;
             });
     }
@@ -215,7 +216,10 @@ final class KernelBoard {
                 if (!RUNNING.equals(current.status()) || !leaseId.equals(current.leaseId())) {
                     throw KernelProblem.conflict("stale_turn_lease", "Turn lease is no longer active");
                 }
-                return BoardSessions.set(connection, projectId, sessionId, current.closeAfterTurn() ? COMPLETED : next);
+                String prepared = GraphQuestions.consumeDeferred(connection, projectId, sessionId);
+                String resolved = prepared == null ? next : prepared;
+                boolean terminal = current.closeAfterTurn() || COMPLETED.equals(next);
+                return BoardSessions.set(connection, projectId, sessionId, terminal ? COMPLETED : resolved);
             });
     }
 
@@ -229,6 +233,7 @@ final class KernelBoard {
                         throw KernelProblem.conflict("turn_outcome_unknown",
                             "Previous turn outcome must be reconciled before resuming");
                     }
+                    GraphQuestions.consumeDeferred(connection, projectId, sessionId);
                 } else if (!WAITING.equals(current.status())) {
                     throw KernelProblem.conflict("session_not_waiting", "Session is not waiting");
                 }
