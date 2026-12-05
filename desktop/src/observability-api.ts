@@ -16,7 +16,7 @@ interface UsageTotals {
 }
 interface UsageGroup extends UsageTotals { key: string; }
 interface ProviderQuota {
-  connectionId: string; scope: string; window: string; unit: string; remaining: number;
+  connectionId: string; scope: string; window: string | null; unit: string; remaining: number;
   observedAt: string; resetsAt: string | null;
 }
 interface Budget {

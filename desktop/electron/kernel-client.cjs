@@ -32,7 +32,7 @@ function memoryPath(id, sessionId) {
 }
 
 function createKernelClient({ endpoint, token }) {
-  async function request(method, path, body, timeout = 8_000) {
+  async function request(method, path, body, timeout = 8_000, allowEmpty = false) {
     let response;
     try {
       const url = await endpoint();
@@ -45,6 +45,7 @@ function createKernelClient({ endpoint, token }) {
     } catch {
       throw new Error('Нет связи с выбранной службой.');
     }
+    if (allowEmpty && response.status === 204) return null;
     const value = await response.json().catch(() => null);
     if (!response.ok || value === null) {
       const error = new Error(value?.message || 'Служба не выполнила запрос проекта.');
@@ -54,7 +55,26 @@ function createKernelClient({ endpoint, token }) {
     return value;
   }
 
+  function budgetScope(id, runId) {
+    projectPath(id);
+    if (runId !== null) resourceId(runId);
+    return { projectId: id, runId };
+  }
+
   return {
+    readBudget(id, runId) {
+      const scope = budgetScope(id, runId);
+      const query = new URLSearchParams({ projectId: scope.projectId });
+      if (scope.runId !== null) query.set('runId', scope.runId);
+      return request('GET', `/gateway-usage/budget?${query}`, undefined, undefined, true);
+    },
+    saveBudget(id, runId, input) {
+      return request('PUT', '/gateway-usage/budget', { ...budgetScope(id, runId), expectedVersion: input.expectedVersion,
+        tokenLimit: input.tokenLimit, moneyLimit: input.moneyLimit });
+    },
+    registerComparisonBudget(id, runId) {
+      return request('PUT', '/gateway-usage/comparison-budget', budgetScope(id, runId), undefined, true);
+    },
     commandReviews: (id) => request('GET', `${projectPath(id)}/command-reviews`),
     decideCommand(id, review, approve) {
       if (typeof approve !== 'boolean') throw new Error('Подтвердите или отклоните указанную команду.');

@@ -139,7 +139,7 @@ export function UsageDashboard({ root, target, connections }: {
         <h4>Квоты провайдера общие для подключения</h4>
         {view.summary.providerQuotas.length ? <ul>{view.summary.providerQuotas.map((quota) => <li
           key={`${quota.connectionId}:${quota.scope}:${quota.window}:${quota.unit}`}>
-          <strong>{labels[quota.connectionId] ?? quota.connectionId}</strong> · {amount(quota.remaining)} {quota.unit} · {quota.scope} · {quota.window}
+          <strong>{labels[quota.connectionId] ?? quota.connectionId}</strong> · {amount(quota.remaining)} {quota.unit} · {quota.scope}{quota.window ? ` · ${quota.window}` : null}
           <p className="field-note">Обновлено {date(quota.observedAt)} · сброс {date(quota.resetsAt)}</p>
         </li>)}</ul> : <p>Нет данных о квотах провайдера</p>}
       </section>

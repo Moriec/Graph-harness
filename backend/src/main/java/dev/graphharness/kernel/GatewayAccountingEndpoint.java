@@ -1,9 +1,12 @@
 package dev.graphharness.kernel;
 
 import dev.graphharness.kernel.GatewayAccounting.BudgetPolicy;
+import dev.graphharness.kernel.GatewayAccounting.BudgetView;
 import dev.graphharness.kernel.GatewayAccounting.Charge;
+import dev.graphharness.kernel.GatewayAccounting.ComparisonCallBudget;
 import dev.graphharness.kernel.GatewayAccounting.Entry;
 import dev.graphharness.kernel.GatewayAccounting.RoutePolicy;
+import dev.graphharness.kernel.GatewayAccounting.UsageEvidence;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -30,13 +33,38 @@ final class GatewayAccountingEndpoint {
         this.store = store;
     }
 
+    @GetMapping("/budget")
+    ResponseEntity<BudgetView> budget(@RequestParam String projectId, @RequestParam(required = false) String runId) {
+        verifyScope(projectId, runId);
+        var view = accounting.budget(projectId, runId);
+        return view == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(view);
+    }
+
     @PutMapping("/budget")
     Map<String, Long> budget(@RequestBody BudgetPolicy body) {
-        var snapshot = store.snapshot(body.projectId());
-        if (body.runId() != null && snapshot.runs().stream().noneMatch(run -> run.id().equals(body.runId()))) {
+        verifyScope(body.projectId(), body.runId());
+        return Map.of("version", accounting.register(body));
+    }
+
+    private void verifyScope(String projectId, String runId) {
+        var snapshot = store.snapshot(projectId);
+        if (runId != null && snapshot.runs().stream().noneMatch(run -> run.id().equals(runId))) {
             throw KernelProblem.missing("Run");
         }
-        return Map.of("version", accounting.register(body));
+    }
+
+    record ComparisonScope(String projectId, String runId) {}
+
+    @GetMapping("/comparison-budget")
+    ResponseEntity<ComparisonCallBudget> comparisonBudget(@RequestParam String projectId, @RequestParam String runId) {
+        var budget = accounting.comparisonCallBudget(projectId, runId);
+        return budget == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(budget);
+    }
+
+    @PutMapping("/comparison-budget")
+    ResponseEntity<Void> comparisonBudget(@RequestBody ComparisonScope scope) {
+        accounting.registerComparison(scope.projectId(), scope.runId());
+        return ResponseEntity.noContent().build();
     }
 
     @PutMapping("/route")
@@ -56,6 +84,11 @@ final class GatewayAccountingEndpoint {
             .filter(entry -> from == null || !entry.observedAt().isBefore(from))
             .filter(entry -> until == null || entry.observedAt().isBefore(until))
             .limit(limit).toList();
+    }
+
+    @PutMapping("/calls/{requestId}/usage")
+    Entry usage(@PathVariable String requestId, @RequestBody UsageEvidence body) {
+        return accounting.reconcileUsage(requestId, body);
     }
 
     @PutMapping("/calls/{requestId}/billing")

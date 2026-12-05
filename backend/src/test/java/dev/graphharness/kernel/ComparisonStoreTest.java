@@ -268,6 +268,77 @@ class ComparisonStoreTest {
     }
 
     @Test
+    void managedLedgerEnforcesRegisteredPairAndSharesOnlyBilledAmountsWithComparison() throws Exception {
+        var pair = comparisons.start(project.id(), input);
+        var ledger = new GatewayAccounting(kernel);
+        ledger.register(new GatewayAccounting.BudgetPolicy(project.id(), null, 0, 1600L, null));
+        ledger.putRoute(new GatewayAccounting.RoutePolicy("provider", "model", java.time.Instant.EPOCH, 600,
+            new GatewayAccounting.Tariff("USD", 1_000_000, 500_000, 1_000_000, "test prices")));
+        var observed = java.time.Instant.parse("2026-02-01T10:00:00Z");
+        var left = accountingCall("left", pair.left());
+        var right = accountingCall("right", pair.right());
+        assertThatThrownBy(() -> ledger.reserve(left, "left", 200, observed))
+            .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("budget_policy_missing");
+        ledger.registerComparison(project.id(), pair.left().runId());
+        assertThat(ledger.registered(new BudgetRequirement(project.id(), pair.id(), pair.right().runId(),
+            pair.plan().perSide(), pair.plan().total()))).isTrue();
+        assertThat(ledger.registered(new BudgetRequirement(project.id(), pair.id(), pair.right().runId(),
+            pair.plan().total(), pair.plan().total()))).isFalse();
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> ledger.reserve(left, "left", 200, observed));
+            var second = pool.submit(() -> ledger.reserve(right, "right", 200, observed));
+            ledger.finish(first.get(), new GatewayAccounting.Measurement("reply", "sent", 600L, 10L, 200L, List.of()));
+            ledger.finish(second.get(), new GatewayAccounting.Measurement("reply", "sent", 600L, 10L, 200L, List.of()));
+        }
+        assertThatThrownBy(() -> ledger.reserve(accountingCall("third", pair.right()), "third", 200, observed))
+            .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("budget_exhausted");
+        var report = new ComparisonStore(kernel, acceptance, ledger);
+        assertThat(report.report(project.id(), pair.id()).left().costMicros()).isNull();
+        var billed = new GatewayAccounting.Charge("USD", java.math.BigDecimal.valueOf(805), "Provider export", "billed");
+        assertThat(ledger.reconcile("left", billed)).isEqualTo(ledger.reconcile("left", billed));
+        assertThat(report.report(project.id(), pair.id()).left().costMicros()).isEqualTo(805);
+        assertThat(report.report(project.id(), pair.id()).right().costMicros()).isNull();
+    }
+
+    @Test
+    void retainsStrictPhysicalCallCapOnBothSidesAfterRestart() {
+        var ledger = new GatewayAccounting(kernel, 10);
+        var uncapped = new Input("different-pair", input.left(), input.right(), input.scenario(), new Budget(100_000L, null, null));
+        var pair = comparisons.start(project.id(), uncapped);
+        ledger.register(new GatewayAccounting.BudgetPolicy(project.id(), null, 0, null, null));
+        ledger.putRoute(new GatewayAccounting.RoutePolicy("provider", "model", java.time.Instant.EPOCH, 5, null));
+        ledger.registerComparison(project.id(), pair.left().runId());
+        var replacement = comparisons.start(project.id(), input);
+        assertThatThrownBy(() -> ledger.registerComparison(project.id(), replacement.left().runId()))
+            .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("budget_policy_missing");
+        var now = java.time.Instant.now();
+        var outside = new GatewayAccounting.Invocation("outside", null, null, null, null, "provider", "model");
+        assertThatThrownBy(() -> ledger.reserve(outside, "never-dispatch", 5, now))
+            .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("budget_policy_missing");
+        var expired = ledger.reserve(accountingCall("not-sent", pair.left()), "expired", 5, now);
+        ledger.finish(expired, new GatewayAccounting.Measurement("deadline_exceeded", "not_sent", null, null, null, List.of()));
+        for (int attempt = 0; attempt < 10; attempt++) {
+            var reservation = ledger.reserve(accountingCall("left-" + attempt, pair.left()), "payload", 5, now);
+            ledger.finish(reservation, new GatewayAccounting.Measurement("reply", "sent", 3L, 0L, 2L, List.of()));
+        }
+        assertThatThrownBy(() -> ledger.reserve(accountingCall("left-11", pair.left()), "payload", 5, now))
+            .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("budget_exhausted");
+        for (int attempt = 0; attempt < 10; attempt++) {
+            var reservation = ledger.reserve(accountingCall("right-" + attempt, pair.right()), "payload", 5, now);
+            ledger.finish(reservation, new GatewayAccounting.Measurement("reply", "sent", 3L, 0L, 2L, List.of()));
+        }
+        var restarted = new GatewayAccounting(new KernelStore(data));
+        assertThatThrownBy(() -> restarted.reserve(accountingCall("pair-21", pair.right()), "payload", 5, now))
+            .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("budget_exhausted");
+        assertThat(restarted.entries().stream().filter(entry -> "sent".equals(entry.measurement().dispatch())).count()).isEqualTo(20);
+    }
+
+    private GatewayAccounting.Invocation accountingCall(String id, Side side) {
+        return new GatewayAccounting.Invocation(id, project.id(), side.runId(), side.graph().entryAgentId(),
+            side.entrySessionId(), "provider", "model");
+    }
+
+    @Test
     void previewDoesNotStartRunsAndRejectsAnOverflowingLimit() {
         var invalid = new Input("invalid", input.left(), input.right(), input.scenario(),
             new Budget(Long.MAX_VALUE, null, null));

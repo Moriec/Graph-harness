@@ -60,7 +60,6 @@ final class UsageObservability {
         ProviderQuota {
             Objects.requireNonNull(connectionId);
             Objects.requireNonNull(scope);
-            Objects.requireNonNull(window);
             Objects.requireNonNull(unit);
             Objects.requireNonNull(remaining);
             Objects.requireNonNull(observedAt);

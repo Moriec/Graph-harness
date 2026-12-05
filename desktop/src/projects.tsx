@@ -9,6 +9,7 @@ import type {
 import { ProjectAcceptance } from './project-acceptance';
 import { ProjectBoard } from './project-board';
 import { emptyActivity, foldActivity } from './graph-activity';
+import { ProjectBudgets } from './project-budgets';
 import { ProjectGraph } from './project-graph';
 import { ProjectCommandReview } from './project-command-review';
 import { ProjectMemory } from './project-memory';
@@ -16,6 +17,15 @@ import { ProjectPresetSelector } from './project-preset-selector';
 import { ProjectPresets } from './project-presets';
 import { ProjectComparison } from './project-comparison';
 import { RunObservability } from './usage-dashboard';
+
+function turnStatus(state: string) {
+  switch (state) {
+    case 'budget_policy_missing': return 'Ход приостановлен. Задайте бюджет проекта и текущего запуска.';
+    case 'budget_exhausted': return 'Ход приостановлен. Остатка бюджета не хватает на следующий запрос.';
+    case 'budget_unverifiable': return 'Ход приостановлен. Служба не может проверить доступный бюджет.';
+    default: return state;
+  }
+}
 
 function projectName(project: KernelProject) {
   return project.directory?.split(/[\\/]/).filter(Boolean).at(-1) || 'Личное пространство';
@@ -96,7 +106,7 @@ export function Projects({ api, target, ready }: ProjectsProps) {
   </>;
 }
 
-type ProjectPage = 'graph' | 'board' | 'history' | 'presets' | 'comparisons' | 'commands' | 'memory';
+type ProjectPage = 'graph' | 'board' | 'history' | 'presets' | 'comparisons' | 'commands' | 'memory' | 'budgets';
 
 function ProjectDetails({ service, project, ready, viewportKey }: {
   service: ProjectApi; project: KernelProject; ready: boolean; viewportKey: string;
@@ -302,7 +312,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         if (visibleSession.current === sending.sessionId) setPrompt('');
         turn.current = null;
       }
-      if (outcome.state !== 'completed' && visibleSession.current === sending.sessionId) setTurnState(outcome.state);
+      if (outcome.state !== 'completed' && visibleSession.current === sending.sessionId) setTurnState(turnStatus(outcome.state));
       setTurnRefresh((value) => value + 1);
     } catch (failure) {
       if (visibleSession.current === sending.sessionId) {
@@ -332,6 +342,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         {project.kind === 'repository' && <button type="button" aria-pressed={page === 'commands'}
           onClick={() => setPage('commands')}>Команды</button>}
         <button type="button" aria-pressed={page === 'memory'} onClick={() => setPage('memory')}>Память</button>
+        <button type="button" aria-pressed={page === 'budgets'} onClick={() => setPage('budgets')}>Бюджет</button>
       </nav>
       <div className="project-options">
         <details className="run-entry"><summary>Новый запуск</summary>
@@ -378,6 +389,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
       {project.kind === 'repository' && <div hidden={page !== 'commands'}>
         <ProjectCommandReview project={api} active={page === 'commands'} ready={ready} agentName={agentName} />
       </div>}
+      {page === 'budgets' && <ProjectBudgets project={api} ready={ready} runs={snapshot.runs} />}
       {page === 'memory' && (sessionId
         ? <ProjectMemory key={sessionId} project={api} sessionId={sessionId} ready={ready} />
         : <p className="field-note">Откройте сессию проекта для поиска по памяти.</p>)}

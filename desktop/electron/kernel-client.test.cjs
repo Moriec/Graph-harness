@@ -225,3 +225,23 @@ test('reads the selected session work state without claiming work', async (t) =>
   assert.equal(typeof client.sessionWork, 'function');
   assert.equal((await client.sessionWork(projectId, sessionId)).status, 'waiting');
 });
+
+test('loads and revises owner budgets for the exact selected scope and handles an unset policy', async (t) => {
+  const runId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
+  const calls = [];
+  const client = await fixture(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    calls.push([request.method, request.url, body ? JSON.parse(body) : undefined]);
+    if (request.method === 'GET' || request.url.endsWith('comparison-budget')) response.writeHead(204).end();
+    else response.end(JSON.stringify({ version: 1 }));
+  });
+  assert.equal(await client.readBudget(projectId, runId), null);
+  assert.deepEqual(await client.saveBudget(projectId, null, { expectedVersion: 0, tokenLimit: 700, moneyLimit: null }), { version: 1 });
+  assert.equal(await client.registerComparisonBudget(projectId, runId), null);
+  assert.deepEqual(calls, [
+    ['GET', `/api/v1/kernel/gateway-usage/budget?projectId=${projectId}&runId=${runId}`, undefined],
+    ['PUT', '/api/v1/kernel/gateway-usage/budget', { projectId, runId: null, expectedVersion: 0, tokenLimit: 700, moneyLimit: null }],
+    ['PUT', '/api/v1/kernel/gateway-usage/comparison-budget', { projectId, runId }],
+  ]);
+});

@@ -261,7 +261,8 @@ public final class ComparisonStore {
             comparison.plan().total());
         return new SideReport(side, runId, patchVersion, observations, reviewState, state.application(),
             budgetAccess.registered(limits) ? "registered" : "registration_required",
-            outcomes.isEmpty() ? null : outcomes.getLast().state(), summary, null);
+            outcomes.isEmpty() ? null : outcomes.getLast().state(), summary,
+            budgetAccess.billedMicros(comparison.projectId(), runId, comparison.plan().perSide().currency()));
     }
 
     private static List<Long> measured(List<TurnLoop.Usage> usage, Function<TurnLoop.Usage, Long> field) {

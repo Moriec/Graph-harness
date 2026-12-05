@@ -4,6 +4,8 @@ import static dev.graphharness.kernel.KernelDatabase.execute;
 import static dev.graphharness.kernel.KernelDatabase.list;
 import static dev.graphharness.kernel.KernelDatabase.one;
 
+import dev.graphharness.kernel.ComparisonModels.Budget;
+import dev.graphharness.kernel.ComparisonModels.BudgetRequirement;
 import dev.graphharness.turn.TurnLoop.Quota;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -13,18 +15,30 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Durable provider-call journal and admission control shared by all LiteLLM callers. */
 @Service
-public final class GatewayAccounting {
+public final class GatewayAccounting implements ComparisonBudgetAccess {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final KernelStore store;
+    private final int comparisonCallsPerSide;
     private volatile boolean initialized;
 
     public GatewayAccounting(KernelStore store) {
+        this(store, 0);
+    }
+
+    @Autowired
+    public GatewayAccounting(KernelStore store, @Value("${HARNESS_COMPARISON_MAX_CALLS_PER_SIDE:0}") int comparisonCallsPerSide) {
         this.store = store;
+        if (comparisonCallsPerSide < 0 || comparisonCallsPerSide > 1_000_000) {
+            throw new IllegalArgumentException("Invalid comparison call cap");
+        }
+        this.comparisonCallsPerSide = comparisonCallsPerSide;
     }
 
     public record Invocation(String requestId, String projectId, String runId, String agentId, String sessionId,
@@ -89,11 +103,23 @@ public final class GatewayAccounting {
         }
     }
 
+    public record ObservedQuota(String scope, String window, String unit, BigDecimal remaining, Instant observedAt,
+                                Instant resetsAt) {
+        public ObservedQuota {
+            requireText(scope);
+            if (window != null) requireText(window);
+            if (!List.of("requests", "tokens", "percent", "credits").contains(unit)
+                    || remaining == null || remaining.signum() < 0 || observedAt == null) {
+                throw new IllegalArgumentException("Invalid provider quota");
+            }
+        }
+    }
+
     public record Measurement(String state, String dispatch, Long inputTokens, Long cachedInputTokens, Long outputTokens,
-                              List<Quota> quotas, String reportedModel, String providerRequestId) {
+                              List<ObservedQuota> observedQuotas, String reportedModel, String providerRequestId) {
         public Measurement(String state, String dispatch, Long inputTokens, Long cachedInputTokens, Long outputTokens,
-                           List<Quota> quotas) {
-            this(state, dispatch, inputTokens, cachedInputTokens, outputTokens, quotas, null, null);
+                           List<ObservedQuota> observedQuotas) {
+            this(state, dispatch, inputTokens, cachedInputTokens, outputTokens, observedQuotas, null, null);
         }
         public Measurement {
             requireText(state);
@@ -102,19 +128,51 @@ public final class GatewayAccounting {
                     || inputTokens != null && cachedInputTokens != null && cachedInputTokens > inputTokens) {
                 throw new IllegalArgumentException("Invalid provider accounting data");
             }
-            quotas = List.copyOf(quotas);
+            observedQuotas = List.copyOf(observedQuotas);
+        }
+
+        public List<Quota> quotas() {
+            return observedQuotas.stream().filter(quota -> quota.window() != null)
+                .map(quota -> new Quota(quota.scope(), quota.window(), quota.unit(), quota.remaining(),
+                    quota.observedAt(), quota.resetsAt())).toList();
+        }
+    }
+
+    public record UsageEvidence(Long inputTokens, Long cachedInputTokens, Long outputTokens, String source) {
+        public UsageEvidence {
+            requireText(source);
+            if (inputTokens == null && cachedInputTokens == null && outputTokens == null
+                    || negative(inputTokens) || negative(cachedInputTokens) || negative(outputTokens)
+                    || inputTokens != null && cachedInputTokens != null && cachedInputTokens > inputTokens) {
+                throw new IllegalArgumentException("Invalid usage evidence");
+            }
         }
     }
 
     public record Entry(Invocation invocation, Instant observedAt, String state, Measurement measurement, Charge charge,
-                        BigDecimal cachePercentage) {}
+                        BigDecimal cachePercentage, String usageEvidenceSource) {}
+    private record ComparisonScope(String projectId, String comparisonId, List<String> runs, Budget perSide, Budget total) {}
+    private record ComparisonRegistration(ComparisonScope scope, int callsPerSide) {}
+
     private record Row(Invocation invocation, String fingerprint, Instant observedAt, String state, Tariff tariff,
-                       long tokenReservation, BigDecimal moneyReservation, Measurement measurement, Charge billed) {
+                       long tokenReservation, BigDecimal moneyReservation, Measurement measurement, Charge billed,
+                       String usageEvidenceSource) {
         Row complete(Measurement next) {
-            return new Row(invocation, fingerprint, observedAt, next.state(), tariff, tokenReservation, moneyReservation, next, billed);
+            return new Row(invocation, fingerprint, observedAt, next.state(), tariff, tokenReservation, moneyReservation, next, billed, usageEvidenceSource);
         }
         Row reconcile(Charge actual) {
-            return new Row(invocation, fingerprint, observedAt, state, tariff, tokenReservation, moneyReservation, measurement, actual);
+            return new Row(invocation, fingerprint, observedAt, state, tariff, tokenReservation, moneyReservation, measurement, actual, usageEvidenceSource);
+        }
+        Row supplement(UsageEvidence evidence) {
+            var next = new Measurement(state, "sent", known(measurement.inputTokens(), evidence.inputTokens()),
+                known(measurement.cachedInputTokens(), evidence.cachedInputTokens()),
+                known(measurement.outputTokens(), evidence.outputTokens()), measurement.observedQuotas(),
+                measurement.reportedModel(), measurement.providerRequestId());
+            String source = next.equals(measurement) ? usageEvidenceSource : evidence.source();
+            if (usageEvidenceSource != null && !usageEvidenceSource.equals(evidence.source()) && !next.equals(measurement)) {
+                throw new Refusal("id_conflict");
+            }
+            return new Row(invocation, fingerprint, observedAt, state, tariff, tokenReservation, moneyReservation, next, billed, source);
         }
         Entry entry() {
             BigDecimal cache = null;
@@ -134,7 +192,7 @@ public final class GatewayAccounting {
                     amount = new Charge(tariff.currency(), estimate, tariff.source(), "estimated");
                 }
             }
-            return new Entry(invocation, observedAt, state, measurement, amount, cache);
+            return new Entry(invocation, observedAt, state, measurement, amount, cache, usageEvidenceSource);
         }
     }
 
@@ -172,12 +230,71 @@ public final class GatewayAccounting {
         });
     }
 
+    public void registerComparison(String projectId, String runId) {
+        database().write(connection -> {
+            var requirement = ComparisonStore.requiredBudget(connection, projectId, runId);
+            if (requirement == null) throw KernelProblem.missing("Comparison");
+            var registration = new ComparisonRegistration(comparison(connection, requirement), comparisonCallsPerSide);
+            if (comparisonCallsPerSide > 0) {
+                var other = one(connection, """
+                    SELECT 1 FROM gateway_comparison_budgets WHERE json_extract(content,'$.callsPerSide')>0
+                    AND (project_id<>? OR comparison_id<>?) LIMIT 1
+                    """, row -> row.getInt(1), projectId, requirement.comparisonId());
+                if (other != null) throw new Refusal("budget_policy_missing");
+            }
+            execute(connection, "INSERT OR IGNORE INTO gateway_comparison_budgets VALUES (?, ?, ?)",
+                projectId, requirement.comparisonId(), JSON.writeValueAsString(registration));
+            if (registeredPolicy(connection, requirement) == null) throw new Refusal("budget_version_conflict");
+            return null;
+        });
+    }
+
+    @Override
+    public boolean registered(BudgetRequirement requirement) {
+        return database().read(connection -> registeredPolicy(connection, requirement) != null);
+    }
+
+    public record ComparisonCallBudget(String comparisonId, List<String> runIds, int callsPerSide,
+                                       long totalCalls, long attemptsUsed) {}
+
+    public ComparisonCallBudget comparisonCallBudget(String projectId, String runId) {
+        return database().read(connection -> {
+            var requirement = ComparisonStore.requiredBudget(connection, projectId, runId);
+            if (requirement == null) return null;
+            var registration = registeredPolicy(connection, requirement);
+            if (registration == null) return null;
+            var scope = registration.scope();
+            var used = attempts(comparisonCalls(connection, projectId, scope.runs()));
+            return new ComparisonCallBudget(scope.comparisonId(), scope.runs(), registration.callsPerSide(),
+                registration.callsPerSide() * 2L, used);
+        });
+    }
+
+    private ComparisonRegistration registeredPolicy(Connection connection, BudgetRequirement requirement) throws SQLException {
+        var saved = one(connection, "SELECT content FROM gateway_comparison_budgets WHERE project_id=? AND comparison_id=?",
+            row -> decode(row.getString(1), ComparisonRegistration.class), requirement.projectId(), requirement.comparisonId());
+        if (saved == null || !Objects.equals(saved.scope(), comparison(connection, requirement))) return null;
+        boolean capped = saved.callsPerSide() > 0 && saved.callsPerSide() <= comparisonCallsPerSide;
+        return comparisonCallsPerSide == 0 || capped ? saved : null;
+    }
+
+    private static ComparisonScope comparison(Connection connection, BudgetRequirement requirement) throws SQLException {
+        var peer = ComparisonStore.counterpart(connection, requirement.projectId(), requirement.runId());
+        if (peer == null) throw new Refusal("budget_policy_missing");
+        return new ComparisonScope(requirement.projectId(), requirement.comparisonId(),
+            java.util.stream.Stream.of(requirement.runId(), peer).sorted().toList(), requirement.perSide(), requirement.total());
+    }
+
     public Reservation reserve(Invocation call, String fingerprint, Integer maxOutputTokens, Instant now) {
         return database().write(connection -> {
             var previous = call(connection, call.requestId());
             if (previous != null) {
                 if (!call.equals(previous.invocation()) || !fingerprint.equals(previous.fingerprint())) throw new Refusal("id_conflict");
                 throw new Refusal(previous.state().equals("pending") ? "request_in_progress" : "outcome_unknown");
+            }
+            if (comparisonCallsPerSide > 0 && (call.projectId() == null || call.runId() == null
+                    || ComparisonStore.requiredBudget(connection, call.projectId(), call.runId()) == null)) {
+                throw new Refusal("budget_policy_missing");
             }
             var route = route(connection, call, now);
             int maximumOutput = maxOutputTokens == null ? 0 : maxOutputTokens;
@@ -186,9 +303,9 @@ public final class GatewayAccounting {
             BigDecimal money = tariff == null || tokens == 0 ? null : tariff.ceiling(route.maxInputTokens(), maximumOutput);
             if (call.projectId() != null) {
                 admit(connection, call.projectId(), null, tokens, money, tariff);
-                if (call.runId() != null) admit(connection, call.projectId(), call.runId(), tokens, money, tariff);
+                if (call.runId() != null) admitRun(connection, call, tokens, money, tariff);
             }
-            var row = new Row(call, fingerprint, now, "pending", tariff, tokens, money, null, null);
+            var row = new Row(call, fingerprint, now, "pending", tariff, tokens, money, null, null, null);
             execute(connection, "INSERT INTO gateway_calls VALUES (?, ?, ?, ?, ?)", call.requestId(),
                 call.projectId(), call.runId(), call.connectionId(), JSON.writeValueAsString(row));
             return new Reservation(call.requestId());
@@ -205,6 +322,18 @@ public final class GatewayAccounting {
             }
             var updated = previous.complete(measurement);
             save(connection, updated);
+            return updated.entry();
+        });
+    }
+
+    public Entry reconcileUsage(String requestId, UsageEvidence evidence) {
+        return database().write(connection -> {
+            var call = call(connection, requestId);
+            if (call == null || call.measurement() == null || "not_sent".equals(call.measurement().dispatch())) {
+                throw new Refusal("unknown_request");
+            }
+            var updated = call.supplement(evidence);
+            if (!updated.equals(call)) save(connection, updated);
             return updated.entry();
         });
     }
@@ -229,17 +358,57 @@ public final class GatewayAccounting {
             row -> decode(row.getString(1), Row.class).entry()));
     }
 
+    private void admitRun(Connection connection, Invocation call, long tokens,
+                                 BigDecimal money, Tariff tariff) throws SQLException {
+        var requirement = ComparisonStore.requiredBudget(connection, call.projectId(), call.runId());
+        var configured = policy(connection, call.projectId(), call.runId());
+        if (requirement == null || configured != null) admit(connection, call.projectId(), call.runId(), tokens, money, tariff);
+        if (requirement == null) return;
+        var registration = registeredPolicy(connection, requirement);
+        if (registration == null) throw new Refusal("budget_policy_missing");
+        var scope = registration.scope();
+        var both = comparisonCalls(connection, call.projectId(), scope.runs());
+        var sideRows = both.stream().filter(row -> call.runId().equals(row.invocation().runId())).toList();
+        if (registration.callsPerSide() > 0 && (attempts(both) >= registration.callsPerSide() * 2L
+            || attempts(sideRows) >= registration.callsPerSide())) {
+            throw new Refusal("budget_exhausted");
+        }
+        var side = requiredPolicy(call.projectId(), call.runId(), scope.perSide());
+        var pair = requiredPolicy(call.projectId(), null, scope.total());
+        validate(side, remaining(side, sideRows), tokens, money, tariff);
+        validate(pair, remaining(pair, both), tokens, money, tariff);
+    }
+
+    private static List<Row> comparisonCalls(Connection connection, String projectId, List<String> runs) throws SQLException {
+        return list(connection, "SELECT content FROM gateway_calls WHERE project_id=? AND run_id IN (?, ?)",
+            row -> decode(row.getString(1), Row.class), projectId, runs.getFirst(), runs.getLast());
+    }
+
+    private static long attempts(List<Row> rows) {
+        return rows.stream().filter(row -> row.measurement() == null || !"not_sent".equals(row.measurement().dispatch())).count();
+    }
+
+    private static BudgetPolicy requiredPolicy(String project, String run, Budget limit) {
+        return new BudgetPolicy(project, run, 0, limit.tokens(),
+            limit.costMicros() == null ? null : new MoneyLimit(limit.currency(), limit.costMicros()));
+    }
+
     private static void admit(Connection connection, String project, String run, long tokens,
                               BigDecimal money, Tariff tariff) throws SQLException {
         var policy = policy(connection, project, run);
         if (policy == null) throw new Refusal("budget_policy_missing");
         if (policy.tokenLimit() == null && policy.moneyLimit() == null) return;
-        var available = remaining(connection, policy);
+        validate(policy, remaining(connection, policy), tokens, money, tariff);
+    }
+
+    private static void validate(BudgetPolicy policy, Remaining available, long tokens, BigDecimal money, Tariff tariff) {
         if (policy.tokenLimit() != null) {
+            if (available.tokens() != null && available.tokens().signum() == 0) throw new Refusal("budget_exhausted");
             if (available.tokens() == null || tokens == 0) throw new Refusal("budget_unverifiable");
             if (available.tokens().compareTo(BigDecimal.valueOf(tokens)) < 0) throw new Refusal("budget_exhausted");
         }
         if (policy.moneyLimit() != null) {
+            if (available.money() != null && available.money().signum() == 0) throw new Refusal("budget_exhausted");
             if (available.money() == null || money == null || !policy.moneyLimit().currency().equals(tariff.currency())) {
                 throw new Refusal("budget_unverifiable");
             }
@@ -247,8 +416,15 @@ public final class GatewayAccounting {
         }
     }
 
-    record Remaining(BigDecimal tokens, BigDecimal money) {}
-    record BudgetView(BudgetPolicy policy, Remaining remaining) {}
+    public record Remaining(BigDecimal tokens, BigDecimal money) {}
+    public record BudgetView(BudgetPolicy policy, Remaining remaining) {}
+
+    public BudgetView budget(String project, String run) {
+        return database().read(connection -> {
+            var policy = policy(connection, project, run);
+            return policy == null ? null : new BudgetView(policy, remaining(connection, policy));
+        });
+    }
 
     List<BudgetView> budgets() {
         return database().read(connection -> {
@@ -263,6 +439,10 @@ public final class GatewayAccounting {
     private static Remaining remaining(Connection connection, BudgetPolicy policy) throws SQLException {
         var rows = list(connection, "SELECT content FROM gateway_calls WHERE project_id=? AND (?='' OR run_id=?)",
             row -> decode(row.getString(1), Row.class), policy.projectId(), key(policy.runId()), policy.runId());
+        return remaining(policy, rows);
+    }
+
+    private static Remaining remaining(BudgetPolicy policy, List<Row> rows) {
         BigDecimal tokens = policy.tokenLimit() == null ? null : BigDecimal.valueOf(policy.tokenLimit());
         var limit = policy.moneyLimit();
         BigDecimal money = limit == null ? null : BigDecimal.valueOf(limit.amountMicros());
@@ -271,6 +451,29 @@ public final class GatewayAccounting {
             if (money != null) money = subtract(money, debitMoney(row, limit.currency()));
         }
         return new Remaining(tokens, money);
+    }
+
+    @Override
+    public Long billedMicros(String project, String run, String currency) {
+        if (currency == null) return null;
+        return database().read(connection -> {
+            var rows = list(connection, "SELECT content FROM gateway_calls WHERE project_id=? AND run_id=?",
+                row -> decode(row.getString(1), Row.class), project, run);
+            BigDecimal amount = null;
+            for (var row : rows) {
+                var measurement = row.measurement();
+                if (measurement != null && "not_sent".equals(measurement.dispatch())) continue;
+                var billed = row.billed();
+                if (billed == null || !currency.equals(billed.currency())) return null;
+                amount = amount == null ? billed.amountMicros() : amount.add(billed.amountMicros());
+            }
+            if (amount == null) return null;
+            try {
+                return amount.longValueExact();
+            } catch (ArithmeticException unrepresentable) {
+                return null;
+            }
+        });
     }
 
     private static BigDecimal debitTokens(Row row) {
@@ -339,6 +542,10 @@ public final class GatewayAccounting {
                  connection_id TEXT NOT NULL, content TEXT NOT NULL)
                 """);
             execute(connection, "CREATE INDEX IF NOT EXISTS gateway_calls_scope ON gateway_calls(project_id, run_id)");
+            execute(connection, """
+                CREATE TABLE IF NOT EXISTS gateway_comparison_budgets(project_id TEXT NOT NULL, comparison_id TEXT NOT NULL,
+                 content TEXT NOT NULL, PRIMARY KEY(project_id, comparison_id))
+                """);
             for (var pending : list(connection, "SELECT content FROM gateway_calls WHERE json_extract(content,'$.state')='pending'",
                     row -> decode(row.getString(1), Row.class))) {
                 save(connection, pending.complete(new Measurement("outcome_unknown", "unknown", null, null, null, List.of())));
@@ -350,6 +557,11 @@ public final class GatewayAccounting {
 
     private static <T> T decode(String content, Class<T> target) {
         return JSON.readValue(content, target);
+    }
+
+    private static Long known(Long observed, Long reported) {
+        if (observed != null && reported != null && !observed.equals(reported)) throw new Refusal("id_conflict");
+        return observed == null ? reported : observed;
     }
 
     private static BigDecimal product(long value, long rate) {

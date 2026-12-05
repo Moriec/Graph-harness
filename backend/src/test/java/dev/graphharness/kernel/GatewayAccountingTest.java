@@ -44,6 +44,14 @@ class GatewayAccountingTest {
         var next = new GatewayAccounting.Invocation("next", "project", "run", "agent", "session", "provider", "model");
         assertThatThrownBy(() -> restarted.reserve(next, "next-hash", 10, observed))
             .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("budget_unverifiable");
+        var evidence = new GatewayAccounting.UsageEvidence(10L, 0L, 3L, "provider report");
+        assertThat(restarted.reconcileUsage(call.invocation().requestId(), evidence))
+            .isEqualTo(restarted.reconcileUsage(call.invocation().requestId(), evidence));
+        assertThat(restarted.entries().getFirst().measurement().outputTokens()).isEqualTo(3);
+        assertThatThrownBy(() -> restarted.reconcileUsage(call.invocation().requestId(),
+            new GatewayAccounting.UsageEvidence(20L, null, null, "provider report")))
+            .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("id_conflict");
+        assertThat(restarted.reserve(next, "next-hash", 10, observed).requestId()).isEqualTo(next.requestId());
     }
 
     @Test
