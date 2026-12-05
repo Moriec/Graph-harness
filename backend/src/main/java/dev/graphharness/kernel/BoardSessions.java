@@ -42,6 +42,12 @@ final class BoardSessions {
                 FOREIGN KEY (project_id, session_id) REFERENCES sessions(project_id, id)
             )
             """);
+        execute(connection, """
+            CREATE TABLE IF NOT EXISTS stopped_runs (
+                project_id TEXT NOT NULL, run_id TEXT NOT NULL,
+                PRIMARY KEY (project_id, run_id)
+            )
+            """);
         if (!hasColumn(connection, "board_sessions", "turn_command_id")) {
             execute(connection, "ALTER TABLE board_sessions ADD COLUMN turn_command_id TEXT");
         }
@@ -71,6 +77,30 @@ final class BoardSessions {
         }
     }
 
+    static boolean stopped(Connection connection, String projectId, String runId) throws SQLException {
+        return runId != null && KernelRouting.hasTable(connection, "stopped_runs") && one(connection,
+            "SELECT 1 FROM stopped_runs WHERE project_id = ? AND run_id = ?",
+            row -> row.getInt(1), projectId, runId) != null;
+    }
+
+    static void requireRunning(Connection connection, String projectId, String runId) throws SQLException {
+        if (stopped(connection, projectId, runId)) {
+            throw KernelProblem.conflict("run_stopped", "Run was stopped by its owner");
+        }
+    }
+
+    static void stop(Connection connection, String projectId, String runId) throws SQLException {
+        if (stopped(connection, projectId, runId)) return;
+        execute(connection, "INSERT INTO stopped_runs (project_id, run_id) VALUES (?, ?)", projectId, runId);
+        for (String id : list(connection, """
+            SELECT s.id FROM sessions s JOIN board_sessions b ON b.project_id = s.project_id AND b.session_id = s.id
+            WHERE s.project_id = ? AND json_extract(s.content, '$.runId') = ? AND b.status = 'ready'
+            """, row -> row.getString(1), projectId, runId)) {
+            set(connection, projectId, id, WAITING);
+        }
+        appendEvent(connection, projectId, "run.stopped", java.util.Map.of("runId", runId));
+    }
+
     static boolean modelBusy(Connection connection, String projectId, String agentId) throws SQLException {
         return one(connection, """
             SELECT 1 FROM board_sessions WHERE project_id = ? AND agent_id = ? AND status = 'running'
@@ -86,11 +116,14 @@ final class BoardSessions {
                 LEFT JOIN comparison_run_graphs pinned ON pinned.project_id = s.project_id AND pinned.run_id = s.run_id
                 WHERE pending.project_id = ? AND pending.agent_id = ? AND pending.status = 'ready'
                     AND pinned.run_id IS NOT DISTINCT FROM ?
+                    AND NOT EXISTS (SELECT 1 FROM stopped_runs x WHERE x.project_id = s.project_id AND x.run_id = s.run_id)
                 ORDER BY pending.sequence LIMIT 1
                 """, row -> row.getString(1), projectId, agentId, comparisonRunId);
         }
         return one(connection, """
-            SELECT session_id FROM board_sessions WHERE project_id = ? AND agent_id = ? AND status = 'ready'
+            SELECT b.session_id FROM board_sessions b JOIN sessions s ON s.project_id = b.project_id AND s.id = b.session_id
+            WHERE b.project_id = ? AND b.agent_id = ? AND b.status = 'ready'
+            AND NOT EXISTS (SELECT 1 FROM stopped_runs x WHERE x.project_id = s.project_id AND x.run_id = json_extract(s.content, '$.runId'))
             ORDER BY sequence LIMIT 1
             """, row -> row.getString(1), projectId, agentId);
     }
@@ -107,6 +140,9 @@ final class BoardSessions {
 
     static KernelBoard.WorkSession set(Connection connection, String projectId, String sessionId, String status)
         throws SQLException {
+        if (READY.equals(status) && stopped(connection, projectId, session(connection, projectId, sessionId).runId())) {
+            status = WAITING;
+        }
         String lease = RUNNING.equals(status) ? UUID.randomUUID().toString() : null;
         if (READY.equals(status)) {
             execute(connection, """
@@ -145,6 +181,7 @@ final class BoardSessions {
 
     static String attachTurn(Connection connection, String projectId, String sessionId, String lease, String command)
         throws SQLException {
+        requireRunning(connection, projectId, session(connection, projectId, sessionId).runId());
         String activeLease = lease == null ? begin(connection, projectId, sessionId).leaseId() : lease;
         var current = active(connection, projectId, sessionId, activeLease, null);
         var session = session(connection, projectId, sessionId);

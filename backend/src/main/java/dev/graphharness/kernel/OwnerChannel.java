@@ -37,14 +37,21 @@ final class OwnerChannel {
     private final Clock clock;
     private volatile boolean initialized;
 
+    private final MemoryStore memory;
+    private final AcceptanceStore acceptance;
+    private final CommandGate gate;
+
     @Autowired
-    OwnerChannel(KernelStore store, KernelRouting routing) {
-        this(store, routing, Clock.systemUTC());
+    OwnerChannel(KernelStore store, KernelRouting routing, MemoryStore memory, AcceptanceStore acceptance, CommandGate gate) {
+        this(store, routing, memory, acceptance, gate, Clock.systemUTC());
     }
 
-    OwnerChannel(KernelStore store, KernelRouting routing, Clock clock) {
+    OwnerChannel(KernelStore store, KernelRouting routing, MemoryStore memory, AcceptanceStore acceptance, CommandGate gate, Clock clock) {
         this.store = store;
         this.routing = routing;
+        this.memory = memory;
+        this.acceptance = acceptance;
+        this.gate = gate;
         this.clock = clock;
     }
 
@@ -113,7 +120,7 @@ final class OwnerChannel {
                         UPDATE telegram_owner SET chat_id = ?, user_id = ?, bind_hash = NULL, bind_expires = NULL WHERE slot = 1
                         """, incoming.chatId(), incoming.userId());
                     enqueue(connection, "tg:" + incoming.updateId(), incoming.chatId(),
-                        new Notice("Привязка подтверждена. Команда /projects покажет доступные проекты.", null), null);
+                        new Notice("Привязка подтверждена. Команда /projects покажет доступные проекты, /help — действия с поручением.", null), null);
                 }
                 record(connection, incoming.updateId(), now);
                 return null;
@@ -143,6 +150,17 @@ final class OwnerChannel {
         if (text.startsWith("/bind ")) {
             return new Notice("Владелец уже привязан.", null);
         }
+        if ("/help".equals(text)) {
+            return new Notice("""
+                /projects — список проектов
+                /project ПРОЕКТ текст — новое поручение
+                /status ПОРУЧЕНИЕ — состояние
+                /stop ПРОЕКТ ПОРУЧЕНИЕ — остановить запуск
+                /finding ПРОЕКТ ПОРУЧЕНИЕ НАХОДКА — прочитать находку и источник
+                /review ПРОЕКТ ПОРУЧЕНИЕ — версия патча, раунд и подтверждение
+                /command ПРОЕКТ ПОРУЧЕНИЕ КОМАНДА — проверить точное действие
+                """.strip(), null);
+        }
         if ("/projects".equals(text)) {
             var projects = store.listProjects().stream().filter(project -> "repository".equals(project.kind())).toList();
             return new Notice(projects.isEmpty() ? "Открытых проектов нет."
@@ -158,6 +176,10 @@ final class OwnerChannel {
                 new TransferInput(command, target.id(), parts[2], List.of()));
             return new Notice("Проект " + name(target) + "\nПоручение " + transfer.taskId() + " добавлено на доску.",
                 transfer.taskId());
+        }
+        String[] action = text.split("\\s+");
+        if (List.of("/stop", "/finding", "/review", "/apply", "/command", "/approve", "/deny").contains(action[0])) {
+            return projectAction(incoming, personal, command, action);
         }
         if (text.startsWith("/status ")) {
             var transfer = routing.transferStatus(personal.id(), personal.personalSessionId(), text.substring(8).strip());
@@ -177,7 +199,7 @@ final class OwnerChannel {
                 """, row -> row.getString(1), incoming.chatId(), incoming.replyMessageId()));
             if (task != null) {
                 var transfer = routing.transferStatus(personal.id(), personal.personalSessionId(), task);
-                if ("completed".equals(transfer.status())) {
+                if ("completed".equals(transfer.status()) || "stopped".equals(transfer.status())) {
                     return statusNotice(transfer);
                 }
                 var session = store.database().read(connection -> KernelBoard.task(connection, transfer.projectId(), task));
@@ -197,6 +219,95 @@ final class OwnerChannel {
         }
         store.appendMessage(personal.id(), personal.personalSessionId(), new AppendMessage(command, "user", text));
         return new Notice("Сохранил сообщение в общей личной сессии.", null);
+    }
+
+    private Notice projectAction(Incoming incoming, Project personal, String command, String[] parts) {
+        int count = switch (parts[0]) {
+            case "/stop", "/review" -> 3;
+            case "/apply" -> 6;
+            default -> 4;
+        };
+        if (parts.length != count) throw KernelProblem.invalid("Проверьте проект, поручение и аргументы команды. Форматы приведены в /help.");
+        var transfer = scopedTransfer(incoming, personal, parts[1], parts[2]);
+        String project = transfer.projectId();
+        String run = transfer.runId();
+        String task = transfer.taskId();
+        String message = switch (parts[0]) {
+            case "/stop" -> {
+                store.database().write(connection -> {
+                    BoardSessions.stop(connection, project, run);
+                    return null;
+                });
+                yield "Запуск остановлен " + run;
+            }
+            case "/finding" -> {
+                var linked = store.database().read(connection -> KernelBoard.task(connection, project, task));
+                String session = linked.sessionId() == null ? store.getRun(project, run).entrySessionId() : linked.sessionId();
+                var hit = memory.search(project, session, parts[3], null, null, 1).stream().findFirst()
+                    .orElseThrow(() -> KernelProblem.missing("Находка"));
+                yield hit.finding().text() + "\nИсточник " + hit.finding().sourceUrl();
+            }
+            case "/review" -> {
+                var state = acceptance.snapshot(project, run);
+                if (state.rounds().isEmpty()) yield "Для поручения ещё нет раунда проверки изменений.";
+                var round = state.rounds().getLast();
+                var pair = round.pair();
+                yield "Раунд " + round.id() + " · " + round.state() + "\nВерсия патча " + pair.patchVersion()
+                    + " · версия критериев " + pair.criteriaVersion() + ("accepted".equals(round.state())
+                    ? "\nПрименить эту версию: /apply " + project + " " + task + " " + pair.patchVersion() + " "
+                        + pair.criteriaVersion() + " " + round.id() : "");
+            }
+            case "/apply" -> {
+                long patch;
+                long criteria;
+                try {
+                    patch = Long.parseLong(parts[3]);
+                    criteria = Long.parseLong(parts[4]);
+                } catch (NumberFormatException invalid) {
+                    throw KernelProblem.invalid("Укажите номера версий патча и критериев из /review.");
+                }
+                var result = acceptance.apply(project, run, new AcceptanceModels.ConfirmApply(command,
+                    new AcceptanceModels.Pair(patch, criteria), parts[5], true));
+                yield "Применение патча " + patch + " · " + result.state();
+            }
+            default -> commandDecision(incoming, transfer, parts[0], parts[3]);
+        };
+        return new Notice(message, task);
+    }
+
+    private String commandDecision(Incoming incoming, Transfer transfer, String action, String id) {
+        var ticket = gate.forOwner(transfer.projectId(), id);
+        if (!transfer.runId().equals(ticket.scope().runId()) ||
+            (ticket.scope().taskId() != null && !transfer.taskId().equals(ticket.scope().taskId()))) {
+            throw KernelProblem.missing("Команда");
+        }
+        var operation = ticket.operation();
+        String arguments = " " + transfer.projectId() + " " + transfer.taskId() + " " + ticket.id();
+        String preview = "Команда " + ticket.id() + " · политика " + ticket.policyVersion() + " · граф " + ticket.graphRevision()
+            + "\n" + operation.shell() + " · " + operation.cwd() + "\n" + operation.script()
+            + "\nДля решения ответьте на это сообщение: /approve" + arguments + " или /deny" + arguments;
+        if (!"owner".equals(ticket.state())) return "Состояние команды " + id + " · " + ticket.state();
+        if (preview.codePointCount(0, preview.length()) > 4090) {
+            throw KernelProblem.invalid("Текст команды не помещается в Telegram. Откройте её в Electron.");
+        }
+        if ("/command".equals(action)) return preview;
+        String shown = incoming.replyMessageId() == null ? null : store.database().read(connection -> one(connection, """
+            SELECT text FROM telegram_outbox WHERE chat_id = ? AND telegram_message_id = ? AND task_id = ? AND state = 'sent'
+            """, row -> row.getString(1), incoming.chatId(), incoming.replyMessageId(), transfer.taskId()));
+        if (!preview.equals(shown)) throw KernelProblem.invalid("Сначала откройте /command" + arguments + " и ответьте на сообщение с точной командой.");
+        return "Состояние команды " + id + " · " + gate.decide(transfer.projectId(), id, "/approve".equals(action)).state();
+    }
+
+    private Transfer scopedTransfer(Incoming incoming, Project personal, String projectId, String taskId) {
+        var transfer = routing.transferStatus(personal.id(), personal.personalSessionId(), taskId);
+        if (!projectId.equals(transfer.projectId())) throw KernelProblem.missing("Поручение");
+        if (incoming.replyMessageId() != null) {
+            String boundTask = store.database().read(connection -> one(connection, """
+                SELECT task_id FROM telegram_outbox WHERE chat_id = ? AND telegram_message_id = ? AND state = 'sent'
+                """, row -> row.getString(1), incoming.chatId(), incoming.replyMessageId()));
+            if (!taskId.equals(boundTask)) throw KernelProblem.missing("Поручение");
+        }
+        return transfer;
     }
 
     private Project selectProject(String value) {
@@ -219,6 +330,7 @@ final class OwnerChannel {
             case "open" -> "ожидает исполнителя";
             case "accepted" -> "в работе";
             case "completed" -> "завершено";
+            case "stopped" -> "остановлено владельцем";
             default -> transfer.status();
         };
         return new Notice("Поручение " + transfer.taskId() + ": " + status

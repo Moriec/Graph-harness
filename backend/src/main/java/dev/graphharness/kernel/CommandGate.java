@@ -361,7 +361,8 @@ final class CommandGate {
                                                                                             .asString()))
                                                     .findFirst()
                                                     .orElse(null);
-                                    if (g.revision() != ticket.graphRevision()
+                                    if (BoardSessions.stopped(c, project, ticket.scope().runId())
+                                            || g.revision() != ticket.graphRevision()
                                             || rules.version() != ticket.policyVersion()
                                             || !permitted(agent)) {
                                         return new Reservation(
@@ -396,7 +397,8 @@ final class CommandGate {
                                         store.database()
                                                 .read(
                                                         c ->
-                                                                graph(c, project).revision()
+                                                                !BoardSessions.stopped(c, project, claim.ticket().scope().runId())
+                                                                        && graph(c, project).revision()
                                                                                 == claim.ticket()
                                                                                         .graphRevision()
                                                                         && policy(c, project)
@@ -426,6 +428,11 @@ final class CommandGate {
                         id);
         if (ticket == null) throw KernelProblem.missing("Command review");
         return ticket;
+    }
+
+    Ticket forOwner(String project, String id) {
+        init();
+        return store.database().read(connection -> read(connection, project, id));
     }
 
     List<Ticket> listForOwner(String project) {

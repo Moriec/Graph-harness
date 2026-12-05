@@ -158,6 +158,9 @@ final class SessionTurns {
     List<Message> history(String project,String session) { return journal.history(project,session); }
 
     private KernelModels.Graph checkRoute(Scope scope, Route expected, Key key, String lease, String dispatch, Telemetry telemetry) {
+        if (store.database().read(connection -> BoardSessions.stopped(connection, scope.projectId(), scope.runId()))) {
+            throw new GatewayFailure("cancelled", dispatch, telemetry);
+        }
         var graph = journal.graphUnderLease(key.project(), key.session(), key.command(), lease);
         var budget = store.comparisonBudget(scope.projectId(), scope.runId());
         if (budget != null && !comparisonBudgets.registered(budget)) {
