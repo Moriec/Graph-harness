@@ -1,0 +1,87 @@
+package dev.graphharness.kernel;
+
+import java.time.Instant;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/kernel/personal")
+final class OwnerChannelController {
+    private final OwnerChannel channel;
+    private final OwnerCalendar calendar;
+    private final ScheduleLookup schedule;
+
+    OwnerChannelController(OwnerChannel channel, OwnerCalendar calendar, ScheduleLookup schedule) {
+        this.channel = channel;
+        this.calendar = calendar;
+        this.schedule = schedule;
+    }
+
+    @PostMapping("/telegram/bind")
+    OwnerChannel.Binding binding() {
+        return channel.newBinding();
+    }
+
+    @GetMapping("/telegram")
+    TelegramStatus status() {
+        return new TelegramStatus(channel.owner() != null);
+    }
+
+    @GetMapping("/reminders")
+    List<OwnerChannel.Reminder> reminders() {
+        return channel.reminders();
+    }
+
+    @PostMapping("/reminders")
+    @ResponseStatus(HttpStatus.CREATED)
+    OwnerChannel.Reminder remind(@RequestBody OwnerChannel.NewReminder input) {
+        return channel.remind(input);
+    }
+
+    @PostMapping("/reminders/{reminderId}/cancel")
+    OwnerChannel.Reminder cancel(@PathVariable String reminderId, @RequestBody Cancel input) {
+        return channel.cancelReminder(reminderId, input.commandId());
+    }
+
+    @GetMapping("/calendar/external/next")
+    ResponseEntity<SpreadsheetSchedule.ClassSlot> nextClass(@RequestParam(required = false) Instant after) {
+        var next = schedule.next(after == null ? Instant.now() : after);
+        return next == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(next);
+    }
+
+    @GetMapping("/calendar/events")
+    List<OwnerCalendar.CalendarEvent> calendarEvents(@RequestParam String from, @RequestParam String until,
+                                                   @RequestParam String zone) {
+        return calendar.events(new OwnerCalendar.WindowInput(from, until, zone));
+    }
+
+    @PostMapping("/calendar/free")
+    ResponseEntity<OwnerCalendar.FreeSlot> free(@RequestBody OwnerCalendar.FreeInput input) {
+        var slot = calendar.free(input);
+        return slot == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(slot);
+    }
+
+    @PostMapping("/calendar/events")
+    @ResponseStatus(HttpStatus.CREATED)
+    OwnerCalendar.CalendarEvent createEvent(@RequestBody OwnerCalendar.EventInput input) {
+        return calendar.create(input);
+    }
+
+    @ExceptionHandler(KernelProblem.class)
+    ResponseEntity<KernelController.Problem> problem(KernelProblem failure) {
+        return KernelController.problem(failure);
+    }
+
+    record TelegramStatus(boolean bound) {}
+    record Cancel(String commandId) {}
+}
