@@ -5,6 +5,56 @@ info:
 security:
   - localToken: []
 paths:
+  /api/v1/kernel/projects/{projectId}/work-decisions:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' } ]
+    get:
+      operationId: listProjectWorkDecisions
+      summary: Read pending owner commands and accepted unapplied patch versions for one project
+      responses:
+        '200':
+          description: Compact references for opening the exact command or acceptance detail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [commands, patches]
+                properties:
+                  commands:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, runId, agentId, sessionId, taskId, scriptPreview]
+                      properties:
+                        id: { type: string }
+                        runId: { type: string }
+                        agentId: { type: string }
+                        sessionId: { type: string }
+                        taskId: { type: [string, 'null'] }
+                        scriptPreview: { type: string, maxLength: 120 }
+                  patches:
+                    type: array
+                    items:
+                      type: object
+                      required: [runId, roundId, patchVersion, criteriaVersion]
+                      properties:
+                        runId: { type: string }
+                        roundId: { type: string }
+                        patchVersion: { type: integer }
+                        criteriaVersion: { type: integer }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/command-reviews/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getOwnerCommandReview
+      responses:
+        '200':
+          description: The specified ticket within the selected project
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandReviewTicket' }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/projects/{projectId}/command-reviews:
     parameters: [ { $ref: '#/components/parameters/KernelProjectId' } ]
     get:

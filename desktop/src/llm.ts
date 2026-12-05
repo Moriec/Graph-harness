@@ -1,3 +1,4 @@
+import type { WorkDecisions } from './project-owner-api';
 import type { SessionWork } from './graph-activity';
 import type { CommandReview, MemoryFilter, MemoryHit, MemorySource } from './project-owner-api';
 import type { RunCheck, RunTrace, UsageFilter, UsageSummary } from './observability-api';
@@ -80,6 +81,8 @@ export interface Harness {
   getGatewayBudget(targetId: number, id: string, runId: string | null): Promise<BudgetView | null>;
   saveGatewayBudget(targetId: number, id: string, runId: string | null, policy: BudgetInput): Promise<{ version: number }>;
   registerComparisonBudget(targetId: number, id: string, runId: string): Promise<void>;
+  getWorkDecisions(targetId: number, project: string): Promise<WorkDecisions>;
+  getCommandReview(targetId: number, project: string, ticket: string): Promise<CommandReview>;
   getCommandReviews(targetId: number, id: string): Promise<CommandReview[]>;
   decideCommand(targetId: number, id: string, ticket: string, approve: boolean): Promise<CommandReview>;
   searchMemory(targetId: number, id: string, sessionId: string, filter: MemoryFilter): Promise<MemoryHit[]>;

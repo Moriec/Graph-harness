@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { applicableRound } from './work-overview-model';
 import { errorMessage } from './llm';
 import type { AcceptancePair, ProjectResource, RunAcceptance } from './project-api';
 
 interface AcceptanceProps {
+  requestedRoundId?: string;
   project: ProjectResource;
   runId: string;
   ready: boolean;
@@ -24,7 +26,7 @@ function samePair(left: AcceptancePair, right: AcceptancePair) {
   return left.patchVersion === right.patchVersion && left.criteriaVersion === right.criteriaVersion;
 }
 
-export function ProjectAcceptance({ project, runId, ready, eventCursor, agentName }: AcceptanceProps) {
+export function ProjectAcceptance({ project, runId, ready, eventCursor, agentName, requestedRoundId }: AcceptanceProps) {
   const [data, setData] = useState<RunAcceptance>();
   const [selected, setSelected] = useState<number>();
   const [selectedCriteria, setSelectedCriteria] = useState<number>();
@@ -68,8 +70,9 @@ export function ProjectAcceptance({ project, runId, ready, eventCursor, agentNam
     pendingCommand.current = undefined;
   }, [approvalKey]);
 
+  const stale = Boolean(requestedRoundId && data && applicableRound(data)?.id !== requestedRoundId);
   async function apply() {
-    if (!ready || !confirmed || round?.state !== 'accepted' || !pair || application || busy) return;
+    if (!ready || stale || error || !confirmed || round?.state !== 'accepted' || !pair || application || busy) return;
     if (pendingCommand.current?.key !== approvalKey) {
       pendingCommand.current = { key: approvalKey, id: crypto.randomUUID() };
     }
@@ -94,10 +97,12 @@ export function ProjectAcceptance({ project, runId, ready, eventCursor, agentNam
     <h3>Приёмка</h3>
     {applyError && <p className="notice error" role="alert">{applyError}</p>}
     {error && <p className="notice error" role="alert">{error}</p>}
-    {data && <p>{admissionLabel[data.admission] ?? data.admission}</p>}
+    {stale && <p className="notice" role="status">{data?.application && data.application.roundId === requestedRoundId
+      ? data.application.message || data.application.state : 'Решение по этой версии больше не требуется.'}</p>}
+    {data && !stale && <p>{admissionLabel[data.admission] ?? data.admission}</p>}
     {data && !patch && <p>Патч ещё не опубликован.</p>}
-    {patch && <section className="surface graph-form">
-      <label>Версия патча <select value={patch.version} onChange={(event) => choosePatch(Number(event.target.value))}>
+    {!stale && patch && <section className="surface graph-form">
+      <label>Версия патча <select disabled={Boolean(requestedRoundId)} value={patch.version} onChange={(event) => choosePatch(Number(event.target.value))}>
         {data?.patches.map(({ version }) => <option key={version} value={version}>{version}</option>)}
       </select></label>
       <p className="field-note">База {patch.base}</p>
@@ -107,8 +112,8 @@ export function ProjectAcceptance({ project, runId, ready, eventCursor, agentNam
         <pre className="patch-diff">{patch.diff}</pre>
       </details>
     </section>}
-    {criteria && <section className="surface graph-form">
-      <label>Версия критериев <select value={criteria.version} onChange={(event) => {
+    {!stale && criteria && <section className="surface graph-form">
+      <label>Версия критериев <select disabled={Boolean(requestedRoundId)} value={criteria.version} onChange={(event) => {
         setSelectedCriteria(Number(event.target.value));
         setConfirmedKey('');
         setResult('');
@@ -122,7 +127,7 @@ export function ProjectAcceptance({ project, runId, ready, eventCursor, agentNam
         )}</ul>
       </li>)}</ul>
     </section>}
-    {round && <section className="surface graph-form">
+    {!stale && round && <section className="surface graph-form">
       <h4>Голосование</h4>
       <p>{roundLabel[round.state] ?? round.state} · Порог {round.threshold}</p>
       <ul>{round.votes.map((vote) => <li key={vote.sessionId}>
@@ -133,7 +138,7 @@ export function ProjectAcceptance({ project, runId, ready, eventCursor, agentNam
         <label className="checkbox"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmedKey(event.target.checked ? approvalKey : '')} />
           Подтверждаю применение выбранной версии
         </label>
-        <button type="button" disabled={!ready || !confirmed || busy} onClick={() => void apply()}>Применить патч</button>
+        <button type="button" disabled={!ready || Boolean(error) || !confirmed || busy} onClick={() => void apply()}>Применить патч</button>
       </div>}
       {application && <p role="status">{application.message ?? application.state}</p>}
       {result && <p role="status">{result}</p>}
