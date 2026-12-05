@@ -57,12 +57,26 @@ function registerHandlers(router) {
     handle(channel, (targetId, ...args) => router.invokeLlm(targetId, method, ...args));
   }
   const kernelHandlers = {
+    'kernel:presets': 'listPresets',
+    'kernel:preset-create': 'createPreset',
+    'kernel:preset-preview': 'previewPreset',
+    'kernel:preset-apply': 'applyPreset',
     'kernel:projects': 'listProjects',
     'kernel:open': 'openProject',
     'kernel:snapshot': 'snapshot',
     'kernel:messages': 'messages',
     'kernel:changes': 'changes',
     'kernel:start-run': 'startRun',
+    'kernel:acceptance': 'acceptance',
+    'kernel:apply-patch': 'applyPatch',
+    'kernel:execute-turn': 'executeTurn',
+    'kernel:personal': 'openPersonal',
+    'kernel:board': 'board',
+    'kernel:save-graph': 'saveGraph',
+    'kernel:save-position': 'savePosition',
+    'kernel:publish-task': 'publishTask',
+    'kernel:claim-task': 'claimTask',
+    'kernel:complete-task': 'completeTask',
   };
   for (const [channel, method] of Object.entries(kernelHandlers)) {
     handle(channel, (targetId, ...args) => router.invokeKernel(targetId, method, ...args));

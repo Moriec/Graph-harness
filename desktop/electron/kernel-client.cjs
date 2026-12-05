@@ -5,8 +5,15 @@ function projectPath(id) {
   return `/projects/${id}`;
 }
 
+function resourceId(value) {
+  if (typeof value !== 'string' || value.length > 200 || !value || value === '.' || value === '..') {
+    throw new Error('Некорректный ID объекта проекта.');
+  }
+  return encodeURIComponent(value);
+}
+
 function createKernelClient({ endpoint, token }) {
-  async function request(method, path, body) {
+  async function request(method, path, body, timeout = 8_000) {
     let response;
     try {
       const url = await endpoint();
@@ -14,7 +21,7 @@ function createKernelClient({ endpoint, token }) {
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       response = await fetch(`${url}/api/v1/kernel${path}`, {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-        redirect: 'error', signal: AbortSignal.timeout(8_000),
+        redirect: 'error', signal: AbortSignal.timeout(timeout),
       });
     } catch {
       throw new Error('Нет связи с выбранной службой.');
@@ -29,6 +36,10 @@ function createKernelClient({ endpoint, token }) {
   }
 
   return {
+    listPresets: () => request('GET', '/presets'),
+    createPreset: (body) => request('POST', '/presets', body),
+    previewPreset: (id, selection) => request('POST', `${projectPath(id)}/preset-preview`, selection),
+    applyPreset: (id, body) => request('POST', `${projectPath(id)}/preset`, body),
     listProjects: () => request('GET', '/projects'),
     openProject(directory) {
       if (typeof directory !== 'string' || !directory.trim() || directory.length > 4096) {
@@ -43,6 +54,30 @@ function createKernelClient({ endpoint, token }) {
       return request('GET', `${projectPath(id)}/sessions/${sessionId}/messages`);
     },
     snapshot: (id) => request('GET', `${projectPath(id)}/snapshot`),
+    acceptance: (id, runId) => request('GET',
+      `${projectPath(id)}/runs/${resourceId(runId)}/acceptance`,
+    ),
+    applyPatch: (id, runId, body) => request('POST',
+      `${projectPath(id)}/runs/${resourceId(runId)}/acceptance/apply`, body, 30_000,
+    ),
+    executeTurn: (id, sessionId, commandId, text) => request(
+      'POST', `${projectPath(id)}/sessions/${resourceId(sessionId)}/turns`, { commandId, text }, 100_000,
+    ),
+    openPersonal: () => request('POST', '/personal'),
+    board: (id) => request('GET', `${projectPath(id)}/board`),
+    saveGraph: (id, graph) => request('PUT', `${projectPath(id)}/graph`, graph),
+    savePosition: (id, agentId, commandId, { x, y }) => request(
+      'PUT', `${projectPath(id)}/layout/${resourceId(agentId)}`, { commandId, x, y },
+    ),
+    publishTask: (id, runId, task) => request(
+      'POST', `${projectPath(id)}/runs/${resourceId(runId)}/tasks`, task,
+    ),
+    claimTask: (id, taskId, body) => request(
+      'POST', `${projectPath(id)}/tasks/${resourceId(taskId)}/claim`, body,
+    ),
+    completeTask: (id, taskId, body) => request(
+      'POST', `${projectPath(id)}/tasks/${resourceId(taskId)}/complete`, body,
+    ),
     async changes(id, cursor) {
       if (typeof cursor !== 'string' || cursor.length > 160) throw new Error('Некорректный курсор событий.');
       try {

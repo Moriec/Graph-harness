@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConnectionsPage } from './connections';
 import { errorMessage } from './llm';
 import type { LlmOperations, Role, ServiceInput, ServiceTarget, Settings } from './llm';
-import { Projects } from './projects';
 import { RolesPage } from './roles';
+
+const Projects = lazy(() => import('./projects').then((module) => ({ default: module.Projects })));
 
 type Page = 'roles' | 'connections' | 'projects' | 'service';
 type Health = 'checking' | 'ready' | 'unavailable';
@@ -80,7 +81,11 @@ function App() {
       {targetError && <p className="notice error" role="alert">{targetError}</p>}
       {api && target && (
         page === 'service' ? <ServiceSettings target={target} onSelect={select} /> :
-          page === 'projects' ? <Projects key={target.id} api={api} target={target} ready={health === 'ready'} /> :
+          page === 'projects' ? (
+            <Suspense fallback={<p role="status">Загрузка проектов…</p>}>
+              <Projects key={target.id} api={api} target={target} ready={health === 'ready'} />
+            </Suspense>
+          ) :
             llm && <ModelWorkspace key={target.id} api={llm} page={page} health={health} onOpenConnections={() => setPage('connections')} />
       )}
     </main>

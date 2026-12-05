@@ -1,4 +1,7 @@
-import type { KernelChanges, KernelMessage, KernelProject, KernelRun, KernelSnapshot } from './projects';
+import type {
+  ApplyPatch, ClaimTask, CompleteTask, CreatePreset, GraphChange, GraphLayout, KernelBoard, KernelChanges, KernelGraph,
+  KernelMessage, KernelProject, KernelRun, KernelSnapshot, KernelTask, KernelPreset, PresetApplication, PresetPreview, PresetSelection, PublishTask, RunAcceptance,
+} from './project-api';
 
 export interface Connection {
   id: string;
@@ -49,12 +52,27 @@ export interface ServiceTarget {
 export interface Harness {
   getServiceTarget(): Promise<ServiceTarget>;
   selectService(input: ServiceInput): Promise<ServiceTarget>;
+  createKernelPreset(targetId: number, body: CreatePreset): Promise<KernelPreset>;
+  listKernelPresets(targetId: number): Promise<KernelPreset[]>;
+  previewKernelPreset(targetId: number, id: string, selection: PresetSelection): Promise<PresetPreview>;
+  applyKernelPreset(targetId: number, id: string, body: PresetApplication): Promise<KernelGraph>;
   listKernelProjects(targetId: number): Promise<KernelProject[]>;
   openKernelProject(targetId: number, directory: string): Promise<KernelProject>;
   getKernelSnapshot(targetId: number, id: string): Promise<KernelSnapshot>;
   getKernelChanges(targetId: number, id: string, cursor: string): Promise<KernelChanges>;
   getKernelMessages(targetId: number, id: string, sessionId: string): Promise<KernelMessage[]>;
   startKernelRun(targetId: number, id: string, commandId: string, goal: string): Promise<KernelRun>;
+  getKernelAcceptance(targetId: number, id: string, runId: string): Promise<RunAcceptance>;
+  applyKernelPatch(targetId: number, id: string, runId: string, body: ApplyPatch): Promise<{ state: string; message?: string }>;
+  executeKernelTurn(targetId: number, id: string, sessionId: string, commandId: string, text: string): Promise<{ state: string }>;
+  openKernelPersonal(targetId: number): Promise<KernelProject>;
+  getKernelBoard(targetId: number, id: string): Promise<KernelBoard>;
+  saveKernelGraph(targetId: number, id: string, graph: GraphChange): Promise<KernelGraph>;
+  saveKernelPosition(targetId: number, id: string, agentId: string, commandId: string,
+    position: { x: number; y: number }): Promise<GraphLayout>;
+  publishKernelTask(targetId: number, id: string, runId: string, task: PublishTask): Promise<KernelTask>;
+  claimKernelTask(targetId: number, id: string, taskId: string, body: ClaimTask): Promise<KernelTask>;
+  completeKernelTask(targetId: number, id: string, taskId: string, body: CompleteTask): Promise<KernelTask>;
   getBackendHealth(): Promise<boolean>;
   forTarget(targetId: number): LlmOperations;
 }
