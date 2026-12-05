@@ -2,8 +2,9 @@ const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { join } = require('node:path');
 const { createInterface } = require('node:readline');
+const { createLlmGateway } = require('./llm-gateway.cjs');
 
-function startBackend({ packaged, resourcesPath }) {
+function startBackend({ packaged, resourcesPath, storage, openExternal }) {
   const javaName = process.platform === 'win32' ? 'java.exe' : 'java';
   const javaHome = packaged ? join(resourcesPath, 'runtime') : process.env.JAVA_HOME;
   const java = javaHome ? join(javaHome, 'bin', javaName) : javaName;
@@ -11,9 +12,15 @@ function startBackend({ packaged, resourcesPath }) {
     ? join(resourcesPath, 'harness-backend.jar')
     : join(__dirname, '..', '..', 'backend', 'target', 'harness-backend.jar');
   const token = randomBytes(32).toString('base64url');
+  const env = { ...process.env };
+  const privateNames = ['HARNESS_API_TOKEN', 'HARNESS_LLM_STORAGE_KEY', 'HARNESS_LLM_STORAGE_FILE'];
+  for (const name of Object.keys(env)) {
+    if (privateNames.includes(name.toUpperCase())) delete env[name];
+  }
+  Object.assign(env, storage.env, { HARNESS_API_TOKEN: token });
 
   const child = spawn(java, ['-jar', jar], {
-    env: { ...process.env, HARNESS_API_TOKEN: token },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -53,6 +60,7 @@ function startBackend({ packaged, resourcesPath }) {
 
   return {
     stop,
+    llm: createLlmGateway({ baseUrl: ready, token, openExternal, storageMessage: storage.message }),
     async health() {
       const base = await ready;
       const response = await fetch(`${base}/api/v1/health`, {
