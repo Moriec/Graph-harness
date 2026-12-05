@@ -47,14 +47,20 @@ function measured(value: number | null, measuredTurns: number, turns: number) {
   return value == null ? 'Нет данных' : `${format.format(value)} (${measuredTurns}/${turns} ходов)`;
 }
 
-function ComparisonSideReport({ title, result, side, criteria, onOpenRun }: {
+function ComparisonSideReport({ title, result, side, criteria, currency, onOpenRun }: {
   title: string;
   result: ComparisonResult;
   side: ComparisonSide;
   criteria: Record<string, string>;
+  currency: string | null | undefined;
   onOpenRun: (side: ComparisonSide) => void;
 }) {
-  const { usage } = result;
+  const { usage, costMicros } = result;
+  const cost = typeof costMicros === 'number' && Number.isSafeInteger(costMicros) && costMicros >= 0
+    && currency && /^[A-Z]{3}$/.test(currency)
+    ? new Intl.NumberFormat('ru-RU', { style: 'currency', currency, currencyDisplay: 'code', maximumFractionDigits: 6 })
+      .format(costMicros / 1_000_000)
+    : 'Неизвестна';
   return <section className="surface graph-form" aria-label={title}>
     <h4>{title}</h4>
     <dl className="comparison-stats">
@@ -63,7 +69,7 @@ function ComparisonSideReport({ title, result, side, criteria, onOpenRun }: {
       <dt>Входные токены</dt><dd>{measured(usage.inputTokens, usage.measuredInput, usage.gatewayTurns)}</dd>
       <dt>Из кэша</dt><dd>{measured(usage.cachedInputTokens, usage.measuredCachedInput, usage.gatewayTurns)}</dd>
       <dt>Выходные токены</dt><dd>{measured(usage.outputTokens, usage.measuredOutput, usage.gatewayTurns)}</dd>
-      {result.costMicros == null && <><dt>Стоимость</dt><dd>Неизвестна</dd></>}
+      <dt>Стоимость</dt><dd>{cost}</dd>
       <dt>Бюджет</dt><dd>{result.budgetState === 'registered' ? 'Подтверждён' : 'Ожидает подтверждения шлюзом'}</dd>
       {result.turnState && <><dt>Последний ход</dt><dd>{label(result.turnState)}</dd></>}
       <dt>Голосование</dt><dd>{label(result.reviewState)}</dd>
@@ -244,9 +250,11 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
     </div>
     {report && <div className="comparison-columns">
       <ComparisonSideReport title={presetLabel(report.comparison.plan.left)} result={report.left} side={report.comparison.left}
-        criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))} onOpenRun={onOpenRun} />
+        criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))}
+        currency={report.comparison.plan.perSide.currency} onOpenRun={onOpenRun} />
       <ComparisonSideReport title={presetLabel(report.comparison.plan.right)} result={report.right} side={report.comparison.right}
-        criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))} onOpenRun={onOpenRun} />
+        criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))}
+        currency={report.comparison.plan.perSide.currency} onOpenRun={onOpenRun} />
     </div>}
     {error && <p className="notice error" role="alert">{error}</p>}
   </section>;
