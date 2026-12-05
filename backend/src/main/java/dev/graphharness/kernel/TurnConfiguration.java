@@ -83,6 +83,25 @@ class TurnConfiguration {
     }
 
     @Bean
+    GatewayMemoryEmbedder memoryEmbedder(
+            @Value("${HARNESS_MEMORY_GATEWAY_URL:}") String url,
+            @Value("${HARNESS_MEMORY_GATEWAY_TOKEN:}") String token,
+            @Value("${HARNESS_MEMORY_EMBEDDING_MODEL:}") String model,
+            @Value("${harness.api.token}") String ownerToken) {
+        return new GatewayMemoryEmbedder(url, token, model, ownerToken);
+    }
+
+    @Bean
+    MemoryStore memory(KernelStore store, GatewayMemoryEmbedder embedder) {
+        return new MemoryStore(store, embedder);
+    }
+
+    @Bean
+    MemoryTools memoryTools(MemoryStore memory) {
+        return new MemoryTools(memory);
+    }
+
+    @Bean
     SessionTurns turns(
             KernelStore store, ConfiguredGateway gateway, List<AgentCapability> capabilities) {
         return new SessionTurns(store, gateway, capabilities);
