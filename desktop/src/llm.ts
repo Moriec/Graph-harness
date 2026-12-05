@@ -2,6 +2,7 @@ export const apiKeyProviders = {
   OPENAI: 'OpenAI',
   ANTHROPIC: 'Anthropic',
   GEMINI: 'Gemini',
+  ZAI: 'Z.AI (GLM)',
 } as const;
 
 export type ApiKeyProvider = keyof typeof apiKeyProviders;
@@ -74,6 +75,7 @@ const providerByKind = {
   OPENAI_API_KEY: apiKeyProviders.OPENAI,
   ANTHROPIC_API_KEY: apiKeyProviders.ANTHROPIC,
   GEMINI_API_KEY: apiKeyProviders.GEMINI,
+  ZAI_API_KEY: apiKeyProviders.ZAI,
 };
 
 export function connectionName(connection: Connection) {

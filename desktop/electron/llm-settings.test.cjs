@@ -116,23 +116,25 @@ test('does not expose device codes paired with a different verification address'
   });
 });
 
-test('routes supported API keys to the provider endpoint and rejects unknown providers', async (t) => {
-  const requests = [];
-  const api = await backend(t, async (request, response) => {
-    let body = '';
-    for await (const chunk of request) body += chunk;
-    requests.push([request.method, request.url, JSON.parse(body)]);
-    json(response, { id: 'a', label: 'Work', kind: 'GEMINI_API_KEY', connected: true, apiKey: 'private' });
-  });
+for (const provider of ['GEMINI', 'ZAI']) {
+  test(`routes ${provider} API keys to the provider endpoint and rejects unknown providers`, async (t) => {
+    const requests = [];
+    const api = await backend(t, async (request, response) => {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      requests.push([request.method, request.url, JSON.parse(body)]);
+      json(response, { id: 'a', label: 'Work', kind: `${provider}_API_KEY`, connected: true, apiKey: 'private' });
+    });
 
-  assert.deepEqual(await api.addApiKeyConnection({ provider: 'GEMINI', label: 'Work', apiKey: 'private', extra: 'ignored' }), {
-    id: 'a', label: 'Work', kind: 'GEMINI_API_KEY', connected: true,
+    assert.deepEqual(await api.addApiKeyConnection({ provider, label: 'Work', apiKey: 'private', extra: 'ignored' }), {
+      id: 'a', label: 'Work', kind: `${provider}_API_KEY`, connected: true,
+    });
+    await assert.rejects(api.addApiKeyConnection({ provider: 'UNKNOWN', label: 'Work', apiKey: 'private' }), /Проверьте/);
+    assert.deepEqual(requests, [['POST', '/api/v1/llm/connections/api-key', {
+      provider, label: 'Work', apiKey: 'private',
+    }]]);
   });
-  await assert.rejects(api.addApiKeyConnection({ provider: 'UNKNOWN', label: 'Work', apiKey: 'private' }), /Проверьте/);
-  assert.deepEqual(requests, [['POST', '/api/v1/llm/connections/api-key', {
-    provider: 'GEMINI', label: 'Work', apiKey: 'private',
-  }]]);
-});
+}
 
 async function temporaryDirectory(t) {
   const path = await mkdtemp(join(tmpdir(), 'harness-llm-test-'));

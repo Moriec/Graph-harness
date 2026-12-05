@@ -14,12 +14,13 @@ import org.springframework.stereotype.Service;
 final class LlmSettings {
     static final String PLUS_ID = "chatgpt-plus";
 
-    enum Kind { CHATGPT_PLUS, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY }
+    enum Kind { CHATGPT_PLUS, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, ZAI_API_KEY }
 
     enum Provider {
         OPENAI("openai", Kind.OPENAI_API_KEY, List.of("gpt-6-luna", "gpt-5.4")),
         ANTHROPIC("anthropic", Kind.ANTHROPIC_API_KEY, List.of("claude-sonnet-5", "claude-opus-4-8")),
-        GEMINI("gemini", Kind.GEMINI_API_KEY, List.of("gemini-3.8-flash", "gemini-3.1-pro-preview"));
+        GEMINI("gemini", Kind.GEMINI_API_KEY, List.of("gemini-3.8-flash", "gemini-3.1-pro-preview")),
+        ZAI("zai", Kind.ZAI_API_KEY, List.of("glm-5.4", "glm-5.3", "glm-5.3-flash"));
 
         final String namespace;
         final Kind kind;

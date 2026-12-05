@@ -53,6 +53,23 @@ class LlmEndpointTest {
     }
 
     @Test
+    void createsZaiConnectionAndListsGlmModelsWithoutExposingTheKey() throws Exception {
+        var created = send("POST", "/connections/api-key", """
+            {"provider":"ZAI","label":"GLM project","apiKey":"fixture.zai-secret"}
+            """);
+
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(created.body()).doesNotContain("fixture.zai-secret");
+        var connection = json.readTree(created.body());
+        assertThat(connection.path("kind").stringValue()).isEqualTo("ZAI_API_KEY");
+        String id = connection.path("id").stringValue();
+
+        var models = send("GET", "/connections/" + id + "/models", null);
+        assertThat(models.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(models.body()).findValuesAsString("id")).contains("glm-5.3", "glm-5.3-flash");
+    }
+
+    @Test
     void disconnectedPlusRouteDoesNotUseAnApiKeyAsFallback() throws Exception {
         var id = UUID.randomUUID();
         assertThat(send("PUT", "/roles/" + id, """

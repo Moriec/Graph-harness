@@ -82,6 +82,36 @@ class LlmGatewayTest {
     }
 
     @Test
+    void routesZaiModelsThroughTheManagedProxyWithTheSelectedKey() {
+        var connection = settings.addApiKey("GLM project", "fixture.zai-secret", LlmSettings.Provider.ZAI);
+        var role = settings.saveRole(UUID.randomUUID(), "Reviewer", connection.id(), "zai/glm-5.3");
+
+        assertThat(gateway.respond(role.id(), "Hello GLM").text()).isEqualTo("Pong");
+
+        var deployment = plans.remove().deployments().getFirst();
+        assertThat(deployment.providerModel()).isEqualTo("zai/glm-5.3");
+        assertThat(deployment.apiKey()).isEqualTo("fixture.zai-secret");
+        assertThat(requests.remove().path("model").stringValue()).isEqualTo(deployment.alias());
+    }
+
+    @Test
+    void usesOnlyAutomaticToolSelectionForZaiAndReplaysTheToolResult() {
+        var connection = settings.addApiKey("GLM project", "fixture.zai-secret", LlmSettings.Provider.ZAI);
+        var role = settings.saveRole(UUID.randomUUID(), "Reviewer", connection.id(), "glm-5.4");
+
+        var reply = gateway.testTool(role.id());
+
+        var first = requests.remove();
+        var second = requests.remove();
+        assertThat(first.path("tool_choice").stringValue()).isEqualTo("auto");
+        assertThat(second.has("tool_choice")).isFalse();
+        assertThat(second.path("tools")).isEqualTo(first.path("tools"));
+        assertThat(second.at("/messages/2/tool_call_id").stringValue()).isEqualTo("call_local");
+        assertThat(json.readTree(second.at("/messages/2/content").stringValue()).path("code").stringValue())
+            .isEqualTo(reply.text());
+    }
+
+    @Test
     void returnsTheLocalFunctionResultToTheSameModelWithItsCallIdentifier() {
         var role = settings.saveRole(UUID.randomUUID(), "Plus", LlmSettings.PLUS_ID, "gpt-test");
 
@@ -111,13 +141,15 @@ class LlmGatewayTest {
             var response = json.createObjectNode();
             response.putObject("usage").put("prompt_tokens", 11).put("completion_tokens", 7);
             var message = response.putArray("choices").addObject().putObject("message").put("role", "assistant");
-            switch (payload.path("tool_choice").stringValue("")) {
-                case "required" -> message.putNull("content").putArray("tool_calls").addObject()
+            var lastMessage = payload.path("messages").get(payload.path("messages").size() - 1);
+            if ("tool".equals(lastMessage.path("role").stringValue())) {
+                message.put("content", json.readTree(lastMessage.path("content").stringValue()).path("code").stringValue());
+            } else if (payload.has("tools")) {
+                message.putNull("content").putArray("tool_calls").addObject()
                     .put("id", "call_local").put("type", "function").putObject("function")
                     .put("name", "make_code").put("arguments", "{}");
-                case "none" -> message.put("content",
-                    json.readTree(payload.at("/messages/2/content").stringValue()).path("code").stringValue());
-                default -> message.put("content", "Pong");
+            } else {
+                message.put("content", "Pong");
             }
             byte[] bytes = response.toString().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");

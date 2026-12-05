@@ -65,7 +65,7 @@ paths:
               type: object
               required: [provider, label, apiKey]
               properties:
-                provider: { enum: [OPENAI, ANTHROPIC, GEMINI] }
+                provider: { enum: [OPENAI, ANTHROPIC, GEMINI, ZAI] }
                 label: { type: string, minLength: 1, maxLength: 80 }
                 apiKey: { type: string, minLength: 8, maxLength: 512, writeOnly: true }
       responses:
@@ -252,7 +252,7 @@ components:
       properties:
         id: { type: string }
         label: { type: string }
-        kind: { enum: [CHATGPT_PLUS, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY] }
+        kind: { enum: [CHATGPT_PLUS, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, ZAI_API_KEY] }
         connected: { type: boolean }
     LlmRoleInput:
       type: object

@@ -51,7 +51,7 @@ function requestBody(input, requiredFields, nullableFields = []) {
 }
 
 const chatGptDeviceUrl = 'https://auth.openai.com/codex/device';
-const apiKeyProviders = new Set(['OPENAI', 'ANTHROPIC', 'GEMINI']);
+const apiKeyProviders = new Set(['OPENAI', 'ANTHROPIC', 'GEMINI', 'ZAI']);
 
 function publicOAuth(oauth) {
   const hasDeviceCode = oauth.status === 'PENDING'
