@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 /** Executes a previously authorized command in a service-owned per-run copy. */
 public final class ContainerRunner {
     public enum Shell {
+        BASH("public.ecr.aws/docker/library/bash@sha256:7735d3c2e575aa30afc281d80934d6ad89e55920de2d70094c8a6d92197f11d4", List.of("/usr/local/bin/bash","--noprofile","--norc","-c")),
         SH("public.ecr.aws/docker/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f", List.of("/bin/sh", "-c")),
         POWERSHELL("mcr.microsoft.com/powershell@sha256:62300a213a9293916333df2b014cd3a8f22fb0b0b65f2bb446aaf436bcf8c868", List.of(
             "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command"));
@@ -35,13 +36,27 @@ public final class ContainerRunner {
 
     public Result execute(Path copy, Shell shell, String command, Duration timeout)
             throws IOException, InterruptedException {
+        return execute(copy,shell,command,timeout,".");
+    }
+
+    public Result execute(Path copy, Shell shell,String command,Duration timeout,String cwd)
+            throws IOException,InterruptedException {
+        Path directory = copy.toRealPath();
+        Path working = directory.resolve(cwd).toRealPath();
+        if (!working.startsWith(directory) || !Files.isDirectory(working)) throw new IllegalArgumentException("Invalid sandbox cwd");
+        String workdir = "/work/" + directory.relativize(working).toString().replace(java.io.File.separatorChar,'/');
         var arguments = new ArrayList<>(shell.invocation.subList(1, shell.invocation.size()));
         arguments.add(command);
-        return execute(copy, shell.image, shell.invocation.getFirst(), arguments, timeout, false);
+        return execute(copy, shell.image, shell.invocation.getFirst(), arguments, timeout, false, workdir);
     }
 
     Result execute(Path copy, String image, String executable, List<String> arguments, Duration timeout,
                    boolean readOnlyCopy) throws IOException, InterruptedException {
+        return execute(copy,image,executable,arguments,timeout,readOnlyCopy,"/work");
+    }
+
+    private Result execute(Path copy,String image,String executable,List<String> arguments,Duration timeout,
+                           boolean readOnlyCopy,String workdir) throws IOException,InterruptedException {
         Path directory = copy.toRealPath();
         if (!copies.equals(directory.getParent()) || !Files.isDirectory(directory)
                 || directory.toString().contains(",") || directory.toString().contains("\"")) {
@@ -55,7 +70,7 @@ public final class ContainerRunner {
             "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--pids-limit=64", "--memory=256m", "--cpus=1", "--user=" + sandboxUser(directory),
             "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=32m", "--env=HOME=/tmp", "--log-driver=none",
-            "--mount", "type=bind,src=" + directory + ",dst=/work,bind-recursive=disabled" + (readOnlyCopy ? ",readonly" : ""), "--workdir=/work",
+            "--mount", "type=bind,src=" + directory + ",dst=/work,bind-recursive=disabled" + (readOnlyCopy ? ",readonly" : ""), "--workdir="+workdir,
             "--entrypoint", executable, image));
         create.addAll(arguments);
         try (var container = new ContainerLease(name)) {

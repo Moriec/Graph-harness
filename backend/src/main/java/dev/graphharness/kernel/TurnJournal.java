@@ -199,7 +199,8 @@ final class TurnJournal {
             WHERE m.project_id = ? AND m.session_id = ? ORDER BY m.sequence
             """, row -> {
                 if (row.getString(2) != null) {
-                    return JSON.readValue(row.getString(2), new TypeReference<List<TurnLoop.Message>>() {});
+                    var nativeMessages = JSON.readValue(row.getString(2), new TypeReference<List<TurnLoop.Message>>() {});
+                    if (!nativeMessages.isEmpty()) return nativeMessages;
                 }
                 var message = JSON.readValue(row.getString(1), KernelModels.Message.class);
                 return List.of("user".equals(message.role()) ? TurnLoop.Message.user(message.text())

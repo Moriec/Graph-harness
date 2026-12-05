@@ -21,11 +21,13 @@ final class ProjectPresetReferenceAccess implements PresetReferenceAccess {
         .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
         .build();
     private final LlmSettings settings;
+    private final McpTools mcp;
     private final Path grantFile;
 
-    ProjectPresetReferenceAccess(LlmSettings settings,
+    ProjectPresetReferenceAccess(LlmSettings settings, McpTools mcp,
             @Value("${HARNESS_PRESET_CONNECTION_GRANTS_FILE:}") String grantFile) {
         this.settings = settings;
+        this.mcp = mcp;
         this.grantFile = grantFile.isBlank() ? null : Path.of(grantFile).toAbsolutePath();
     }
 
@@ -36,6 +38,7 @@ final class ProjectPresetReferenceAccess implements PresetReferenceAccess {
                 && settings.hasAvailableConnection(reference.key());
             case "skill" -> project.directory() != null
                 && WorkspaceTools.hasProjectSkill(Path.of(project.directory()), reference.key());
+            case "mcp" -> mcp.registeredFor(project.id(), reference.key());
             default -> false;
         };
     }
