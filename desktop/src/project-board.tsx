@@ -10,6 +10,9 @@ interface BoardProps {
   ready: boolean;
   onSession: (sessionId: string) => void;
   onRun: (runId: string) => void;
+  selectedTask: string;
+  onSelect: (id: string) => void;
+  onBack?: () => void;
   onChanged: () => void;
 }
 
@@ -28,8 +31,8 @@ export function waitingReason(task: KernelTask, tasks: KernelTask[]) {
   return '';
 }
 
-export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun, onChanged }: BoardProps) {
-  const [selectedTask, setSelectedTask] = useState('');
+export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun, onChanged,
+  selectedTask, onSelect: setSelectedTask, onBack }: BoardProps) {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -70,7 +73,9 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
   }
 
   const mutable = ready && !busy;
-  return <section className="board-workspace" aria-label="Доска проекта">
+  return <section className="board-workspace" aria-label="Доска проекта" onKeyDown={(event) => {
+    if (event.key === 'Escape' && onBack && !creating) { event.preventDefault(); onBack(); }
+  }}>
     <div className="project-toolbar">
       <button type="button" disabled={!mutable || !snapshot.runs.length} onClick={() => setCreating(true)}>Опубликовать задачу</button>
     </div>
@@ -106,7 +111,8 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
       )}
     </div>
     {task && <section className="surface selected-task">
-      <h3>{task.title}</h3>
+      {onBack && <button className="link-button" type="button" onClick={onBack}>← К вершине графа</button>}
+      <h3 tabIndex={-1}>{task.title}</h3>
       <p className="field-note">ID задачи {task.id}</p>
       <p>{task.expectedResult}</p>
       <dl>

@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
-  Background, Controls, MarkerType, ReactFlow,
+  Background, Controls, MarkerType, Position, ReactFlow,
 } from '@xyflow/react';
 import type { Edge, Node, NodeChangeset, Viewport, XYPosition } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { errorMessage } from './llm';
-import { waitingReason } from './project-board';
+import { SessionInspector } from './session-inspector';
+import type { GraphActivity } from './graph-activity';
 import type {
   GraphAgent, GraphLink, KernelGraph, KernelSnapshot, KernelTask, ProjectResource,
 } from './project-api';
@@ -19,6 +20,10 @@ interface ProjectGraphProps {
   ready: boolean;
   onGraph: (graph: KernelGraph) => void;
   onSession: (id: string) => void;
+  visible: boolean;
+  activity: GraphActivity;
+  boardError: string;
+  onTask: (id: string, agentId: string) => void;
 }
 
 const positionFallback = (index: number) => ({ x: (index % 3) * 230, y: Math.floor(index / 3) * 125 });
@@ -51,9 +56,9 @@ function persistViewport(projectId: string, value: Viewport) {
   }
 }
 
-export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, onGraph, onSession }: ProjectGraphProps) {
+export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, visible, activity, boardError, onGraph, onSession, onTask }: ProjectGraphProps) {
   const { graph, layout } = snapshot;
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(graph.entryAgentId);
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const [neighbors, setNeighbors] = useState(false);
   const [nodes, setNodes] = useState<Node[]>([]);
@@ -80,23 +85,30 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, onG
     const positions = new Map(layout.map(({ agentId, x, y }) => [agentId, { x, y }]));
     setNodes((current) => {
       const currentNodes = new Map(current.map((node) => [node.id, node]));
-      return graph.agents.filter(({ id }) => scopedIds.has(id)).map(({ id, name }) => ({
-        ...currentNodes.get(id),
-        id,
-        position: localPositions.current.get(id) ?? positions.get(id) ??
-          positionFallback(graph.agents.findIndex((entry) => entry.id === id)),
-        data: { label: <div>
-          <div>{name}{graph.entryAgentId === id ? ' · вход' : ''}</div>
-          {tasks.some((task) => task.assigneeAgentId === id && task.status === 'accepted') && <small>В работе</small>}
-          {tasks.some((task) => (task.targetAgentId === id || task.assigneeAgentId === id) && waitingReason(task, tasks)) &&
-            <small>Ожидание</small>}
-        </div> },
-        className: id === highlighted ? 'graph-agent highlighted' : 'graph-agent',
-        selected: id === selected,
-        draggable: ready,
-      }));
+      return graph.agents.filter(({ id }) => scopedIds.has(id)).map(({ id, name }) => {
+        const sessions = snapshot.sessions.filter(session => session.agentId === id);
+        const states = sessions.map(session => activity.states.get(session.id));
+        const active = states.filter(state => state === 'running').length;
+        const waiting = states.filter(state => state === 'waiting').length;
+        return {
+          ...currentNodes.get(id), id, sourcePosition: Position.Right, targetPosition: Position.Left,
+          position: localPositions.current.get(id) ?? positions.get(id) ??
+            positionFallback(graph.agents.findIndex((entry) => entry.id === id)),
+          data: { label: <div className="node-body">
+            <span className="node-name"><span className="node-glyph" aria-hidden="true">◇</span>{name}</span>
+            <span className="node-meta">{graph.entryAgentId === id && <span>Вход · </span>}
+              {waiting > 0 && <span className="node-wait">Ожидание · {waiting}</span>}
+              {waiting > 0 && active > 0 && ' · '}
+              {active > 0 && <span>В работе · {active}</span>}
+              {!waiting && !active && (sessions.length ? 'Сессии · ' + sessions.length : 'Без сессий')}
+            </span>
+          </div> },
+          className: id === highlighted ? 'graph-agent highlighted' : 'graph-agent',
+          selected: id === selected, draggable: ready,
+        };
+      });
     });
-  }, [graph, layout, selected, highlighted, ready, scopedIds, tasks]);
+  }, [graph, layout, selected, highlighted, ready, scopedIds, snapshot.sessions, activity.states]);
 
   const edges = graph.links.flatMap((link, index): Edge[] => {
     if (!scopedIds.has(link.fromAgentId) || !scopedIds.has(link.toAgentId)) return [];
@@ -242,61 +254,61 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, onG
     </form>}
     {error && <p className="notice error" role="alert">{error}</p>}
     {positionError && <p className="notice error" role="alert">{positionError}</p>}
-    <div className="graph-canvas" onFocusCapture={(event) => {
-      const target = event.target as HTMLElement;
-      setHighlighted(target.closest<HTMLElement>('.react-flow__node')?.dataset.id ?? null);
-    }} onBlurCapture={() => setHighlighted(null)}>
-      <ReactFlow nodes={nodes} edges={edges}
-        fitView={!persistedViewport}
-        defaultViewport={persistedViewport}
-        onMoveEnd={(_event, value) => persistViewport(viewportKey, value)}
-        onNodesChange={changeNodes}
-        onNodeClick={(_event, item) => setSelected(item.id)}
-        onNodeMouseEnter={(_event, item) => setHighlighted(item.id)}
-        onNodeMouseLeave={() => setHighlighted(null)}
-        onPaneClick={() => { setSelected(null); setNeighbors(false); }}
-        nodesConnectable={false}
-        deleteKeyCode={null}
-        maxZoom={2.5}
-        minZoom={0.2}
-        className="dark"
-        ariaLabelConfig={{
-          'node.a11yDescription.default': 'Выберите вершину клавишей Enter и перемещайте её стрелками.',
-          'controls.zoomIn.ariaLabel': 'Приблизить',
-          'controls.zoomOut.ariaLabel': 'Отдалить',
-          'controls.fitView.ariaLabel': 'Вписать граф',
-        }}>
-        <Background gap={20} color="#354438" />
-        <Controls showInteractive={false} />
-      </ReactFlow>
+    <div className="graph-split">
+      <div className="graph-canvas-panel">
+        <div className="canvas-heading"><h3>Карта агентов</h3><span>Вершины {scopedAgents.length} · Связи {edges.length}</span></div>
+        <div className="graph-canvas" onFocusCapture={(event) => {
+          const target = event.target as HTMLElement;
+          setHighlighted(target.closest<HTMLElement>('.react-flow__node')?.dataset.id ?? null);
+        }} onBlurCapture={() => setHighlighted(null)}>
+          <ReactFlow nodes={nodes} edges={edges}
+            fitView={!persistedViewport}
+            defaultViewport={persistedViewport}
+            onMoveEnd={(_event, value) => persistViewport(viewportKey, value)}
+            onNodesChange={changeNodes}
+            onNodeClick={(_event, item) => setSelected(item.id)}
+            onNodeMouseEnter={(_event, item) => setHighlighted(item.id)}
+            onNodeMouseLeave={() => setHighlighted(null)}
+            onPaneClick={() => { setSelected(null); setNeighbors(false); }}
+            nodesConnectable={false}
+            deleteKeyCode={null}
+            maxZoom={2.5}
+            minZoom={0.2}
+            className="dark"
+            ariaLabelConfig={{
+              'node.a11yDescription.default': 'Выберите вершину клавишей Enter и перемещайте её стрелками.',
+              'controls.zoomIn.ariaLabel': 'Приблизить',
+              'controls.zoomOut.ariaLabel': 'Отдалить',
+              'controls.fitView.ariaLabel': 'Вписать граф',
+            }}>
+            <Background gap={20} color="#354438" />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </div>
+        <p className="graph-legend"><span aria-hidden="true">⟶</span> Разрешённое взаимодействие</p>
+      </div>
+      <aside className="graph-agent-card" aria-label="Инспектор вершины">
+      {agent ? <>
+        <SessionInspector key={agent.id} agent={agent} snapshot={snapshot} tasks={tasks} activity={activity} project={project}
+          boardError={boardError} ready={ready && visible} onSession={onSession} onTask={onTask} />
+        <details className="node-settings"><summary>Настройки вершины</summary>
+        <AgentForm key={agent.id} agent={agent} isEntry={graph.entryAgentId === agent.id} editable={editable} onSave={saveAgent} />
+        {graph.links.some((link) => link.fromAgentId === agent.id || link.toAgentId === agent.id) && <h4>Связи</h4>}
+        <ul>{graph.links.map((link, index) => {
+          if (link.fromAgentId !== agent.id && link.toAgentId !== agent.id) return null;
+          const name = (id: string) => graph.agents.find((item) => item.id === id)?.name ?? id;
+          return <li key={index} className="project-toolbar">
+            {name(link.fromAgentId)} → {name(link.toAgentId)}
+            <button type="button" disabled={!editable} onClick={() => {
+              void save({ entryAgentId: graph.entryAgentId, agents: graph.agents,
+                links: graph.links.filter((_item, current) => current !== index) });
+            }}>Удалить связь</button>
+          </li>;
+        })}</ul>
+        </details>
+      </> : <div className="inspector-empty"><h3>Инспектор вершины</h3><p>Выберите вершину на графе, чтобы открыть её сессии и поручения.</p></div>}
+      </aside>
     </div>
-    {agent && <section className="surface graph-agent-card">
-      <h3>{agent.name}</h3>
-      <AgentForm key={agent.id} agent={agent} isEntry={graph.entryAgentId === agent.id} editable={editable} onSave={saveAgent} />
-      <h4>Сессии вершины</h4>
-      <ul>{snapshot.sessions.filter((session) => session.agentId === agent.id).map((session) => (
-        <li key={session.id}>
-          <button type="button" onClick={() => onSession(session.id)}>{session.id}</button>
-          {tasks.filter((task) => task.sessionId === session.id).map((task) =>
-            <p key={task.id} className="field-note">{task.title} · {waitingReason(task, tasks) || (
-              task.status === 'completed' ? 'Завершено' : 'В работе'
-            )}</p>,
-          )}
-        </li>
-      ))}</ul>
-      {graph.links.some((link) => link.fromAgentId === agent.id || link.toAgentId === agent.id) && <h4>Связи</h4>}
-      <ul>{graph.links.map((link, index) => {
-        if (link.fromAgentId !== agent.id && link.toAgentId !== agent.id) return null;
-        const name = (id: string) => graph.agents.find((item) => item.id === id)?.name ?? id;
-        return <li key={index} className="project-toolbar">
-          {name(link.fromAgentId)} → {name(link.toAgentId)}
-          <button type="button" disabled={!editable} onClick={() => {
-            void save({ entryAgentId: graph.entryAgentId, agents: graph.agents,
-              links: graph.links.filter((_item, current) => current !== index) });
-          }}>Удалить связь</button>
-        </li>;
-      })}</ul>
-    </section>}
     {!graph.agents.length && <p className="field-note">Добавьте входную вершину, чтобы запустить работу в проекте.</p>}
   </section>;
 }

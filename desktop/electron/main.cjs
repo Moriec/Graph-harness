@@ -87,6 +87,7 @@ function registerHandlers(router) {
     'kernel:apply-patch': 'applyPatch',
     'kernel:execute-turn': 'executeTurn',
     'kernel:personal': 'openPersonal',
+    'kernel:session-work': 'sessionWork',
     'kernel:board': 'board',
     'kernel:save-graph': 'saveGraph',
     'kernel:save-position': 'savePosition',

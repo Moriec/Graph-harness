@@ -214,3 +214,14 @@ test('memory source uses the server route in the current project and session', a
 
   assert.equal((await client.memorySource(projectId, sessionId, finding)).message.text, 'Confirmed origin');
 });
+
+test('reads the selected session work state without claiming work', async (t) => {
+  const sessionId = 'selected-session';
+  const client = await fixture(t, (request, response) => {
+    assert.equal(request.method, 'GET');
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/sessions/${sessionId}/work`);
+    response.end(JSON.stringify({ sessionId, status: 'waiting', leaseId: null }));
+  });
+  assert.equal(typeof client.sessionWork, 'function');
+  assert.equal((await client.sessionWork(projectId, sessionId)).status, 'waiting');
+});

@@ -1,3 +1,4 @@
+import type { SessionWork } from './graph-activity';
 import type { CommandReview, MemoryFilter, MemoryHit, MemorySource } from './project-owner-api';
 import type { RunCheck, RunTrace, UsageFilter, UsageSummary } from './observability-api';
 import type {
@@ -96,6 +97,7 @@ export interface Harness {
   applyKernelPatch(targetId: number, id: string, runId: string, body: ApplyPatch): Promise<{ state: string; message?: string }>;
   executeKernelTurn(targetId: number, id: string, sessionId: string, commandId: string, text: string): Promise<{ state: string }>;
   openKernelPersonal(targetId: number): Promise<KernelProject>;
+  getSessionWork(targetId: number, id: string, sessionId: string): Promise<SessionWork>;
   getKernelBoard(targetId: number, id: string): Promise<KernelBoard>;
   saveKernelGraph(targetId: number, id: string, graph: GraphChange): Promise<KernelGraph>;
   saveKernelPosition(targetId: number, id: string, agentId: string, commandId: string,
