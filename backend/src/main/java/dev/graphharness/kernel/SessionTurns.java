@@ -1,0 +1,141 @@
+package dev.graphharness.kernel;
+
+import dev.graphharness.turn.TurnLoop;
+import dev.graphharness.turn.TurnLoop.*;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+final class SessionTurns {
+    record Input(String commandId,String text) {}
+    record Outcome(String state,String text,List<Trace> trace) {}
+    private record Key(String project,String session,String command) {}
+    private final KernelStore store;
+    private final TurnJournal journal;
+    private final Gateway gateway;
+    private final ConcurrentHashMap<Key,AtomicBoolean> active = new ConcurrentHashMap<>();
+    private final JsonMapper json = new JsonMapper();
+
+    SessionTurns(KernelStore store,Gateway gateway) {
+        this.store = store;
+        journal = new TurnJournal(store);
+        this.gateway = gateway;
+    }
+
+    Outcome execute(String project,String sessionId,Input input) {
+        if (input == null || input.commandId() == null || input.commandId().isBlank()
+                || input.commandId().length() > 200 || input.text() == null || input.text().isBlank()
+                || input.text().length() > 32000) throw KernelProblem.invalid("Invalid command or message");
+        var reservation = journal.begin(project,sessionId,input);
+        if (reservation.prior() != null) return reservation.prior();
+        var key = new Key(project,sessionId,input.commandId());
+        var cancelled = new AtomicBoolean();
+        active.put(key,cancelled);
+        Outcome outcome;
+        var trace = new ArrayList<Trace>();
+        List<Message> delta = List.of();
+        try {
+            var snapshot = store.snapshot(project);
+            var session = snapshot.sessions().stream().filter(s -> s.id().equals(sessionId)).findFirst().orElseThrow();
+            var agent = findAgent(snapshot.graph(),session.agentId());
+            var route = agent == null ? null : agent.get("route");
+            if (route == null || route.path("model").asString("").isBlank()
+                    || route.path("connectionId").asString("").isBlank()) {
+                outcome = new Outcome("unsupported_route",null,List.of());
+            } else {
+                String runId = session.runId() == null ? UUID.randomUUID().toString() : session.runId();
+                var scope = new Scope(project,runId,session.agentId(),sessionId,null);
+                var history = new ArrayList<Message>();
+                var run = session.runId() == null ? null : store.getRun(project,runId);
+                String goal = run == null ? input.text() : run.goal();
+                var system = agent.path("instructions").asString("");
+                if (!system.isBlank()) history.add(new Message("system",system,null,null,null,null,null));
+                if (run != null) history.add(new Message("system","Goal: " + run.goal() + "\nCriteria: "
+                        + String.join("\n",run.criteria()),null,null,null,null,null));
+                history.addAll(reservation.history());
+                var chosenRoute = json.treeToValue(route,Route.class);
+                var loop = new TurnLoop(request -> {
+                    checkRoute(scope,chosenRoute,"not_sent");
+                    var reply = gateway.complete(request);
+                    checkRoute(scope,chosenRoute,"sent");
+                    return reply;
+                });
+                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal,chosenRoute),
+                        trace::add,cancelled::get,Instant.now().plusSeconds(90),8,1024);
+                delta = result.messages().subList(history.size(),result.messages().size());
+                outcome = new Outcome(result.state(),"completed".equals(result.state()) ? delta.getLast().text() : null,
+                        List.copyOf(trace));
+            }
+        } catch (RuntimeException failure) {
+            outcome = new Outcome("outcome_unknown",null,List.copyOf(trace));
+        } finally {
+            active.remove(key,cancelled);
+        }
+        journal.finish(project,sessionId,input.commandId(),outcome,delta);
+        return outcome;
+    }
+
+    boolean cancel(String project,String session,String command) {
+        var flag = active.get(new Key(project,session,command));
+        if (flag == null) return false;
+        flag.set(true);
+        return true;
+    }
+
+    List<Message> history(String project,String session) { return journal.history(project,session); }
+
+    private void checkRoute(Scope scope,Route expected,String dispatch) {
+        var agent = findAgent(store.snapshot(scope.projectId()).graph(),scope.agentId());
+        var current = agent == null ? null : agent.get("route");
+        if (current == null || !expected.equals(json.treeToValue(current,Route.class))) {
+            throw new GatewayFailure("permission_denied",dispatch,Telemetry.unknown());
+        }
+    }
+
+    private static JsonNode findAgent(KernelModels.Graph graph,String agentId) {
+        return graph.agents().stream().filter(a -> agentId.equals(a.path("id").asString())).findFirst().orElse(null);
+    }
+
+    private static final Map<String,Object> NO_ARGS = Map.of("type","object","properties", Map.of(),
+            "additionalProperties",false);
+    private static final List<Tool> GRAPH_TOOLS = List.of(
+            new Tool("list_peers","Read outgoing neighbours in the current project graph",NO_ARGS),
+            new Tool("read_goal","Read the current goal",NO_ARGS));
+
+    private final class GraphTools implements Tools {
+        private final String goal;
+        private final Route route;
+        GraphTools(String goal,Route route) { this.goal = goal; this.route = route; }
+
+        public List<Tool> allowed(Scope scope) {
+            return allowed(store.snapshot(scope.projectId()).graph(),scope.agentId());
+        }
+        private List<Tool> allowed(KernelModels.Graph graph,String agentId) {
+            var agent = findAgent(graph,agentId);
+            if (agent == null || !agent.path("permissions").isArray()) return List.of();
+            var names = agent.path("permissions").valueStream().map(n -> n.asString("")).toList();
+            return GRAPH_TOOLS.stream().filter(t -> names.contains(t.name())).toList();
+        }
+        public String executeAuthorized(Scope scope,Call call) {
+            checkRoute(scope,route,"sent");
+            var graph = store.snapshot(scope.projectId()).graph();
+            if (allowed(graph,scope.agentId()).stream().noneMatch(t -> t.name().equals(call.name()))) {
+                throw new SecurityException();
+            }
+            if (!call.arguments().isEmpty()) throw new IllegalArgumentException("Expected no arguments");
+            if ("read_goal".equals(call.name())) return goal;
+            var ids = graph.links().stream().filter(l -> scope.agentId().equals(l.path("fromAgentId").asString()))
+                    .filter(l -> l.path("permissions").valueStream().anyMatch(type ->
+                        List.of("question","handoff","task").contains(type.asString(""))))
+                    .map(l -> l.path("toAgentId").asString()).toList();
+            return json.writeValueAsString(graph.agents().stream().filter(a -> ids.contains(a.path("id").asString()))
+                    .map(a -> Map.of("agentId",a.path("id").asString(),"name",a.path("name").asString())).toList());
+        }
+    }
+}
