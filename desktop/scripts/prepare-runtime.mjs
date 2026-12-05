@@ -32,3 +32,5 @@ if (result.error) throw result.error;
 if (result.status !== 0) throw new Error(`jlink exited with code ${result.status}`);
 
 copyFileSync(jar, join(bundle, 'harness-backend.jar'));
+
+await import('./prepare-llm-runtime.mjs');

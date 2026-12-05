@@ -1,37 +1,40 @@
 package dev.graphharness.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 
-import java.time.Instant;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class LlmSettingsTest {
+    @TempDir
+    private Path directory;
+
     @Test
-    void signsOutWithoutDiscardingTheAccountRegistrationOrRoleAssignment() {
-        var store = new LlmStore("", "");
-        var oauth = mock(ChatGptOAuth.class);
-        var settings = new LlmSettings(store, oauth);
-        store.update(state -> new LlmStore.State(state.hostId(),
-            new ChatGptOAuth.Session("oaiapp_test", "test-user", "old-access", "old-refresh",
-                "old-identity", Instant.now().plusSeconds(3600), false), state.keys(), state.roles()));
+    void signsOutOfTheProxyWithoutDiscardingTheRoleAssignment() throws Exception {
+        var store = new LlmStore(directory.resolve("settings").toString(), Base64.getUrlEncoder().encodeToString(new byte[32]));
+        var launcher = new LiteLlmProcess("", "");
+        var proxy = new ManagedLiteLlm(launcher, store);
+        var device = new ChatGptDeviceSession(store, launcher, proxy);
+        var settings = new LlmSettings(store, device, proxy);
+        var token = Files.createDirectories(store.deviceDirectory()).resolve("auth.json");
+        Files.writeString(token, "fixture");
         var role = settings.saveRole(UUID.randomUUID(), "Reviewer", "chatgpt-plus", "gpt-test");
 
+        assertThat(settings.snapshot().connections().getFirst().connected()).isTrue();
         settings.removeConnection("chatgpt-plus");
 
-        assertThat(store.snapshot().chatGpt()).isNotNull();
-        assertThat(store.snapshot().chatGpt().clientId()).isEqualTo("oaiapp_test");
-        assertThat(store.snapshot().chatGpt().subject()).isEqualTo("test-user");
-        assertThat(store.snapshot().chatGpt().accessToken()).isNull();
-        assertThat(store.snapshot().chatGpt().refreshToken()).isNull();
-        assertThat(settings.role(role.id())).isEqualTo(role);
+        assertThat(token).doesNotExist();
+        assertThat(settings.snapshot().roles()).containsExactly(role);
         assertThat(settings.snapshot().connections().getFirst().connected()).isFalse();
 
         settings.forgetChatGpt();
 
-        assertThat(store.snapshot().chatGpt()).isNull();
-        assertThat(settings.role(role.id()).name()).isEqualTo("Reviewer");
-        assertThat(settings.role(role.id()).connectionId()).isNull();
+        var disconnected = settings.snapshot().roles().getFirst();
+        assertThat(disconnected.name()).isEqualTo("Reviewer");
+        assertThat(disconnected.connectionId()).isNull();
     }
 }

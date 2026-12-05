@@ -298,6 +298,13 @@ textarea { resize: vertical; }
   gap: 7px;
 }
 
+.device-code { margin-bottom: 10px; }
+
+.device-code code {
+  font: 600 16px/1.2 var(--mono);
+  user-select: all;
+}
+
 .keys {
   display: grid;
   gap: 5px;

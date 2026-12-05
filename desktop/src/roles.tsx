@@ -51,7 +51,7 @@ export function RolesPage({ api, settings, onSave, onDelete, onOpenConnections }
           <h2>Добавьте первого агента</h2>
           <p className="surface-description">{hasConnectedProfile
             ? 'В карточке агента можно выбрать модель и отправить пробный запрос.'
-            : 'Для запросов агента подключите ChatGPT Plus или добавьте API-ключ OpenAI.'}</p>
+            : 'Для запросов агента подключите ChatGPT Plus или добавьте API-ключ.'}</p>
           {!hasConnectedProfile ? <button type="button" onClick={onOpenConnections}>Открыть подключения</button> : null}
         </section>
       )}
@@ -118,14 +118,13 @@ function RoleCard({ api, role, isNew, connections, onSave, onDelete, onCancel, o
   const savedConnection = connected.find((connection) => connection.id === role.connectionId);
   const { catalog, reload } = useCatalog(api, choice?.id ?? null);
   const models = catalog?.state === 'ready' ? catalog.models : [];
-  const modelAvailable = models.some((model) => model.id === draft.model);
   const catalogLoading = Boolean(choice) && catalog === null;
   const disconnectedChoice = Boolean(draft.connectionId) && !choice;
-  const routeSelected = Boolean(choice) && modelAvailable;
+  const routeSelected = Boolean(choice && draft.model?.trim());
   const canSave = Boolean(draft.name.trim()) && (draft.connectionId === null || routeSelected);
   const dirty = draft.name !== role.name || draft.connectionId !== role.connectionId || draft.model !== role.model;
   const route = savedConnection && role.model ? `${connectionName(savedConnection)} → ${role.model}` : null;
-  const canTest = !isNew && !dirty && Boolean(route) && (catalog?.state !== 'ready' || modelAvailable);
+  const canTest = !isNew && !dirty && Boolean(route);
   const busy = operation !== null;
 
   function changeDraft(changes: Partial<Role>) {
@@ -144,7 +143,7 @@ function RoleCard({ api, role, isNew, connections, onSave, onDelete, onCancel, o
       const updated = await api.saveLlmRole(role.id, {
         name: draft.name.trim(),
         connectionId: draft.connectionId,
-        model: draft.model,
+        model: draft.model?.trim() || null,
       });
       setDraft(updated);
       setResult(null);
@@ -211,14 +210,12 @@ function RoleCard({ api, role, isNew, connections, onSave, onDelete, onCancel, o
               </select>
             </label>
             <label htmlFor="role-model">Модель
-              <select id="role-model" value={draft.model ?? ''} disabled={catalog?.state !== 'ready' || models.length === 0}
-                onChange={(event) => changeDraft({ model: event.target.value || null })}>
-                <option value="">Выберите модель</option>
-                {draft.model && !modelAvailable ? (
-                  <option value={draft.model} disabled>{draft.model}{catalog?.state === 'ready' ? ' · недоступна' : ''}</option>
-                ) : null}
-                {models.map((model) => <option key={model.id} value={model.id}>{model.label || model.id}</option>)}
-              </select>
+              <input id="role-model" value={draft.model ?? ''} disabled={!choice} list="model-catalog"
+                onChange={(event) => changeDraft({ model: event.target.value || null })}
+                aria-describedby={choice ? 'model-entry-help' : undefined} autoComplete="off" spellCheck={false} />
+              <datalist id="model-catalog">
+                {models.map((model) => <option key={model.id} value={model.id} label={model.label} />)}
+              </datalist>
             </label>
           </div>
           {disconnectedChoice ? <p className="field-note warning-text">Подключение недоступно. Выберите другое подключение или сохраните агента без модели.</p> : null}
@@ -232,10 +229,7 @@ function RoleCard({ api, role, isNew, connections, onSave, onDelete, onCancel, o
               <button type="button" onClick={reload}>Повторить загрузку</button>
             </div>
           ) : null}
-          {catalog?.state === 'ready' && !models.length ? <p className="field-note">У этого подключения пока нет доступных моделей.</p> : null}
-          {catalog?.state === 'ready' && draft.model && !modelAvailable ? (
-            <p className="field-note warning-text">Выбранная модель недоступна. Выберите другую модель или подключение.</p>
-          ) : null}
+          {choice ? <p id="model-entry-help" className="field-note">Выберите модель из списка или введите её идентификатор.</p> : null}
           {formError ? <p className="notice error" role="alert">{formError}</p> : null}
           <div className="actions">
             <button type="submit" className="primary" disabled={!canSave}>Сохранить агента</button>
