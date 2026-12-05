@@ -738,12 +738,398 @@ paths:
         '401':
           description: Missing or invalid launch token
         default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/board:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+    get:
+      operationId: getKernelBoard
+      summary: Read project tasks and their shared journal cursor
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelBoardSnapshot'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/tasks:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: openKernelTask
+      summary: Publish a task in the run
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelNewTask'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelTask'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/tasks/{taskId}/claim:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelTaskId'
+    post:
+      operationId: claimKernelTask
+      summary: Atomically claim a task or accept transfer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelClaimTask'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelTask'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/tasks/{taskId}/transfer:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelTaskId'
+    post:
+      operationId: proposeKernelTaskTransfer
+      summary: Offer the task to a new agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelTransferTask'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelTask'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/tasks/{taskId}/complete:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelTaskId'
+    post:
+      operationId: completeKernelTask
+      summary: Record the result of the assigned session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelCompleteTask'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelTask'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/agents/{agentId}/next-work:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelAgentId'
+    get:
+      operationId: offerKernelWork
+      summary: Find ready work for the agent
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelWorkOffer'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/work:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    get:
+      operationId: getKernelWorkStatus
+      summary: Read the current dispatch state of a session
+      responses:
+        '200':
+          description: The session state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelWorkSession'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/work/begin:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    post:
+      operationId: beginKernelWork
+      summary: Reserve the agent model slot for the next ready session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelWorkCommand'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelWorkSession'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/work/finish:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    post:
+      operationId: finishKernelWork
+      summary: Release the model slot and record the next session state
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelFinishWork'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelWorkSession'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/work/resume:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    post:
+      operationId: resumeKernelWork
+      summary: Move a waiting session back to the ready queue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelResumeWork'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelWorkSession'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/agents/{agentId}/peers:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelAgentId'
+    get:
+      operationId: listKernelPeers
+      summary: List current outgoing graph grants
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelPeers'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/conversation:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    get:
+      operationId: getKernelConversation
+      summary: Read the current responder for the run
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelConversation'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/conversation/handoff:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: handoffKernelConversation
+      summary: Transfer the user's original request to another current agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelHandoff'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelConversation'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/conversation/messages:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: sendKernelConversationMessage
+      summary: Route an owner's message or the current responder's reply
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelConversationMessage'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelRoutedMessage'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/questions:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    post:
+      operationId: askKernelQuestion
+      summary: Ask a peer from a ready or running session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelAsk'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelQuestion'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/questions/{questionId}:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelQuestionId'
+    get:
+      operationId: getKernelQuestion
+      summary: Read a question and its current status or reason for being blocked
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelQuestion'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/questions/{questionId}/reply:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelQuestionId'
+    post:
+      operationId: replyKernelQuestion
+      summary: Return a response to the exact originating session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelQuestionReply'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelQuestion'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/transfers:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    post:
+      operationId: transferKernelRequest
+      summary: Create a task in the selected project's entry queue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelTransferInput'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelTransfer'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/transfers/{taskId}:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+      - $ref: '#/components/parameters/KernelTaskId'
+    get:
+      operationId: getKernelTransfer
+      summary: Read a transferred task's status from the original personal session
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelTransfer'
+        default:
+          $ref: '#/components/responses/KernelProblem'
 components:
   securitySchemes:
     localToken:
       type: http
       scheme: bearer
   parameters:
+    KernelQuestionId:
+      name: questionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    KernelTaskId:
+      name: taskId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     AcceptanceRoundId:
       name: roundId
       in: path
@@ -829,6 +1215,219 @@ components:
               code: { type: string }
               message: { type: string }
   schemas:
+    KernelPeers:
+      type: object
+      required: [graphRevision, peers]
+      properties:
+        graphRevision: { type: integer, minimum: 0 }
+        peers:
+          type: array
+          items:
+            type: object
+            required: [agentId, name, permissions]
+            properties:
+              agentId: { type: string }
+              name: { type: string }
+              permissions:
+                type: array
+                items: { type: string }
+    KernelConversation:
+      type: object
+      required: [sessionId, agentId]
+      properties:
+        sessionId: { type: string, format: uuid }
+        agentId: { type: string }
+    KernelHandoff:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [sessionId, toAgentId, reason]
+          properties:
+            sessionId: { type: string, format: uuid }
+            toAgentId: { type: string }
+            reason: { type: string, minLength: 1 }
+    KernelConversationMessage:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [text]
+          properties:
+            sessionId:
+              type: [string, 'null']
+              format: uuid
+              description: Omit for an owner message. For an agent reply use the current responder session.
+            text: { type: string, minLength: 1 }
+    KernelRoutedMessage:
+      type: object
+      required: [sessionId, message]
+      properties:
+        sessionId: { type: string, format: uuid }
+        message:
+          $ref: '#/components/schemas/KernelMessage'
+    KernelAsk:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [targetAgentId, text]
+          properties:
+            targetAgentId: { type: string }
+            text: { type: string, minLength: 1 }
+            context:
+              type: array
+              items: { type: string, minLength: 1 }
+              description: Selected context sent with the question.
+    KernelQuestionReply:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [sessionId, text]
+          properties:
+            sessionId: { type: string, format: uuid }
+            text: { type: string, minLength: 1 }
+    KernelQuestion:
+      type: object
+      required: [id, originSessionId, answerSessionId, originAgentId, targetAgentId, text, context, graphRevision, status, blockReason, answer]
+      properties:
+        id: { type: string, format: uuid }
+        originSessionId: { type: string, format: uuid }
+        answerSessionId: { type: string, format: uuid }
+        originAgentId: { type: string }
+        targetAgentId: { type: string }
+        text: { type: string }
+        context:
+          type: array
+          items: { type: string }
+        graphRevision: { type: integer, minimum: 0 }
+        status: { enum: [waiting, blocked, answered] }
+        blockReason: { type: [string, 'null'] }
+        answer: { type: [string, 'null'] }
+    KernelTransferInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [targetProjectId, text]
+          properties:
+            targetProjectId:
+              type: string
+              format: uuid
+              description: Select a project ID from the project list before sending the command.
+            text: { type: string, minLength: 1 }
+            materials:
+              type: array
+              items: { type: string, minLength: 1 }
+    KernelTransfer:
+      type: object
+      required: [projectId, runId, taskId, targetAgentId, status, result]
+      properties:
+        projectId: { type: string, format: uuid }
+        runId: { type: string, format: uuid }
+        taskId: { type: string, format: uuid }
+        targetAgentId: { type: string }
+        status: { enum: [open, accepted, completed] }
+        result: { type: [string, 'null'] }
+    KernelWorkCommand:
+      type: object
+      required: [commandId]
+      properties:
+        commandId:
+          $ref: '#/components/schemas/KernelCommandId'
+    KernelNewTask:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [authorSessionId, title, expectedResult]
+          properties:
+            authorSessionId: { type: string, format: uuid }
+            title: { type: string, minLength: 1 }
+            expectedResult: { type: string, minLength: 1 }
+            targetAgentId: { type: [string, 'null'] }
+            dependencies:
+              type: array
+              items: { type: string, format: uuid }
+              description: Previously published tasks in the same run.
+    KernelClaimTask:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [agentId]
+          properties:
+            agentId: { type: string }
+    KernelTransferTask:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [sessionId, toAgentId]
+          properties:
+            sessionId: { type: string, format: uuid }
+            toAgentId: { type: string }
+    KernelCompleteTask:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [sessionId, result]
+          properties:
+            sessionId: { type: string, format: uuid }
+            result: { type: string, minLength: 1 }
+    KernelFinishWork:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [leaseId, nextState]
+          properties:
+            leaseId: { type: string, format: uuid, description: Lease returned by the matching begin call }
+            nextState: { enum: [ready, waiting, completed] }
+    KernelResumeWork:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          properties:
+            reconcileUnknown:
+              type: boolean
+              default: false
+              description: Set after reconciling an interrupted turn with an unknown outcome.
+    KernelTask:
+      type: object
+      required: [id, runId, authorAgentId, authorSessionId, title, expectedResult, targetAgentId, dependencies, status, assigneeAgentId, sessionId, transferToAgentId, result]
+      properties:
+        id: { type: string, format: uuid }
+        runId: { type: string, format: uuid }
+        authorAgentId: { type: [string, 'null'] }
+        authorSessionId: { type: [string, 'null'], format: uuid }
+        title: { type: string }
+        expectedResult: { type: string }
+        targetAgentId: { type: [string, 'null'] }
+        dependencies:
+          type: array
+          items: { type: string, format: uuid }
+        status: { enum: [open, accepted, completed] }
+        assigneeAgentId: { type: [string, 'null'] }
+        sessionId: { type: [string, 'null'], format: uuid }
+        transferToAgentId: { type: [string, 'null'] }
+        result: { type: [string, 'null'] }
+    KernelBoardSnapshot:
+      type: object
+      required: [tasks, cursor]
+      properties:
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/KernelTask'
+        cursor: { type: string }
+    KernelWorkOffer:
+      type: object
+      required: [kind, sessionId, taskId]
+      properties:
+        kind: { enum: [session, task, idle] }
+        sessionId: { type: [string, 'null'], format: uuid }
+        taskId: { type: [string, 'null'], format: uuid }
+      description: An offer is advisory. Claim or begin the offered work to validate it transactionally.
+    KernelWorkSession:
+      type: object
+      required: [sessionId, status, leaseId]
+      properties:
+        sessionId: { type: string, format: uuid }
+        status: { enum: [ready, running, waiting, completed, outcome_unknown] }
+        leaseId: { type: [string, 'null'], format: uuid, description: Returned only by begin }
     KernelCommandId:
       type: string
       minLength: 1
@@ -1117,6 +1716,7 @@ components:
             properties:
               id: { type: string, minLength: 1 }
               name: { type: string, minLength: 1 }
+              taskLimit: { type: integer, minimum: 0, default: 1 }
             description: Stable agent identity and configuration. Store coordinates through the layout endpoint.
         links:
           type: array
@@ -1126,6 +1726,10 @@ components:
             properties:
               fromAgentId: { type: string }
               toAgentId: { type: string }
+              permissions:
+                type: array
+                items: { type: string }
+                description: Directed grants include question, handoff, and task.
         rules: { $ref: '#/components/schemas/GraphPresetRules' }
     KernelGraphInput:
       allOf:
