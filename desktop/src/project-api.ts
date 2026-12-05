@@ -123,6 +123,9 @@ export function projectApi(api: Harness, targetId: number) {
     forProject: (id: string) => ({
       previewPreset: (selection: PresetSelection) => api.previewKernelPreset(targetId, id, selection),
       applyPreset: (body: PresetApplication) => api.applyKernelPreset(targetId, id, body),
+      usage: (runId: string) => api.getUsageSummary(targetId, { projectId: id, runId }),
+      checks: (runId: string) => api.getRunChecks(targetId, id, runId),
+      traces: (runId: string) => api.getRunTraces(targetId, id, runId),
       snapshot: () => api.getKernelSnapshot(targetId, id),
       changes: (cursor: string) => api.getKernelChanges(targetId, id, cursor),
       messages: (sessionId: string) => api.getKernelMessages(targetId, id, sessionId),

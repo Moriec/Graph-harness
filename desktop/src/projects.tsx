@@ -10,6 +10,7 @@ import { ProjectAcceptance } from './project-acceptance';
 import { ProjectBoard } from './project-board';
 import { ProjectGraph } from './project-graph';
 import { ProjectPresetSelector } from './project-preset-selector';
+import { RunObservability } from './usage-dashboard';
 
 function projectName(project: KernelProject) {
   return project.directory?.split(/[\\/]/).filter(Boolean).at(-1) || 'Личное пространство';
@@ -295,7 +296,9 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
           <button type="submit" disabled={!ready || turnPending}>Отправить</button>
         </form>}
         {turnState && <p className="notice" role="status">{turnState}</p>}
-        {selectedRun && <ProjectAcceptance key={selectedRun} project={api} runId={selectedRun}
+        {selectedRun && <RunObservability key={`observability:${selectedRun}`} project={api} runId={selectedRun}
+          ready={ready && page === 'history'} cursor={events.at(-1)?.cursor ?? ''} />}
+        {selectedRun && <ProjectAcceptance key={`acceptance:${selectedRun}`} project={api} runId={selectedRun}
           ready={ready && page === 'history'} eventCursor={events.at(-1)?.cursor ?? ''} agentName={agentName} />}
         <h3>События с момента подключения</h3>
         <ul>{events.map((event) => <li key={event.cursor}>{event.type} · {event.cursor}</li>)}</ul>

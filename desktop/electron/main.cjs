@@ -57,6 +57,9 @@ function registerHandlers(router) {
     handle(channel, (targetId, ...args) => router.invokeLlm(targetId, method, ...args));
   }
   const kernelHandlers = {
+    'kernel:usage-summary': 'usageSummary',
+    'kernel:run-traces': 'runTraces',
+    'kernel:run-checks': 'runChecks',
     'kernel:presets': 'listPresets',
     'kernel:preset-create': 'createPreset',
     'kernel:preset-preview': 'previewPreset',

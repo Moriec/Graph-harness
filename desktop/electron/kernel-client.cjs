@@ -12,6 +12,21 @@ function resourceId(value) {
   return encodeURIComponent(value);
 }
 
+function usageQuery(filter) {
+  const values = new URLSearchParams();
+  for (const name of ['projectId', 'connectionId', 'runId', 'from', 'until']) {
+    const value = filter?.[name];
+    if (typeof value === 'string' && value.length && value.length <= 200) values.set(name, value);
+  }
+  return values;
+}
+
+function runUsageQuery(id, runId) {
+  projectPath(id);
+  if (typeof runId !== 'string' || !/^[a-f0-9-]{36}$/.test(runId)) throw new Error('Некорректный ID запуска.');
+  return usageQuery({ projectId: id, runId });
+}
+
 function createKernelClient({ endpoint, token }) {
   async function request(method, path, body, timeout = 8_000) {
     let response;
@@ -36,6 +51,9 @@ function createKernelClient({ endpoint, token }) {
   }
 
   return {
+    usageSummary: (filter) => request('GET', `/observability/summary?${usageQuery(filter)}`),
+    runTraces: (id, runId) => request('GET', `/observability/traces?${runUsageQuery(id, runId)}`),
+    runChecks: (id, runId) => request('GET', `/observability/checks?${runUsageQuery(id, runId)}`),
     listPresets: () => request('GET', '/presets'),
     createPreset: (body) => request('POST', '/presets', body),
     previewPreset: (id, selection) => request('POST', `${projectPath(id)}/preset-preview`, selection),

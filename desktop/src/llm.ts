@@ -1,3 +1,4 @@
+import type { RunCheck, RunTrace, UsageFilter, UsageSummary } from './observability-api';
 import type {
   ApplyPatch, ClaimTask, CompleteTask, CreatePreset, GraphChange, GraphLayout, KernelBoard, KernelChanges, KernelGraph,
   KernelMessage, KernelProject, KernelRun, KernelSnapshot, KernelTask, KernelPreset, PresetApplication, PresetPreview, PresetSelection, PublishTask, RunAcceptance,
@@ -50,6 +51,9 @@ export interface ServiceTarget {
 }
 
 export interface Harness {
+  getUsageSummary(targetId: number, filter: UsageFilter): Promise<UsageSummary>;
+  getRunChecks(targetId: number, id: string, runId: string): Promise<RunCheck[]>;
+  getRunTraces(targetId: number, id: string, runId: string): Promise<RunTrace[]>;
   getServiceTarget(): Promise<ServiceTarget>;
   selectService(input: ServiceInput): Promise<ServiceTarget>;
   createKernelPreset(targetId: number, body: CreatePreset): Promise<KernelPreset>;

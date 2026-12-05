@@ -124,3 +124,19 @@ test('reads acceptance from the selected project and run without changing state'
 
   assert.deepEqual(await client.acceptance(projectId, runId), acceptance);
 });
+
+test('scopes observability to the selected run and query parameters', async (t) => {
+  const runId = 'c08f21b3-cdb3-49d5-9690-2be023623605';
+  const client = await fixture(t, (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    assert.equal(url.pathname, '/api/v1/kernel/observability/summary');
+    assert.equal(url.searchParams.get('projectId'), projectId);
+    assert.equal(url.searchParams.get('runId'), runId);
+    assert.equal(url.searchParams.get('connectionId'), 'fixture-connection');
+    assert.equal(url.searchParams.has('token'), false);
+    response.end(JSON.stringify({ summary: { calls: 2 } }));
+  });
+
+  assert.deepEqual(await client.usageSummary({ projectId, runId, connectionId: 'fixture-connection', token: 'ignored' }),
+    { summary: { calls: 2 } });
+});
