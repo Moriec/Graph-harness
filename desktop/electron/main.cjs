@@ -59,6 +59,13 @@ function registerHandlers(router) {
   const kernelHandlers = {
     'kernel:presets': 'listPresets',
     'kernel:preset-create': 'createPreset',
+    'kernel:preset-read': 'preset',
+    'kernel:preset-rename': 'renamePreset',
+    'kernel:preset-version': 'savePresetVersion',
+    'kernel:comparisons': 'comparisons',
+    'kernel:comparison-preview': 'previewComparison',
+    'kernel:comparison-start': 'startComparison',
+    'kernel:comparison-read': 'comparison',
     'kernel:preset-preview': 'previewPreset',
     'kernel:preset-apply': 'applyPreset',
     'kernel:projects': 'listProjects',

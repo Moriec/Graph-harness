@@ -452,3 +452,15 @@ main > .notice { margin-bottom: 12px; }
 .graph-agent small { display: block; color: var(--muted); font-weight: 400; }
 .acceptance-workspace { display: grid; gap: 10px; }
 .patch-diff { max-height: 260px; overflow: auto; font-family: var(--mono); white-space: pre; }
+
+.preset-config-editor { font-family: ui-monospace, monospace; }
+.comparison-fieldset { border: 0; margin: 0; padding: 0; }
+.comparison-fieldset legend { font-weight: 600; margin-bottom: 12px; }
+.comparison-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.comparison-columns > * { min-width: 0; }
+.comparison-stats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; }
+.comparison-stats dd { margin: 0; overflow-wrap: anywhere; }
+.comparison-observations { padding-left: 18px; }
+.comparison-observations p, .comparison-columns code { overflow-wrap: anywhere; }
+
+.preset-config-diff { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

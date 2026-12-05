@@ -4,12 +4,14 @@ import { errorMessage } from './llm';
 import type { Harness, ServiceTarget } from './llm';
 import { projectApi } from './project-api';
 import type {
-  KernelEvent, KernelMessage, KernelProject, KernelSnapshot, KernelTask, ProjectApi,
+  ComparisonSide, KernelEvent, KernelGraph, KernelMessage, KernelProject, KernelSnapshot, KernelTask, ProjectApi,
 } from './project-api';
 import { ProjectAcceptance } from './project-acceptance';
 import { ProjectBoard } from './project-board';
 import { ProjectGraph } from './project-graph';
 import { ProjectPresetSelector } from './project-preset-selector';
+import { ProjectPresets } from './project-presets';
+import { ProjectComparison } from './project-comparison';
 
 function projectName(project: KernelProject) {
   return project.directory?.split(/[\\/]/).filter(Boolean).at(-1) || 'Личное пространство';
@@ -86,7 +88,7 @@ export function Projects({ api, target, ready }: ProjectsProps) {
   </>;
 }
 
-type ProjectPage = 'graph' | 'board' | 'history';
+type ProjectPage = 'graph' | 'board' | 'history' | 'presets' | 'comparisons';
 
 function ProjectDetails({ service, project, ready, viewportKey }: {
   service: ProjectApi; project: KernelProject; ready: boolean; viewportKey: string;
@@ -98,6 +100,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
   const [events, setEvents] = useState<KernelEvent[]>([]);
   const [selectedSession, setSelectedSession] = useState('');
   const [selectedRun, setSelectedRun] = useState('');
+  const [comparisonGraphs, setComparisonGraphs] = useState<Record<string, KernelGraph>>({});
   const [prompt, setPrompt] = useState('');
   const [turnPending, setTurnPending] = useState(false);
   const [turnState, setTurnState] = useState('');
@@ -116,9 +119,10 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
   const pendingCommand = useRef<{ id: string; goal: string } | null>(null);
   const sessionId = selectedSession || snapshot?.sessions[0]?.id;
   visibleSession.current = sessionId;
-  const selectedAgent = snapshot?.graph.agents.find((agent) => agent.id ===
-    snapshot.sessions.find((session) => session.id === sessionId)?.agentId);
-  const agentName = (id: string) => snapshot?.graph.agents.find((agent) => agent.id === id)?.name ?? id;
+  const session = snapshot?.sessions.find((entry) => entry.id === sessionId);
+  const activeGraph = session?.runId ? comparisonGraphs[session.runId] ?? snapshot?.graph : snapshot?.graph;
+  const selectedAgent = activeGraph?.agents.find((agent) => agent.id === session?.agentId);
+  const agentName = (id: string) => (comparisonGraphs[selectedRun] ?? snapshot?.graph)?.agents.find((agent) => agent.id === id)?.name ?? id;
 
   useEffect(() => {
     if (!ready) return;
@@ -192,6 +196,12 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
     setPage('history');
   }
 
+  function openComparisonRun(side: ComparisonSide) {
+    setComparisonGraphs((graphs) => ({ ...graphs, [side.runId]: side.graph }));
+    setSelectedRun(side.runId);
+    openSession(side.entrySessionId);
+  }
+
   async function startRun(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = goal.trim();
@@ -250,6 +260,10 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
           <button type="button" aria-pressed={page === 'board'} onClick={() => setPage('board')}>Доска</button>
         )}
         <button type="button" aria-pressed={page === 'history'} onClick={() => setPage('history')}>История</button>
+        {project.kind === 'repository' && <>
+          <button type="button" aria-pressed={page === 'presets'} onClick={() => setPage('presets')}>Пресеты</button>
+          <button type="button" aria-pressed={page === 'comparisons'} onClick={() => setPage('comparisons')}>Сравнение</button>
+        </>}
       </nav>
       <form className="run-form" onSubmit={(event) => void startRun(event)}>
         <label htmlFor={`run-goal-${project.id}`}>Цель запуска</label>
@@ -276,6 +290,17 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
                 if (session) openSession(session);
               }} onChanged={() => refreshBoard((revision) => revision + 1)} />}
       </div>}
+      {project.kind === 'repository' && <>
+        <div hidden={page !== 'presets'}>
+          <ProjectPresets service={service} project={api} projectId={project.id} ready={ready && page === 'presets'}
+            onApplied={(graph) => setSnapshot((current) => current && { ...current, graph })} />
+        </div>
+        <div hidden={page !== 'comparisons'}>
+          <ProjectComparison service={service} project={api} ready={ready && page === 'comparisons'}
+            suggestedBase={snapshot.runs.slice().reverse().find((run) => run.gitBase)?.gitBase}
+            onOpenRun={openComparisonRun} />
+        </div>
+      </>}
       <div hidden={page !== 'history'} className="project-history">
         <h3>Запуски</h3>
         <ul>{snapshot.runs.map((run) => <li key={run.id}>

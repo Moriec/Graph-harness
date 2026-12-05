@@ -124,3 +124,52 @@ test('reads acceptance from the selected project and run without changing state'
 
   assert.deepEqual(await client.acceptance(projectId, runId), acceptance);
 });
+
+test('reads, renames and versions the exact preset ID over the selected service', async (t) => {
+  const calls = [];
+  const client = await fixture(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    calls.push([request.method, request.url, body ? JSON.parse(body) : undefined]);
+    response.end(JSON.stringify({ id: 'artel', name: 'Пара', version: 1 }));
+  });
+  const configuration = { entryAgentId: null, agents: [], links: [] };
+
+  await client.preset('artel', 1);
+  await client.renamePreset('artel', 'Пара');
+  await client.savePresetVersion('artel', { expectedVersion: 1, configuration });
+  assert.deepEqual(calls, [
+    ['GET', '/api/v1/kernel/presets/artel?version=1', undefined],
+    ['PATCH', '/api/v1/kernel/presets/artel', { name: 'Пара' }],
+    ['POST', '/api/v1/kernel/presets/artel/versions', { expectedVersion: 1, configuration }],
+  ]);
+});
+
+test('previews and starts comparisons on the selected project', async (t) => {
+  const calls = [];
+  const comparisonId = 'c08f21b3-cdb3-49d5-9690-2be023623605';
+  const client = await fixture(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    calls.push([request.method, request.url, body ? JSON.parse(body) : undefined]);
+    response.end(JSON.stringify({ id: comparisonId }));
+  });
+  const input = {
+    commandId: 'compare',
+    left: { presetId: 'artel', version: 1 },
+    right: { presetId: 'specialists', version: 2 },
+    scenario: { goal: 'Fix form', base: 'a'.repeat(40), standVersion: 'gh16-form-v1', criteria: [], initialContext: [] },
+    perSide: { tokens: 1000 },
+  };
+  const path = '/api/v1/kernel/projects/' + projectId + '/comparisons';
+  await client.comparisons(projectId);
+  await client.previewComparison(projectId, input);
+  await client.startComparison(projectId, input);
+  await client.comparison(projectId, comparisonId);
+  assert.deepEqual(calls, [
+    ['GET', path, undefined],
+    ['POST', path + '/preview', input],
+    ['POST', path, input],
+    ['GET', path + '/' + comparisonId, undefined],
+  ]);
+});

@@ -1,6 +1,6 @@
 import type {
-  ApplyPatch, ClaimTask, CompleteTask, CreatePreset, GraphChange, GraphLayout, KernelBoard, KernelChanges, KernelGraph,
-  KernelMessage, KernelProject, KernelRun, KernelSnapshot, KernelTask, KernelPreset, PresetApplication, PresetPreview, PresetSelection, PublishTask, RunAcceptance,
+  ApplyPatch, ClaimTask, CompleteTask, ComparisonInput, ComparisonPlan, ComparisonReport, ComparisonSummary, CreatePreset, GraphChange, GraphLayout, KernelBoard, KernelChanges, KernelGraph,
+  KernelMessage, KernelProject, KernelRun, KernelSnapshot, KernelTask, KernelPreset, PresetApplication, PresetPreview, PresetSelection, PresetVersion, KernelComparison, PublishTask, RunAcceptance,
 } from './project-api';
 
 export interface Connection {
@@ -53,6 +53,13 @@ export interface Harness {
   getServiceTarget(): Promise<ServiceTarget>;
   selectService(input: ServiceInput): Promise<ServiceTarget>;
   createKernelPreset(targetId: number, body: CreatePreset): Promise<KernelPreset>;
+  getKernelPreset(targetId: number, id: string, version: number): Promise<KernelPreset>;
+  renameKernelPreset(targetId: number, id: string, name: string): Promise<KernelPreset>;
+  saveKernelPresetVersion(targetId: number, id: string, body: PresetVersion): Promise<KernelPreset>;
+  listKernelComparisons(targetId: number, id: string): Promise<ComparisonSummary[]>;
+  previewKernelComparison(targetId: number, id: string, body: ComparisonInput): Promise<ComparisonPlan>;
+  startKernelComparison(targetId: number, id: string, body: ComparisonInput): Promise<KernelComparison>;
+  getKernelComparison(targetId: number, id: string, comparisonId: string): Promise<ComparisonReport>;
   listKernelPresets(targetId: number): Promise<KernelPreset[]>;
   previewKernelPreset(targetId: number, id: string, selection: PresetSelection): Promise<PresetPreview>;
   applyKernelPreset(targetId: number, id: string, body: PresetApplication): Promise<KernelGraph>;

@@ -6,7 +6,7 @@ export interface KernelProject {
   directory: string | null;
   personalSessionId: string | null;
 }
-export interface KernelRun { id: string; goal: string; entrySessionId: string; responsibleAgentId: string; }
+export interface KernelRun { id: string; goal: string; entrySessionId: string; responsibleAgentId: string; gitBase?: string | null; }
 export interface KernelSession { id: string; runId: string | null; agentId: string; }
 export interface KernelEvent { cursor: string; type: string; }
 export interface KernelMessage { id: string; role: string; text: string; }
@@ -33,6 +33,8 @@ export interface KernelGraph {
   entryAgentId: string | null;
   agents: GraphAgent[];
   links: GraphLink[];
+  rules?: Record<string, unknown> | null;
+  sourcePreset?: PresetSelection | null;
 }
 export interface GraphChange extends Omit<KernelGraph, 'revision'> { commandId: string; expectedRevision: number; }
 export interface KernelSnapshot {
@@ -79,7 +81,14 @@ export interface PresetConfiguration extends Pick<KernelGraph, 'entryAgentId' | 
 export interface KernelPreset {
   id: string; name: string; version: number; builtIn: boolean; configuration: PresetConfiguration;
 }
-export interface CreatePreset { commandId: string; name: string; configuration: PresetConfiguration; }
+export interface CreatePreset {
+  commandId: string;
+  name: string;
+  sourcePreset?: PresetSelection;
+  sourceProjectId?: string;
+  configuration?: PresetConfiguration;
+}
+export interface PresetVersion { expectedVersion: number; configuration: PresetConfiguration; }
 export interface PresetSelection { presetId: string; version: number; }
 export interface PresetPreview {
   before: KernelGraph; after: KernelGraph;
@@ -110,6 +119,70 @@ export interface ApplyPatch {
   confirmed: true;
 }
 
+export interface ComparisonScenario {
+  goal: string;
+  base: string;
+  standVersion: string;
+  initialContext: string[];
+  criteria: { id: string; expected: string; method: string }[];
+}
+export interface ComparisonBudget { tokens?: number | null; costMicros?: number | null; currency?: string | null; }
+export interface ComparisonInput {
+  commandId: string;
+  left: PresetSelection;
+  right: PresetSelection;
+  scenario: ComparisonScenario;
+  perSide: ComparisonBudget;
+}
+export interface ComparisonLabel { selection: PresetSelection; name: string; }
+export interface ComparisonSummary {
+  id: string;
+  goal: string;
+  left: ComparisonLabel;
+  right: ComparisonLabel;
+}
+export interface ComparisonPlan {
+  scenario: ComparisonScenario;
+  left: ComparisonLabel;
+  right: ComparisonLabel;
+  perSide: ComparisonBudget;
+  total: ComparisonBudget;
+  memoryBaselineSequence: number;
+}
+export interface ComparisonSide { runId: string; entrySessionId: string; graph: KernelGraph; }
+export interface KernelComparison {
+  id: string;
+  projectId: string;
+  plan: ComparisonPlan;
+  left: ComparisonSide;
+  right: ComparisonSide;
+}
+export interface ComparisonResult {
+  runId: string;
+  patchVersion: number | null;
+  observations: { criterionId: string; status: string; observation: string | null; artifactRef: string | null }[];
+  reviewState: string | null;
+  application: RunAcceptance['application'];
+  budgetState: 'registration_required' | 'registered';
+  turnState: string | null;
+  usage: {
+    gatewayTurns: number;
+    measuredInput: number;
+    measuredCachedInput: number;
+    measuredOutput: number;
+    inputTokens: number | null;
+    cachedInputTokens: number | null;
+    outputTokens: number | null;
+    models: string[];
+  };
+  costMicros: number | null;
+}
+export interface ComparisonReport {
+  comparison: KernelComparison;
+  left: ComparisonResult;
+  right: ComparisonResult;
+}
+
 export type ClaimTask = { commandId: string; agentId: string; };
 export type CompleteTask = { commandId: string; sessionId: string; result: string; };
 
@@ -118,10 +191,17 @@ export function projectApi(api: Harness, targetId: number) {
     list: () => api.listKernelProjects(targetId),
     presets: () => api.listKernelPresets(targetId),
     createPreset: (body: CreatePreset) => api.createKernelPreset(targetId, body),
+    preset: (id: string, version: number) => api.getKernelPreset(targetId, id, version),
+    renamePreset: (id: string, name: string) => api.renameKernelPreset(targetId, id, name),
+    savePresetVersion: (id: string, body: PresetVersion) => api.saveKernelPresetVersion(targetId, id, body),
     open: (directory: string) => api.openKernelProject(targetId, directory),
     openPersonal: () => api.openKernelPersonal(targetId),
     forProject: (id: string) => ({
       previewPreset: (selection: PresetSelection) => api.previewKernelPreset(targetId, id, selection),
+      comparisons: () => api.listKernelComparisons(targetId, id),
+      previewComparison: (input: ComparisonInput) => api.previewKernelComparison(targetId, id, input),
+      startComparison: (input: ComparisonInput) => api.startKernelComparison(targetId, id, input),
+      comparison: (comparisonId: string) => api.getKernelComparison(targetId, id, comparisonId),
       applyPreset: (body: PresetApplication) => api.applyKernelPreset(targetId, id, body),
       snapshot: () => api.getKernelSnapshot(targetId, id),
       changes: (cursor: string) => api.getKernelChanges(targetId, id, cursor),
