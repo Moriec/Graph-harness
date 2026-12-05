@@ -34,6 +34,9 @@ class WorkspaceToolsTest {
         assertThrows(SecurityException.class,()->reader.edit("src/form.js","before","after"));
         assertThrows(IllegalArgumentException.class,()->reader.read("../marker"));
         assertThrows(IllegalArgumentException.class,()->reader.read("other"));
+        var scoped = new WorkspaceTools(runner,copy,Set.of("file_read"),List.of(),List.of("src"));
+        assertThrows(SecurityException.class, () -> scoped.read("AGENTS.md"));
+        assertEquals(1, scoped.read("src/form.js").path("instructions").size());
         var writer = new WorkspaceTools(runner,copy,Set.of("file_edit"),List.of());
         writer.edit("src/form.js","before","after");
         assertEquals("after",Files.readString(copy.resolve("src/form.js")));

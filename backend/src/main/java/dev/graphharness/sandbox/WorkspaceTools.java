@@ -24,8 +24,15 @@ public final class WorkspaceTools {
     private final Path copy;
     private final Set<String> permissions;
     private final List<String> skills;
+    private final List<String> roots;
 
     public WorkspaceTools(ContainerRunner runner, Path copy, Set<String> permissions, List<String> skills) {
+        this(runner,copy,permissions,skills,List.of("."));
+    }
+
+    public WorkspaceTools(ContainerRunner runner, Path copy, Set<String> permissions, List<String> skills,
+                          List<String> roots) {
+        this.roots = List.copyOf(roots);
         this.runner = runner;
         this.copy = copy;
         this.permissions = Set.copyOf(permissions);
@@ -36,7 +43,7 @@ public final class WorkspaceTools {
         return invoke("file_tree", Map.of("path",directory));
     }
     public JsonNode read(String file) throws IOException, InterruptedException {
-        var result = invoke("file_read", Map.of("path",file,"skills",skills));
+        var result = invoke("file_read", Map.of("path",file,"skills",skills,"scopeRoot",scopeRoot(file)));
         result.path("skills").forEach(skill -> validateSkill(skill.path("name").asString(""), skill.path("text").asString("")));
         return result;
     }
@@ -95,8 +102,14 @@ public final class WorkspaceTools {
         }
     }
 
+    private String scopeRoot(String path) {
+        return roots.stream().filter(root -> ".".equals(root) || path.equals(root) || path.startsWith(root + "/"))
+                .min(java.util.Comparator.comparingInt(String::length)).orElseThrow(SecurityException::new);
+    }
+
     private JsonNode invoke(String operation,Map<String,?> input) throws IOException, InterruptedException {
         if (!permissions.contains(operation)) throw new SecurityException("File operation denied");
+        scopeRoot((String)input.get("path"));
         String payload = JSON.writeValueAsString(input);
         if (payload.getBytes(StandardCharsets.UTF_8).length > 60000) throw new IllegalArgumentException("Request too large");
         try (var source = WorkspaceTools.class.getResourceAsStream("/sandbox/workspace.py")) {
