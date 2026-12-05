@@ -59,21 +59,7 @@ public final class AcceptanceStore {
         return update(projectId, runId, input.commandId(), "acceptance.criteria_set", input, Criteria.class,
             (connection, run, state) -> {
                 checkRevision(input.expectedVersion(), state.pair().criteriaVersion());
-                if (input.criteria() == null || input.criteria().isEmpty()) {
-                    throw KernelProblem.invalid("At least one mandatory criterion is required");
-                }
-                var ids = new HashSet<String>();
-                for (var item : input.criteria()) {
-                    if (item == null) {
-                        throw KernelProblem.invalid("Invalid mandatory criterion");
-                    }
-                    requireText(item.id(), "Criterion ID is required");
-                    requireText(item.expected(), "Expected result is required");
-                    requireText(item.method(), "Check method is required");
-                    if (!ids.add(item.id())) {
-                        throw KernelProblem.invalid("Criterion IDs must be unique");
-                    }
-                }
+                checkCriteria(input.criteria());
                 var revised = new Criteria(state.pair().criteriaVersion() + 1, List.copyOf(input.criteria()));
                 state.criteria().add(revised);
                 state.invalidateRound();
@@ -98,7 +84,7 @@ public final class AcceptanceStore {
                 }
                 String encoded = Arrays.equals(preview.getBytes(UTF_8), bytes) ? null : Base64.getEncoder().encodeToString(bytes);
                 var authors = distinctIds(input.authorIds(), "Patch authors are required");
-                var graph = KernelStore.graph(connection, projectId);
+                var graph = KernelStore.graphForRun(connection, projectId, runId);
                 for (String id : authors) {
                     if (graph.agents().stream().noneMatch(agent -> id.equals(agent.path("id").stringValue()))) {
                         throw KernelProblem.invalid("Patch authors must belong to the project graph");
@@ -163,7 +149,7 @@ public final class AcceptanceStore {
                     throw closedRound();
                 }
 
-                var graph = KernelStore.graph(connection, projectId);
+                var graph = KernelStore.graphForRun(connection, projectId, runId);
                 reviewers.forEach(id -> requireEligible(graph, id));
                 var assignments = new ArrayList<Reviewer>();
                 for (String id : reviewers) {
@@ -187,7 +173,7 @@ public final class AcceptanceStore {
                 throw closedRound();
             }
             var reviewer = reviewer(round, sessionId);
-            requireEligible(KernelStore.graph(connection, projectId), reviewer.agentId());
+            requireEligible(KernelStore.graphForRun(connection, projectId, runId), reviewer.agentId());
             boolean hasVoted = round.votes().stream().anyMatch(vote -> vote.agentId().equals(reviewer.agentId()));
             return new ReviewContext(round.id(), round.pair(), reviewer, state.criteria().getLast(), state.patches().getLast(),
                 state.reports().stream().filter(report -> round.pair().equals(report.pair())).toList(),
@@ -210,7 +196,7 @@ public final class AcceptanceStore {
                     throw KernelProblem.invalid("Invalid review decision");
                 }
                 requireText(input.reason(), "Review reason is required");
-                var graph = KernelStore.graph(connection, projectId);
+                var graph = KernelStore.graphForRun(connection, projectId, runId);
                 requireEligible(graph, reviewer.agentId());
 
                 var votes = new ArrayList<>(round.votes());
@@ -259,6 +245,10 @@ public final class AcceptanceStore {
                 return new Reservation(view(prior), null, null);
             }
             requireWritable(currentAttempt(connection, projectId, runId));
+            String counterpart = ComparisonStore.counterpart(connection, projectId, runId);
+            if (counterpart != null) {
+                requireWritable(currentAttempt(connection, projectId, counterpart));
+            }
             var state = read(connection, projectId, runId);
             state.requireCurrent(input.pair());
             var round = state.activeRound();
@@ -266,7 +256,7 @@ public final class AcceptanceStore {
                     || !ADMITTED.equals(state.admission())) {
                 throw KernelProblem.conflict("round_not_accepted", "This patch and criteria need an accepted review round");
             }
-            var graph = KernelStore.graph(connection, projectId);
+            var graph = KernelStore.graphForRun(connection, projectId, runId);
             round.reviewers().forEach(entry -> requireEligible(graph, entry.agentId()));
             var pending = new Application(applicationId, input.pair(), round.id(), "applying",
                 "Applying accepted patch");
@@ -340,10 +330,7 @@ public final class AcceptanceStore {
             requireWritable(currentAttempt(connection, projectId, runId));
             var state = read(connection, projectId, runId);
             T result = mutation.apply(connection, run, state);
-            execute(connection, """
-                INSERT INTO acceptance_runs(project_id, run_id, content) VALUES (?, ?, ?)
-                ON CONFLICT(project_id, run_id) DO UPDATE SET content = excluded.content
-                """, projectId, runId, JSON.writeValueAsString(state));
+            save(connection, projectId, runId, state);
             var eventData = JSON.createObjectNode().put("runId", runId);
             if (result instanceof Patch patch) {
                 eventData.put("patchVersion", patch.version()).put("contentHash", patch.contentHash());
@@ -355,7 +342,7 @@ public final class AcceptanceStore {
         });
     }
 
-    private synchronized void ensureInstalled() {
+    synchronized void ensureInstalled() {
         if (!installed) {
             kernel.database().write(connection -> {
                 execute(connection, """
@@ -381,6 +368,38 @@ public final class AcceptanceStore {
             });
             installed = true;
         }
+    }
+
+    static void checkCriteria(List<Criterion> criteria) {
+        if (criteria == null || criteria.isEmpty()) {
+            throw KernelProblem.invalid("At least one mandatory criterion is required");
+        }
+        var ids = new HashSet<String>();
+        for (var item : criteria) {
+            if (item == null) {
+                throw KernelProblem.invalid("Invalid mandatory criterion");
+            }
+            requireText(item.id(), "Criterion ID is required");
+            requireText(item.expected(), "Expected result is required");
+            requireText(item.method(), "Check method is required");
+            if (!ids.add(item.id())) {
+                throw KernelProblem.invalid("Criterion IDs must be unique");
+            }
+        }
+    }
+
+    static void seedCriteria(Connection connection, String projectId, String runId, List<Criterion> criteria)
+            throws SQLException {
+        var state = read(connection, projectId, runId);
+        state.criteria().add(new Criteria(1, List.copyOf(criteria)));
+        save(connection, projectId, runId, state);
+    }
+
+    private static void save(Connection connection, String projectId, String runId, State state) throws SQLException {
+        execute(connection, """
+                INSERT INTO acceptance_runs(project_id, run_id, content) VALUES (?, ?, ?)
+                ON CONFLICT(project_id, run_id) DO UPDATE SET content = excluded.content
+                """, projectId, runId, JSON.writeValueAsString(state));
     }
 
     private static State read(Connection connection, String projectId, String runId) throws SQLException {

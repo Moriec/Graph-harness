@@ -8,7 +8,6 @@ import static dev.graphharness.kernel.KernelRouting.id;
 import static dev.graphharness.kernel.KernelRouting.materials;
 import static dev.graphharness.kernel.KernelRouting.prompt;
 import static dev.graphharness.kernel.KernelStore.appendEvent;
-import static dev.graphharness.kernel.KernelStore.graph;
 import static dev.graphharness.kernel.KernelStore.insertMessage;
 import static dev.graphharness.kernel.KernelStore.insertSession;
 import static dev.graphharness.kernel.KernelStore.requireText;
@@ -62,7 +61,7 @@ final class GraphQuestions {
         throws SQLException {
         requireText(input.text(), "Question text is required");
         var origin = session(connection, projectId, originSessionId);
-        Graph currentGraph = graph(connection, projectId);
+        Graph currentGraph = KernelStore.graphForRun(connection, projectId, origin.runId());
         GraphPermissions.agent(currentGraph, origin.agentId());
         GraphPermissions.agent(currentGraph, input.targetAgentId());
         if (!GraphPermissions.allows(currentGraph, origin.agentId(), input.targetAgentId(), "question")) {
@@ -112,7 +111,8 @@ final class GraphQuestions {
         if (ANSWERED.equals(question.status())) {
             throw KernelProblem.conflict("question_answered", "Question already has an answer");
         }
-        if (BLOCKED.equals(question.status()) || !allowed(graph(connection, projectId), question)) {
+        var origin = session(connection, projectId, question.originSessionId());
+        if (BLOCKED.equals(question.status()) || !allowed(KernelStore.graphForRun(connection, projectId, origin.runId()), question)) {
             throw KernelProblem.conflict(REVOKED, "Question is blocked");
         }
         insertMessage(connection, projectId, question.originSessionId(), "user", input.text());
@@ -131,7 +131,9 @@ final class GraphQuestions {
             SELECT content FROM graph_questions WHERE project_id = ? AND status IN ('waiting','blocked')
             """, row -> JSON.readValue(row.getString(1), Question.class), projectId);
         for (var question : pending) {
-            boolean allowed = allowed(current, question);
+            var origin = session(connection, projectId, question.originSessionId());
+            var pinned = ComparisonStore.pinnedGraph(connection, projectId, origin.runId());
+            boolean allowed = allowed(pinned == null ? current : pinned, question);
             if (OPEN.equals(question.status()) && !allowed) {
                 save(connection, projectId, question.transition(BLOCKED, REVOKED, null), "question.blocked");
                 setOrDefer(connection, projectId, question.answerSessionId(), BoardSessions.WAITING);

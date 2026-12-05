@@ -75,7 +75,7 @@ final class KernelRouting {
                 var run = run(connection, projectId, runId);
                 var source = currentSession(connection, projectId, run);
                 requireResponder(source, input.sessionId());
-                var live = graph(connection, projectId);
+                var live = KernelStore.graphForRun(connection, projectId, runId);
                 GraphPermissions.agent(live, source.agentId());
                 GraphPermissions.agent(live, input.toAgentId());
                 if (source.agentId().equals(input.toAgentId())
@@ -97,7 +97,7 @@ final class KernelRouting {
                 requireText(input.text(), "Conversation message is required");
                 var run = run(connection, projectId, runId);
                 var current = currentSession(connection, projectId, run);
-                var live = graph(connection, projectId);
+                var live = KernelStore.graphForRun(connection, projectId, runId);
                 String role = input.sessionId() == null ? "user" : "assistant";
                 String destinationId = current.id();
                 if (input.sessionId() != null) {

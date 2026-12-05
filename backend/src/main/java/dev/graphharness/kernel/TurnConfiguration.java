@@ -3,6 +3,7 @@ package dev.graphharness.kernel;
 import dev.graphharness.turn.HttpTurnGateway;
 import dev.graphharness.turn.TurnLoop.*;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -104,7 +105,9 @@ class TurnConfiguration {
     @Bean
     SessionTurns turns(
             KernelStore store, ConfiguredGateway gateway, List<AgentCapability> capabilities,
-            @Value("${HARNESS_CONTEXT_BYTES:131072}") int contextBytes) {
-        return new SessionTurns(store, gateway, capabilities, contextBytes);
+            @Value("${HARNESS_CONTEXT_BYTES:131072}") int contextBytes,
+            ObjectProvider<ComparisonBudgetAccess> budgetAccess) {
+        return new SessionTurns(store, gateway, capabilities, contextBytes,
+            budgetAccess.getIfAvailable(() -> ComparisonBudgetAccess.UNAVAILABLE));
     }
 }

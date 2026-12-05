@@ -189,7 +189,7 @@ public final class KernelStore {
         graphFromPreset(preset, 0);
     }
 
-    private static PresetModels.Preset selectedPreset(Connection connection, PresetModels.Selection selection)
+    static PresetModels.Preset selectedPreset(Connection connection, PresetModels.Selection selection)
             throws SQLException {
         if (selection == null || selection.version() == null || selection.version() < 1) {
             throw KernelProblem.invalid("An explicit preset version is required");
@@ -198,7 +198,7 @@ public final class KernelStore {
         return PresetLibrary.get(connection, selection.presetId(), selection.version());
     }
 
-    private static Graph graphFromPreset(PresetModels.Preset preset, long revision) {
+    static Graph graphFromPreset(PresetModels.Preset preset, long revision) {
         var config = preset.configuration();
         var input = new SaveGraph(null, null, config.entryAgentId(),
             config.agents().stream().<JsonNode>map(JSON::valueToTree).toList(),
@@ -355,7 +355,7 @@ public final class KernelStore {
         return command(projectId, input.commandId(), "open_session", new RunSession(runId, input),
             Session.class, (connection, project) -> {
                 run(connection, projectId, runId);
-                requireAgent(graph(connection, projectId), input.agentId());
+                requireAgent(graphForRun(connection, projectId, runId), input.agentId());
                 var session = new Session(id(), runId, input.agentId());
                 insertSession(connection, projectId, session);
                 appendEvent(connection, projectId, "session.opened", session);
@@ -480,6 +480,38 @@ public final class KernelStore {
             row -> read(row, Graph.class), projectId);
     }
 
+    public Graph runGraph(String projectId, String runId) {
+        return database().read(connection -> {
+            project(connection, projectId);
+            if (runId != null) {
+                run(connection, projectId, runId);
+            }
+            return graphForRun(connection, projectId, runId);
+        });
+    }
+
+    ComparisonModels.BudgetRequirement comparisonBudget(String projectId, String runId) {
+        return database().read(connection -> ComparisonStore.requiredBudget(connection, projectId, runId));
+    }
+
+    Graph sessionGraph(String projectId, String sessionId) {
+        return database().read(connection -> graphForRun(connection, projectId, session(connection, projectId, sessionId).runId()));
+    }
+
+    boolean canUseComparisonReferences(String projectId, String sessionId) {
+        return database().read(connection -> {
+            var active = session(connection, projectId, sessionId);
+            var project = project(connection, projectId);
+            var graph = graphForRun(connection, projectId, active.runId());
+            return unresolved(project, graph).stream().noneMatch(reference -> reference.agentId().equals(active.agentId()));
+        });
+    }
+
+    static Graph graphForRun(Connection connection, String projectId, String runId) throws SQLException {
+        var pinned = ComparisonStore.pinnedGraph(connection, projectId, runId);
+        return pinned == null ? graph(connection, projectId) : pinned;
+    }
+
     private static void insertGraph(Connection connection, String projectId, Graph graph) throws SQLException {
         execute(connection, "INSERT INTO graphs (project_id, revision, content) VALUES (?, ?, ?)",
             projectId, graph.revision(), JSON.writeValueAsString(graph));
@@ -536,6 +568,9 @@ public final class KernelStore {
     static void insertSession(Connection connection, String projectId, Session session) throws SQLException {
         execute(connection, "INSERT INTO sessions (project_id, id, run_id, content) VALUES (?, ?, ?, ?)",
             projectId, session.id(), session.runId(), JSON.writeValueAsString(session));
+        for (String material : ComparisonStore.initialContext(connection, projectId, session.runId())) {
+            insertMessage(connection, projectId, session.id(), "user", material);
+        }
     }
 
     static void appendEvent(Connection connection, String projectId, String type, Object content)
