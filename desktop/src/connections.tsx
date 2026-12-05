@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { apiKeyProviders, connectionName, errorMessage } from './llm';
-import type { ApiKeyProvider, Harness, Settings } from './llm';
+import type { ApiKeyProvider, LlmOperations, Settings } from './llm';
 
 interface ConnectionsPageProps {
-  api: Harness;
+  api: LlmOperations;
   settings: Settings;
   onChange: () => Promise<void>;
 }
