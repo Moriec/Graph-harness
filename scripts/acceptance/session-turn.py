@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 
 JAR = Path(sys.argv[1]).resolve()
 TOKEN = secrets.token_urlsafe(32)
+COMPACT = "--compact" in sys.argv[2:]
 
 
 def request(base, method, path, body=None):
@@ -25,6 +26,8 @@ def start(directory, log_path):
     env = {**os.environ, "HARNESS_KERNEL_DB_FILE": str(directory / "kernel.sqlite"),
            "HARNESS_API_TOKEN": TOKEN, "HARNESS_DEMO_TURNS": "true", "SERVER_PORT": "0",
            "SERVER_ADDRESS": "127.0.0.1"}
+    if COMPACT:
+        env["HARNESS_CONTEXT_BYTES"] = "3600"
     with log_path.open("w") as log:
         process = subprocess.Popen(["java", "-jar", str(JAR)], env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
@@ -67,6 +70,12 @@ with tempfile.TemporaryDirectory() as tmp:
         history = request(base, "GET", turns + "/history")
         assert [m["role"] for m in history] == ["user", "assistant", "tool", "tool", "assistant"]
         assert [t["callId"] for t in history[1]["toolCalls"]] == [m["callId"] for m in history[2:4]]
+        if COMPACT:
+            messages = turns.removesuffix("/turns") + "/messages"
+            for index in range(24):
+                request(base, "POST", messages, {"commandId": f"sample-{index}", "role": "user",
+                        "text": "Decision: keep artifacts/report.md" if index == 0 else str(index) + "x" * 250})
+            history = request(base, "GET", turns + "/history")
     finally:
         stop(process)
     process, base = start(directory, directory / "second.log")
@@ -74,6 +83,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request(base, "POST", "/personal") == personal
         assert request(base, "POST", turns, command) == result
         assert request(base, "GET", turns + "/history") == history
+        if COMPACT:
+            followup = {"commandId":"followup", "text":"Current criterion: ten milliseconds"}
+            result = request(base, "POST", turns, followup)
+            assert result["state"] == "completed" and followup["text"] in result["text"], result
+            events = request(base, "GET", project + "/events")["events"]
+            compacted = [e["data"] for e in events if e["type"] == "session.context_compacted"]
+            assert compacted and all(e["requestBytes"] <= 3600 for e in compacted)
+            print("PASS: restarted JVM, 24 extra messages retained, compacted gateway requests", [e["requestBytes"] for e in compacted])
         print("PASS: 2 gateway turns, 2 correlated tool results, same session and outcome after JVM restart")
     finally:
         stop(process)

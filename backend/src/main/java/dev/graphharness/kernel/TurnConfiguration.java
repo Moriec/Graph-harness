@@ -84,7 +84,8 @@ class TurnConfiguration {
 
     @Bean
     SessionTurns turns(
-            KernelStore store, ConfiguredGateway gateway, List<AgentCapability> capabilities) {
-        return new SessionTurns(store, gateway, capabilities);
+            KernelStore store, ConfiguredGateway gateway, List<AgentCapability> capabilities,
+            @Value("${HARNESS_CONTEXT_BYTES:131072}") int contextBytes) {
+        return new SessionTurns(store, gateway, capabilities, contextBytes);
     }
 }

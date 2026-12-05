@@ -19,6 +19,7 @@ final class SessionTurns {
     private final KernelStore store;
     private final TurnJournal journal;
     private final Gateway gateway;
+    private final ContextWindow window;
     private final List<AgentCapability> capabilities;
     private final ConcurrentHashMap<Key,AtomicBoolean> active = new ConcurrentHashMap<>();
     private final JsonMapper json = new JsonMapper();
@@ -28,6 +29,11 @@ final class SessionTurns {
     }
 
     SessionTurns(KernelStore store,Gateway gateway,List<AgentCapability> capabilities) {
+        this(store,gateway,capabilities,131072);
+    }
+
+    SessionTurns(KernelStore store,Gateway gateway,List<AgentCapability> capabilities,int contextBytes) {
+        this.window = new ContextWindow(contextBytes);
         this.capabilities = List.copyOf(capabilities);
         this.store = store;
         journal = new TurnJournal(store);
@@ -68,7 +74,16 @@ final class SessionTurns {
                 var chosenRoute = json.treeToValue(route,Route.class);
                 var loop = new TurnLoop(request -> {
                     checkRoute(scope,chosenRoute,"not_sent");
-                    var reply = gateway.complete(request);
+                    var context = window.fit(request);
+                    if (context.request() != request) {
+                        store.database().write(c -> {
+                            KernelStore.appendEvent(c,project,"session.context_compacted",Map.of(
+                                "sessionId",sessionId,"requestId",request.requestId(),"originalMessages",request.messages().size(),
+                                "omittedMessages",context.omitted(),"requestBytes",context.bytes()));
+                            return null;
+                        });
+                    }
+                    var reply = gateway.complete(context.request());
                     checkRoute(scope,chosenRoute,"sent");
                     return reply;
                 });
