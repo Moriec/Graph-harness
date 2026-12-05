@@ -27,6 +27,7 @@ final class SessionTurns {
     private final TurnObservationStore observations;
     private final ContextWindow window;
     private final List<AgentCapability> capabilities;
+    private final ComparisonBudgetAccess comparisonBudgets;
     private final ConcurrentHashMap<Key,AtomicBoolean> active = new ConcurrentHashMap<>();
     private final JsonMapper json = new JsonMapper();
 
@@ -35,12 +36,23 @@ final class SessionTurns {
     }
 
     SessionTurns(KernelStore store,Gateway gateway,List<AgentCapability> capabilities) {
-        this(store,gateway,capabilities,131072);
+        this(store, gateway, capabilities, 131072, ComparisonBudgetAccess.UNAVAILABLE);
     }
 
-    SessionTurns(KernelStore store,Gateway gateway,List<AgentCapability> capabilities,int contextBytes) {
+    SessionTurns(KernelStore store, Gateway gateway, List<AgentCapability> capabilities, int contextBytes) {
+        this(store, gateway, capabilities, contextBytes, ComparisonBudgetAccess.UNAVAILABLE);
+    }
+
+    SessionTurns(KernelStore store, Gateway gateway, List<AgentCapability> capabilities,
+                 ComparisonBudgetAccess comparisonBudgets) {
+        this(store, gateway, capabilities, 131072, comparisonBudgets);
+    }
+
+    SessionTurns(KernelStore store, Gateway gateway, List<AgentCapability> capabilities, int contextBytes,
+                 ComparisonBudgetAccess comparisonBudgets) {
         this.window = new ContextWindow(contextBytes);
         this.capabilities = List.copyOf(capabilities);
+        this.comparisonBudgets = comparisonBudgets;
         this.store = store;
         journal = new TurnJournal(store);
         observations = new TurnObservationStore(store);
@@ -51,6 +63,13 @@ final class SessionTurns {
         if (input == null || input.commandId() == null || input.commandId().isBlank()
                 || input.commandId().length() > 200 || input.text() == null || input.text().isBlank()
                 || input.text().length() > 32000) throw KernelProblem.invalid("Invalid command or message");
+        var assignedBudget = store.database().read(connection -> {
+            var session = KernelStore.session(connection, project, sessionId);
+            return ComparisonStore.requiredBudget(connection, project, session.runId());
+        });
+        if (assignedBudget != null && !comparisonBudgets.registered(assignedBudget)) {
+            return new Outcome("budget_policy_missing", null, List.of());
+        }
         var reservation = journal.begin(project,sessionId,input);
         if (reservation.prior() != null) return reservation.prior();
         var key = new Key(project,sessionId,input.commandId());
@@ -64,7 +83,7 @@ final class SessionTurns {
         try {
             var snapshot = store.snapshot(project);
             var session = snapshot.sessions().stream().filter(s -> s.id().equals(sessionId)).findFirst().orElseThrow();
-            var agent = findAgent(snapshot.graph(),session.agentId());
+            var agent = findAgent(journal.graphUnderLease(project, sessionId, input.commandId(), reservation.leaseId()), session.agentId());
             var route = agent == null ? null : agent.get("route");
             String runId = session.runId() == null ? UUID.randomUUID().toString() : session.runId();
             var scope = new Scope(project, runId, session.agentId(), sessionId, reservation.taskId());
@@ -140,6 +159,13 @@ final class SessionTurns {
 
     private KernelModels.Graph checkRoute(Scope scope, Route expected, Key key, String lease, String dispatch, Telemetry telemetry) {
         var graph = journal.graphUnderLease(key.project(), key.session(), key.command(), lease);
+        var budget = store.comparisonBudget(scope.projectId(), scope.runId());
+        if (budget != null && !comparisonBudgets.registered(budget)) {
+            throw new GatewayFailure("budget_policy_missing", dispatch, telemetry);
+        }
+        if (budget != null && !store.canUseComparisonReferences(scope.projectId(), scope.sessionId())) {
+            throw new GatewayFailure("permission_denied", dispatch, telemetry);
+        }
         var agent = findAgent(graph, scope.agentId());
         var current = agent == null ? null : agent.get("route");
         if (current == null || !expected.equals(json.treeToValue(current, Route.class))

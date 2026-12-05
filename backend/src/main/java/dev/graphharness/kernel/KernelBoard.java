@@ -9,7 +9,6 @@ import static dev.graphharness.kernel.KernelDatabase.list;
 import static dev.graphharness.kernel.KernelDatabase.one;
 import static dev.graphharness.kernel.KernelStore.appendEvent;
 import static dev.graphharness.kernel.KernelStore.cursor;
-import static dev.graphharness.kernel.KernelStore.graph;
 import static dev.graphharness.kernel.KernelStore.insertSession;
 import static dev.graphharness.kernel.KernelStore.project;
 import static dev.graphharness.kernel.KernelStore.run;
@@ -60,7 +59,7 @@ final class KernelBoard {
                 if (!Objects.equals(author.runId(), runId)) {
                     throw KernelProblem.missing("Session");
                 }
-                Graph currentGraph = graph(connection, projectId);
+                Graph currentGraph = KernelStore.graphForRun(connection, projectId, runId);
                 GraphPermissions.agent(currentGraph, author.agentId());
                 if (input.targetAgentId() != null) {
                     GraphPermissions.agent(currentGraph, input.targetAgentId());
@@ -76,7 +75,7 @@ final class KernelBoard {
         return store.command(projectId, commandId, "claim_task", new ScopedRequest(taskId, agentId), Task.class,
             (connection, project) -> {
                 var current = task(connection, projectId, taskId);
-                Graph currentGraph = graph(connection, projectId);
+                Graph currentGraph = KernelStore.graphForRun(connection, projectId, current.runId());
                 var agent = GraphPermissions.agent(currentGraph, agentId);
                 boolean transfer = ACCEPTED.equals(current.status()) && agentId.equals(current.transferToAgentId());
                 if (!OPEN.equals(current.status()) && !transfer) {
@@ -117,7 +116,7 @@ final class KernelBoard {
                 if (Objects.equals(current.assigneeAgentId(), toAgentId)) {
                     throw KernelProblem.invalid("Transfer requires a different agent");
                 }
-                Graph currentGraph = graph(connection, projectId);
+                Graph currentGraph = KernelStore.graphForRun(connection, projectId, current.runId());
                 GraphPermissions.agent(currentGraph, toAgentId);
                 requireTaskLink(currentGraph, current.assigneeAgentId(), toAgentId);
                 var proposed = current.withAssignment(ACCEPTED, current.assigneeAgentId(), current.sessionId(),
@@ -133,7 +132,7 @@ final class KernelBoard {
             new ScopedRequest(taskId, new CompletionInput(sessionId, result)), Task.class, (connection, project) -> {
                 requireText(result, "Task result is required");
                 var current = assignedTo(connection, projectId, taskId, sessionId);
-                GraphPermissions.agent(graph(connection, projectId), current.assigneeAgentId());
+                GraphPermissions.agent(KernelStore.graphForRun(connection, projectId, current.runId()), current.assigneeAgentId());
                 var completed = current.withAssignment(COMPLETED, current.assigneeAgentId(), current.sessionId(),
                     null, result);
                 BoardSessions.close(connection, projectId, sessionId);
@@ -144,10 +143,18 @@ final class KernelBoard {
     }
 
     WorkOffer dispatch(String projectId, String agentId) {
+        return dispatch(projectId, agentId, null);
+    }
+
+    WorkOffer dispatch(String projectId, String agentId, String comparisonRunId) {
         initialize();
         return store.database().read(connection -> {
             project(connection, projectId);
-            Graph currentGraph = graph(connection, projectId);
+            Graph currentGraph = comparisonRunId == null ? KernelStore.graph(connection, projectId)
+                : ComparisonStore.pinnedGraph(connection, projectId, comparisonRunId);
+            if (currentGraph == null) {
+                throw KernelProblem.missing("Comparison run");
+            }
             var agent = GraphPermissions.agent(currentGraph, agentId);
             if (BoardSessions.modelBusy(connection, projectId, agentId)) {
                 return new WorkOffer("idle", null, null);
@@ -177,6 +184,10 @@ final class KernelBoard {
                 ORDER BY sequence
                 """, row -> JSON.readValue(row.getString(1), Task.class), projectId, agentId, agentId);
             for (var candidate : candidates) {
+                if (comparisonRunId == null ? ComparisonStore.pinnedGraph(connection, projectId, candidate.runId()) != null
+                        : !comparisonRunId.equals(candidate.runId())) {
+                    continue;
+                }
                 String source = OPEN.equals(candidate.status()) ? candidate.authorAgentId() : candidate.assigneeAgentId();
                 if (source == null || (candidate.targetAgentId() == null && OPEN.equals(candidate.status()))
                     || allowsTask(currentGraph, source, agentId)) {

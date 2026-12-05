@@ -5,7 +5,7 @@ import static dev.graphharness.kernel.KernelDatabase.hasColumn;
 import static dev.graphharness.kernel.KernelDatabase.list;
 import static dev.graphharness.kernel.KernelDatabase.one;
 import static dev.graphharness.kernel.KernelStore.appendEvent;
-import static dev.graphharness.kernel.KernelStore.graph;
+import static dev.graphharness.kernel.KernelStore.graphForRun;
 import static dev.graphharness.kernel.KernelStore.session;
 
 import java.sql.Connection;
@@ -119,7 +119,7 @@ final class BoardSessions {
             throw KernelProblem.conflict("turn_outcome_unknown", "Previous turn outcome must be reconciled before resuming");
         }
         var session = session(connection, projectId, sessionId);
-        GraphPermissions.agent(graph(connection, projectId), session.agentId());
+        GraphPermissions.agent(graphForRun(connection, projectId, session.runId()), session.agentId());
         if (modelBusy(connection, projectId, session.agentId())) {
             throw KernelProblem.conflict("agent_model_busy", "Agent model slot is occupied");
         }
@@ -134,7 +134,7 @@ final class BoardSessions {
         String activeLease = lease == null ? begin(connection, projectId, sessionId).leaseId() : lease;
         var current = active(connection, projectId, sessionId, activeLease, null);
         var session = session(connection, projectId, sessionId);
-        GraphPermissions.agent(graph(connection, projectId), session.agentId());
+        GraphPermissions.agent(graphForRun(connection, projectId, session.runId()), session.agentId());
         execute(connection, "UPDATE board_sessions SET turn_command_id = ? WHERE project_id = ? AND session_id = ?",
             command, projectId, sessionId);
         return current.leaseId();
