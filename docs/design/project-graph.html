@@ -16,6 +16,23 @@ button:hover, select:hover { background: #2e3741; }
 button:focus-visible, select:focus-visible, svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 button[aria-pressed=true] { border-color: #7499c8; background: #24354b; color: #c4deff; }
 button:disabled { cursor: default; opacity: .5; }
+[hidden] { display: none !important; }
+.project-nav, .preset-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.project-nav { margin: 14px 0; }
+.preset-settings { margin: 6px 0 16px; }
+.preset-settings summary { color: var(--muted); cursor: pointer; width: fit-content; }
+.preset-form { padding: 12px 0; align-items: end; }
+.preset-form label { display: grid; gap: 4px; color: var(--muted); }
+.preset-form input { font: inherit; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: #14171c; color: inherit; }
+.columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.column { background: #191e24; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.column h2 { font-size: 15px; margin-bottom: 12px; }
+.task-card { margin-top: 8px; padding: 12px; background: #20262d; border: 1px solid var(--line); border-radius: 8px; }
+.task-card h3 { margin: 4px 0 8px; line-height: 1.3; }
+.task-card p { margin: 4px 0; }
+.task-card details { margin: 8px 0; }
+.task-card summary { color: var(--accent); cursor: pointer; }
+.task-card button { margin-top: 6px; }
 .top, .heading, .bar, .tools, .row { display: flex; align-items: center; gap: 10px; }
 .top { padding: 13px clamp(16px, 3.2vw, 52px); border-bottom: 1px solid var(--line); background: #1a1e24; }
 .brand { font-weight: 720; letter-spacing: -.025em; margin-right: auto; }
@@ -55,6 +72,7 @@ dd { margin: 0 0 9px; }
 .links button:hover { background: #29323b; }
 #activity { display: block; margin-top: 12px; min-height: 1.4em; color: #b6d2fb; }
 @media (max-width: 760px) {
+  .columns { grid-template-columns: 1fr; }
   .layout { grid-template-columns: 1fr; } aside { border: 0; border-top: 1px solid var(--line); }
   .heading { margin: 14px 0; } svg { height: 360px; } .top { gap: 5px; }
 }
@@ -67,8 +85,21 @@ dd { margin: 0 0 9px; }
   <button data-project="checkout" aria-pressed="true">checkout-ui</button>
   <button data-project="kit" aria-pressed="false">component-kit</button>
 </nav>
-<div class="heading"><div><p class="muted" id="projectName"></p><h1>Граф проекта</h1></div><p class="muted" id="stats"></p></div>
-<div class="layout">
+<div class="heading"><div><p class="muted" id="projectName"></p><h1 id="page-title">Граф проекта</h1></div><p class="muted" id="stats"></p></div>
+<nav class="project-nav" aria-label="Виды проекта">
+  <button id="graph-tab" aria-controls="graph-panel" aria-pressed="true">Граф</button>
+  <button id="board-tab" aria-controls="board-panel" aria-pressed="false">Доска</button>
+  <button id="comparison-tab" aria-controls="comparison-panel" aria-pressed="false">Сравнение</button>
+</nav>
+<details class="preset-settings" id="preset-settings">
+  <summary>Исходный пресет · <strong id="project-preset"></strong></summary>
+  <form class="preset-form" id="preset-form">
+    <label>Пресет в библиотеке<select id="preset-picker"></select></label>
+    <label>Имя пресета<input id="preset-name" required></label>
+    <button>Сохранить имя</button><output aria-live="polite" id="preset-feedback"></output>
+  </form>
+</details>
+<div class="layout" id="graph-panel">
   <section aria-label="Карта связей">
     <div class="bar">
       <div class="tools" aria-label="Область карты">
@@ -92,9 +123,17 @@ dd { margin: 0 0 9px; }
     <h3>Разрешённые связи</h3><div id="neighbours" class="links"></div>
   </aside>
 </div>
-<div class="heading"><div><span class="muted">Демонстрационный запуск</span><p id="run"></p></div><button id="add">Подключить исследователя</button></div>
+<section id="board-panel" aria-label="Доска задач" hidden>
+  <div class="columns" id="columns"></div>
+</section>
+<section id="comparison-panel" aria-label="Сравнение пресетов" hidden></section>
+<div class="heading" id="run-controls"><div><span class="muted">Демонстрационный запуск</span><p id="run"></p></div>
+  <button id="add">Подключить исследователя</button><button id="next-task-event" hidden>Следующий шаг агентов</button>
+</div>
 <output id="activity" aria-live="polite"></output>
 </main>
+<script src="project-board.js"></script>
+<script src="preset-comparison.js"></script>
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
@@ -120,6 +159,9 @@ const projects = {
     agent('test', 'Тестировщик', 10, 78, 'Ожидает', 'Ждёт описание состояний', 'Быстрая модель')
   ], [['lead','design'], ['design','test'], ['test','lead']])
 };
+for (const [id, p] of Object.entries(projects)) {
+  Object.assign(p, boardScenario(id), { view: 'graph' });
+}
 let current = 'checkout';
 const active = () => projects[current];
 function positionKey(projectId, nodeId) {
@@ -217,9 +259,26 @@ function render() {
   const shown = visible(p);
   byId('projectName').textContent = p.name;
   byId('run').textContent = p.run;
-  byId('stats').textContent = 'Вершин ' + p.agents.length + ' · связей ' + p.links.length + ' · ревизия ' + p.revision;
-  byId('activity').textContent = p.activity;
+  for (const view of ['graph', 'board', 'comparison']) {
+    byId(view + '-panel').hidden = p.view !== view;
+    byId(view + '-tab').setAttribute('aria-pressed', p.view === view);
+  }
+  byId('run-controls').hidden = byId('activity').hidden = p.view === 'comparison';
+  byId('add').hidden = p.view !== 'graph';
+  byId('next-task-event').hidden = p.view !== 'board';
+  byId('page-title').textContent = { graph: 'Граф проекта', board: 'Доска задач', comparison: 'Сравнение пресетов' }[p.view];
+  byId('project-preset').textContent = presetLibrary.get(p.presetId);
+  byId('stats').hidden = p.view === 'comparison';
+  byId('stats').textContent = p.view === 'board' ? 'Задач в запуске · ' + p.tasks.length : 'Вершин ' + p.agents.length + ' · связей ' + p.links.length + ' · ревизия ' + p.revision;
+  byId('activity').textContent = p.view === 'board' ? p.boardActivity : p.activity;
   for (const button of document.querySelectorAll('[data-project]')) button.setAttribute('aria-pressed', button.dataset.project === current);
+  if (p.view === 'board') { renderBoard(p); return; }
+  if (p.view === 'comparison') {
+    window.renderPresetComparison(byId('comparison-panel'), {
+      projectId: current, presets: Array.from(presetLibrary, ([id, name]) => ({ id, name })),
+    });
+    return;
+  }
   byId('whole').setAttribute('aria-pressed', !p.local);
   byId('local').setAttribute('aria-pressed', p.local);
   byId('edges').replaceChildren(); byId('nodes').replaceChildren(); byId('neighbours').replaceChildren();
@@ -232,8 +291,9 @@ function render() {
   }
   for (const node of shown) {
     const selected = node.id === a.id;
-    const g = element('g', { id: 'node-' + node.id, 'data-id': node.id, class: 'node' + (selected ? ' selected' : ''), role: 'button', tabindex: '0', 'aria-pressed': selected, 'aria-label': node.name + ', ' + node.state, transform: 'translate(' + node.x + ' ' + node.y + ')' });
-    const [fill, shade] = colors[node.state];
+    const state = p.tasks.some(t => t.assignee === node.id && t.status === 'active') ? 'Работает' : node.state;
+    const g = element('g', { id: 'node-' + node.id, 'data-id': node.id, class: 'node' + (selected ? ' selected' : ''), role: 'button', tabindex: '0', 'aria-pressed': selected, 'aria-label': node.name + ', ' + state, transform: 'translate(' + node.x + ' ' + node.y + ')' });
+    const [fill, shade] = colors[state];
     g.style.setProperty('--fill', fill); g.style.setProperty('--shade', shade);
     const label = element('text', { y: 33, 'text-anchor': 'middle' });
     label.textContent = node.name;
@@ -247,7 +307,10 @@ function render() {
     };
     byId('nodes').append(g);
   }
-  for (const key of ['task', 'state', 'model']) byId(key).textContent = a[key];
+  const assignments = p.tasks.filter(t => t.assignee === a.id && t.status === 'active');
+  byId('task').textContent = assignments.length ? assignments.map(t => t.title).join(' · ') : a.task;
+  byId('state').textContent = assignments.length ? 'Работает' : a.state;
+  byId('model').textContent = a.model;
   byId('agent').textContent = a.name;
   for (const [from,to] of related(p)) {
     const outgoing = from === a.id, peer = p.agents.find(n => n.id === (outgoing ? to : from));
@@ -260,7 +323,16 @@ function render() {
   highlight(a.id);
   if (!p.camera) fit(); else camera();
 }
-for (const tab of document.querySelectorAll('[data-project]')) tab.onclick = () => { current = tab.dataset.project; render(); };
+for (const tab of document.querySelectorAll('[data-project]')) tab.onclick = () => {
+  current = tab.dataset.project;
+  byId('preset-settings').open = false;
+  render();
+};
+byId('graph-tab').onclick = () => { active().view = 'graph'; render(); };
+byId('board-tab').onclick = () => { active().view = 'board'; render(); };
+byId('comparison-tab').onclick = () => { active().view = 'comparison'; render(); };
+byId('next-task-event').onclick = () => { advanceTask(active()); render(); };
+bindPresetEditor();
 function setMode(local) { active().local = local; fit(); render(); }
 byId('whole').onclick = () => setMode(false);
 byId('local').onclick = () => setMode(true);
