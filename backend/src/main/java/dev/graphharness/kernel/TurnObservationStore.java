@@ -117,6 +117,16 @@ final class TurnObservationStore {
             safeState(outcome), latencyMs, trace.traceId());
     }
 
+    static ComparisonModels.TurnTiming measuredTime(Connection c, String projectId, String runId) throws SQLException {
+        if (!KernelRouting.hasTable(c, "observation_traces")) return null;
+        return KernelDatabase.one(c, """
+            SELECT SUM(latency_ms), COUNT(latency_ms), COUNT(*)
+            FROM observation_traces WHERE project_id=? AND run_id=?
+            HAVING COUNT(latency_ms)>0
+            """, row -> new ComparisonModels.TurnTiming(row.getLong(1), row.getLong(2), row.getLong(3)),
+            projectId, runId);
+    }
+
     List<Trace> traces(String projectId, String runId) {
         initialize();
         return store.database().read(connection -> {

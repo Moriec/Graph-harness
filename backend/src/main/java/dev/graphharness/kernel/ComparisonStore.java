@@ -272,7 +272,8 @@ public final class ComparisonStore {
             budgetAccess.registered(limits) ? "registered" : "registration_required",
             outcomes.isEmpty() ? null : outcomes.getLast().state(), summary,
             budgetAccess.billedMicros(comparison.projectId(), runId, comparison.plan().perSide().currency()),
-            timing.workMs(), timing.waitMs());
+            timing.workMs(), timing.waitMs(), timing.workMs() == null ? kernel.database().read(connection ->
+                TurnObservationStore.measuredTime(connection, comparison.projectId(), runId)) : null);
     }
 
     private static List<Long> measured(List<TurnLoop.Usage> usage, Function<TurnLoop.Usage, Long> field) {
