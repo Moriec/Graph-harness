@@ -1,178 +1,124 @@
 package dev.graphharness.llm;
 
-import jakarta.annotation.PreDestroy;
-import java.net.URI;
-import java.time.Duration;
-import java.time.Instant;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 @Service
 final class LlmSettings {
     static final String PLUS_ID = "chatgpt-plus";
-    private static final Logger LOG = LoggerFactory.getLogger(LlmSettings.class);
-    private static final Duration REFRESH_MARGIN = Duration.ofMinutes(3);
-    private static final String CONSENT_REQUIRED =
-        "Разреши Graph Harness использовать тариф ChatGPT, чтобы запросы могли расходовать лимит Plus.";
 
-    enum Kind { CHATGPT_PLUS, OPENAI_API_KEY }
+    enum Kind { CHATGPT_PLUS, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, ZAI_API_KEY }
+
+    enum Provider {
+        OPENAI("openai", Kind.OPENAI_API_KEY, List.of("gpt-6-luna", "gpt-5.4")),
+        ANTHROPIC("anthropic", Kind.ANTHROPIC_API_KEY, List.of("claude-sonnet-5", "claude-opus-4-8")),
+        GEMINI("gemini", Kind.GEMINI_API_KEY, List.of("gemini-3.8-flash", "gemini-3.1-pro-preview")),
+        ZAI("zai", Kind.ZAI_API_KEY, List.of("glm-5.4", "glm-5.3", "glm-5.3-flash"));
+
+        final String namespace;
+        final Kind kind;
+        final List<String> models;
+
+        Provider(String namespace, Kind kind, List<String> models) {
+            this.namespace = namespace;
+            this.kind = kind;
+            this.models = models;
+        }
+    }
+
+    private static final List<String> PLUS_MODELS = List.of(
+        "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna"
+    );
 
     record Connection(String id, String label, Kind kind, boolean connected) { }
     record Role(UUID id, String name, String connectionId, String model) { }
-    record OAuthState(String status, String message) { }
-    record Snapshot(List<Connection> connections, List<Role> roles, OAuthState oauth,
+    record Model(String id, String label) { }
+    record Snapshot(List<Connection> connections, List<Role> roles, ChatGptDeviceSession.State oauth,
                     boolean storagePersistent, String storageMessage) { }
-    record Credential(Kind kind, String token) {
-        @Override
-        public String toString() {
-            return kind.name();
-        }
-    }
+    record Target(Role role, Kind kind, String alias) { }
 
     private final LlmStore store;
-    private final ChatGptOAuth oauth;
-    private ChatGptOAuth.Attempt attempt;
-    private String signInError;
-    private ChatGptOAuth.Session pendingRefresh;
+    private final ChatGptDeviceSession device;
+    private final ManagedLiteLlm proxy;
 
-    LlmSettings(LlmStore store, ChatGptOAuth oauth) {
+    LlmSettings(LlmStore store, ChatGptDeviceSession device, ManagedLiteLlm proxy) {
         this.store = store;
-        this.oauth = oauth;
+        this.device = device;
+        this.proxy = proxy;
     }
 
-    synchronized Snapshot snapshot() {
+    Snapshot snapshot() {
         var state = store.snapshot();
         var connections = new ArrayList<Connection>();
-        connections.add(new Connection(PLUS_ID, "ChatGPT Plus", Kind.CHATGPT_PLUS, hasAccess(state.chatGpt())));
+        connections.add(new Connection(PLUS_ID, "ChatGPT Plus", Kind.CHATGPT_PLUS, device.connected()));
         state.keys().forEach(key -> connections.add(view(key)));
-        String message = signInError;
-        if (message == null && state.chatGpt() != null && state.chatGpt().consentRequired()) {
-            message = CONSENT_REQUIRED;
-        }
-        String status = attempt != null ? "PENDING" : message == null ? "IDLE" : "ERROR";
-        return new Snapshot(List.copyOf(connections), state.roles(), new OAuthState(status, message),
+        return new Snapshot(List.copyOf(connections), state.roles(), device.state(),
             store.persistent(), store.storageMessage());
     }
 
-    Connection addApiKey(String label, String rawKey) {
+    Connection addApiKey(String label, String rawKey, Provider provider) {
+        if (provider == null) {
+            throw LlmProblem.invalid("Выбери провайдера API-ключа.");
+        }
         String name = text(label, 80, "Укажи название подключения.");
         String key = rawKey == null ? "" : rawKey.strip();
-        if (!key.matches("[!-~]{8,512}")) {
-            throw LlmProblem.invalid("Введи корректный API-ключ OpenAI.");
+        if (!key.matches("[!-~]{8,512}") || key.startsWith("os.environ/")) {
+            throw LlmProblem.invalid("Введи корректный API-ключ провайдера.");
         }
-        var entry = new LlmStore.ApiKey(UUID.randomUUID().toString(), name, key);
+        var entry = new LlmStore.ApiKey(UUID.randomUUID().toString(), name, key, provider);
         store.update(state -> {
             var keys = new ArrayList<>(state.keys());
             keys.add(entry);
-            return new LlmStore.State(state.hostId(), state.chatGpt(), keys, state.roles());
+            return new LlmStore.State(state.hostId(), keys, state.roles());
         });
         return view(entry);
     }
 
     void removeConnection(String id) {
         if (PLUS_ID.equals(id)) {
-            endChatGptSession(false);
+            device.signOut(() -> { });
             return;
         }
-        store.update(state -> {
+        proxy.reset(() -> store.update(state -> {
+            findKey(state, id);
             var keys = state.keys().stream().filter(key -> !key.id().equals(id)).toList();
-            if (keys.size() == state.keys().size()) {
-                throw connectionNotFound();
-            }
-            return new LlmStore.State(state.hostId(), state.chatGpt(), keys, detachRoles(state.roles(), id));
-        });
+            return new LlmStore.State(state.hostId(), keys, detachRoles(state.roles(), id));
+        }));
     }
 
     void forgetChatGpt() {
-        endChatGptSession(true);
+        device.signOut(() -> store.update(state ->
+            new LlmStore.State(state.hostId(), state.keys(), detachRoles(state.roles(), PLUS_ID))));
     }
 
-    private synchronized void endChatGptSession(boolean forget) {
-        var previous = pendingRefresh == null ? store.snapshot().chatGpt() : pendingRefresh;
-        cancelSignIn();
-        var registration = forget || previous == null ? null : registrationOnly(previous);
-        store.update(state -> new LlmStore.State(state.hostId(), registration, state.keys(),
-            forget ? detachRoles(state.roles(), PLUS_ID) : state.roles()));
-        pendingRefresh = null;
-        if (hasAccess(previous) && !revokeQuietly(previous)) {
-            signInError = "Локальная сессия завершена. Проверь отзыв доступа в настройках ChatGPT.";
-        }
+    void startSignIn() {
+        device.start();
     }
 
-    private static List<Role> detachRoles(List<Role> roles, String id) {
-        return roles.stream().map(role -> id.equals(role.connectionId())
-            ? new Role(role.id(), role.name(), null, null) : role).toList();
+    void cancelSignIn() {
+        device.cancel();
     }
 
-    synchronized URI startSignIn() {
-        if (attempt != null) {
-            throw new LlmProblem(HttpStatus.CONFLICT, "sign_in_pending", "Вход через ChatGPT уже открыт.");
-        }
+    List<Model> models(String connectionId) {
         var state = store.snapshot();
-        var session = state.chatGpt();
-        signInError = null;
-        try {
-            var next = oauth.begin(state.hostId(), session == null ? null : session.clientId(),
-                session == null ? null : session.subject(), null, session != null && session.consentRequired());
-            attempt = next;
-            next.result().whenComplete((signedIn, error) -> finishSignIn(next, signedIn, error));
-            return next.authorizationUrl();
-        } catch (Exception exception) {
-            throw new LlmProblem(HttpStatus.BAD_GATEWAY, "oauth_failed", "Не удалось открыть вход через ChatGPT.");
-        }
-    }
-
-    @PreDestroy
-    synchronized void cancelSignIn() {
-        var previous = attempt;
-        attempt = null;
-        signInError = null;
-        if (previous != null) {
-            previous.close();
-        }
-    }
-
-    private synchronized void finishSignIn(ChatGptOAuth.Attempt completed, ChatGptOAuth.Session session, Throwable error) {
-        if (attempt != completed) {
-            if (session != null) {
-                revokeQuietly(session);
-            }
-            return;
-        }
-        attempt = null;
-        if (error != null) {
-            signInError = "Вход через ChatGPT не завершился. Проверь аккаунт и разрешение на использование тарифа.";
-            return;
-        }
-        try {
-            store.update(state -> new LlmStore.State(state.hostId(), session, state.keys(), state.roles()));
-            pendingRefresh = null;
-        } catch (LlmProblem problem) {
-            revokeQuietly(session);
-            signInError = problem.getMessage();
-        }
-    }
-
-    private boolean revokeQuietly(ChatGptOAuth.Session session) {
-        try {
-            oauth.revoke(session);
-            return true;
-        } catch (Exception exception) {
-            LOG.warn("Could not confirm ChatGPT OAuth session revocation");
-            return false;
-        }
+        List<String> known = PLUS_ID.equals(connectionId) ? PLUS_MODELS : findKey(state, connectionId).provider().models;
+        return java.util.stream.Stream.concat(known.stream(), state.roles().stream()
+            .filter(role -> connectionId.equals(role.connectionId())).map(Role::model))
+            .distinct().map(name -> new Model(name, name)).toList();
     }
 
     Role saveRole(UUID id, String rawName, String connectionId, String rawModel) {
         String name = text(rawName, 80, "Укажи имя агента.");
         boolean configured = connectionId != null && !connectionId.isBlank();
         String model = configured ? text(rawModel, 160, "Выбери модель для подключения.") : null;
-        if (model != null && !model.matches("[A-Za-z0-9._:/-]+")) {
+        if (model != null && !model.matches("[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)*")) {
             throw LlmProblem.invalid("Некорректный идентификатор модели.");
         }
         var updated = new Role(id, name, configured ? connectionId : null, model);
@@ -187,7 +133,7 @@ final class LlmSettings {
             } else {
                 roles.add(updated);
             }
-            return new LlmStore.State(state.hostId(), state.chatGpt(), state.keys(), roles);
+            return new LlmStore.State(state.hostId(), state.keys(), roles);
         });
         return updated;
     }
@@ -198,77 +144,62 @@ final class LlmSettings {
             if (roles.size() == state.roles().size()) {
                 throw roleNotFound();
             }
-            return new LlmStore.State(state.hostId(), state.chatGpt(), state.keys(), roles);
+            return new LlmStore.State(state.hostId(), state.keys(), roles);
         });
     }
 
-    Role role(UUID id) {
-        return store.snapshot().roles().stream().filter(role -> role.id().equals(id)).findFirst()
+    ManagedLiteLlm.Plan<Target> route(UUID id) {
+        var state = store.snapshot();
+        var selected = state.roles().stream().filter(role -> role.id().equals(id)).findFirst()
             .orElseThrow(LlmSettings::roleNotFound);
-    }
-
-    Credential credential(String connection) {
-        if (connection == null) {
+        if (selected.connectionId() == null) {
             throw new LlmProblem(HttpStatus.CONFLICT, "connection_required", "Выбери подключение и модель для агента.");
         }
-        if (PLUS_ID.equals(connection)) {
-            return new Credential(Kind.CHATGPT_PLUS, chatGptToken());
+        boolean plusConnected = device.connected();
+        boolean plus = PLUS_ID.equals(selected.connectionId());
+        if (plus && !plusConnected) {
+            throw new LlmProblem(HttpStatus.CONFLICT, "chatgpt_sign_in_required", "Подключи ChatGPT Plus в настройках.");
         }
-        return new Credential(Kind.OPENAI_API_KEY, findKey(store.snapshot(), connection).secret());
+        Kind kind = plus ? Kind.CHATGPT_PLUS : findKey(state, selected.connectionId()).provider().kind;
+        var deployments = state.roles().stream()
+            .filter(role -> role.connectionId() != null && (!PLUS_ID.equals(role.connectionId()) || plusConnected))
+            .map(role -> deploy(state, role)).distinct().toList();
+        return new ManagedLiteLlm.Plan<>(deployments, new Target(selected, kind, alias(selected)));
     }
 
-    private synchronized String chatGptToken() {
-        if (pendingRefresh != null) {
-            var unsaved = pendingRefresh;
-            store.update(state -> new LlmStore.State(state.hostId(), unsaved, state.keys(), state.roles()));
-            pendingRefresh = null;
+    private static ManagedLiteLlm.Deployment deploy(LlmStore.State state, Role role) {
+        var profile = PLUS_ID.equals(role.connectionId()) ? null : findKey(state, role.connectionId());
+        String namespace = profile == null ? "chatgpt" : profile.provider().namespace;
+        String model = role.model();
+        if (model.startsWith(namespace + "/")) {
+            model = model.substring(namespace.length() + 1);
         }
-        var session = store.snapshot().chatGpt();
-        if (!hasAccess(session)) {
-            throw signInRequired();
-        }
-        if (session.expiresAt().isAfter(Instant.now().plus(REFRESH_MARGIN))) {
-            return session.accessToken();
-        }
-        ChatGptOAuth.Session renewed;
+        return new ManagedLiteLlm.Deployment(alias(role), namespace + "/" + model,
+            profile == null ? null : profile.secret());
+    }
+
+    private static String alias(Role role) {
         try {
-            renewed = oauth.refresh(session);
-        } catch (ChatGptOAuth.OAuthException error) {
-            if (error.needsReconnect()) {
-                store.update(state -> new LlmStore.State(state.hostId(), registrationOnly(session),
-                    state.keys(), state.roles()));
-                throw signInRequired();
-            }
-            throw refreshFailed();
-        } catch (Exception error) {
-            throw refreshFailed();
+            var digest = MessageDigest.getInstance("SHA-256");
+            var input = (role.connectionId() + "\n" + role.model()).getBytes(StandardCharsets.UTF_8);
+            return "harness-" + HexFormat.of().formatHex(digest.digest(input));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 unavailable", exception);
         }
-        try {
-            store.update(state -> new LlmStore.State(state.hostId(), renewed, state.keys(), state.roles()));
-        } catch (LlmProblem problem) {
-            // A rotated refresh token belongs to the new session even when saving it fails.
-            pendingRefresh = renewed;
-            throw problem;
-        }
-        return renewed.accessToken();
     }
 
-    private static boolean hasAccess(ChatGptOAuth.Session session) {
-        return session != null && session.accessToken() != null && session.refreshToken() != null;
-    }
-
-    private static ChatGptOAuth.Session registrationOnly(ChatGptOAuth.Session session) {
-        return new ChatGptOAuth.Session(session.clientId(), session.subject(), null, null, null, Instant.EPOCH,
-            session.consentRequired());
+    private static List<Role> detachRoles(List<Role> roles, String id) {
+        return roles.stream().map(role -> id.equals(role.connectionId())
+            ? new Role(role.id(), role.name(), null, null) : role).toList();
     }
 
     private static Connection view(LlmStore.ApiKey key) {
-        return new Connection(key.id(), key.label(), Kind.OPENAI_API_KEY, true);
+        return new Connection(key.id(), key.label(), key.provider().kind, true);
     }
 
     private static LlmStore.ApiKey findKey(LlmStore.State state, String id) {
         return state.keys().stream().filter(key -> key.id().equals(id)).findFirst()
-            .orElseThrow(LlmSettings::connectionNotFound);
+            .orElseThrow(() -> new LlmProblem(HttpStatus.NOT_FOUND, "connection_not_found", "Подключение не найдено."));
     }
 
     static String text(String value, int maxLength, String failure) {
@@ -278,19 +209,7 @@ final class LlmSettings {
         return value.strip();
     }
 
-    private static LlmProblem connectionNotFound() {
-        return new LlmProblem(HttpStatus.NOT_FOUND, "connection_not_found", "Подключение не найдено.");
-    }
-
     private static LlmProblem roleNotFound() {
         return new LlmProblem(HttpStatus.NOT_FOUND, "role_not_found", "Агент не найден.");
-    }
-
-    private static LlmProblem signInRequired() {
-        return new LlmProblem(HttpStatus.CONFLICT, "chatgpt_sign_in_required", "Подключи ChatGPT Plus в настройках.");
-    }
-
-    private static LlmProblem refreshFailed() {
-        return new LlmProblem(HttpStatus.BAD_GATEWAY, "oauth_failed", "Не удалось обновить сессию ChatGPT.");
     }
 }

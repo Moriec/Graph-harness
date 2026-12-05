@@ -54,6 +54,29 @@ paths:
                 $ref: '#/components/schemas/LlmConnection'
         default:
           $ref: '#/components/responses/LlmProblem'
+  /api/v1/llm/connections/api-key:
+    post:
+      operationId: addApiKeyConnection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, label, apiKey]
+              properties:
+                provider: { enum: [OPENAI, ANTHROPIC, GEMINI, ZAI] }
+                label: { type: string, minLength: 1, maxLength: 80 }
+                apiKey: { type: string, minLength: 8, maxLength: 512, writeOnly: true }
+      responses:
+        '201':
+          description: Connection created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LlmConnection'
+        default:
+          $ref: '#/components/responses/LlmProblem'
   /api/v1/llm/connections/{id}:
     parameters:
       - $ref: '#/components/parameters/ConnectionId'
@@ -61,7 +84,7 @@ paths:
       operationId: removeLlmConnection
       responses:
         '204':
-          description: OpenAI key removed and affected agents detached, or ChatGPT session signed out
+          description: Provider key removed and affected agents detached, or ChatGPT session signed out
         default:
           $ref: '#/components/responses/LlmProblem'
   /api/v1/llm/connections/{id}/models:
@@ -71,7 +94,7 @@ paths:
       operationId: listLlmModels
       responses:
         '200':
-          description: Model catalog for the selected connection
+          description: Suggested and saved model IDs for the selected connection
           content:
             application/json:
               schema:
@@ -88,28 +111,21 @@ paths:
     post:
       operationId: startChatGptSignIn
       responses:
-        '200':
-          description: One-time authorization URL for Electron to open in the system browser
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [authorizationUrl]
-                properties:
-                  authorizationUrl: { type: string, format: uri }
+        '204':
+          description: Device sign-in started. Poll settings for the verification URL, device code and status.
         default:
           $ref: '#/components/responses/LlmProblem'
     delete:
       operationId: cancelChatGptSignIn
       responses:
         '204':
-          description: Pending sign-in cancelled
+          description: Pending device sign-in cancelled
   /api/v1/llm/chatgpt/registration:
     delete:
       operationId: forgetChatGptRegistration
       responses:
         '204':
-          description: Local account registration forgotten and associated agents detached for reassignment
+          description: Local ChatGPT session deleted and associated agents detached for reassignment
         default:
           $ref: '#/components/responses/LlmProblem'
   /api/v1/llm/roles/{id}:
@@ -222,10 +238,12 @@ components:
             $ref: '#/components/schemas/LlmRole'
         oauth:
           type: object
-          required: [status, message]
+          required: [status, message, verificationUrl, userCode]
           properties:
             status: { enum: [IDLE, PENDING, ERROR] }
             message: { type: [string, 'null'] }
+            verificationUrl: { type: [string, 'null'], format: uri }
+            userCode: { type: [string, 'null'] }
         storagePersistent: { type: boolean }
         storageMessage: { type: [string, 'null'] }
     LlmConnection:
@@ -234,7 +252,7 @@ components:
       properties:
         id: { type: string }
         label: { type: string }
-        kind: { enum: [CHATGPT_PLUS, OPENAI_API_KEY] }
+        kind: { enum: [CHATGPT_PLUS, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, ZAI_API_KEY] }
         connected: { type: boolean }
     LlmRoleInput:
       type: object
