@@ -30,13 +30,13 @@ main { max-width: 1540px; margin: auto; padding: 22px clamp(12px, 3.2vw, 52px); 
 .bar { padding: 12px; border-bottom: 1px solid var(--line); }
 .tools { flex-wrap: wrap; gap: 5px; }
 .map { position: relative; background: #14191f; background-image: radial-gradient(#30363e 1px, transparent 1px); background-size: 21px 21px; }
-svg { display: block; width: 100%; height: clamp(385px, 50vh, 590px); touch-action: none; cursor: grab; }
-svg:active { cursor: grabbing; }
+svg { display: block; width: 100%; height: clamp(385px, 50vh, 590px); touch-action: none; user-select: none; cursor: grab; }
+svg:active, svg:active .node { cursor: grabbing; }
 .edge { fill: none; stroke: #66717e; stroke-width: 1.8; }
 .near { stroke: #9dc5ff; stroke-width: 2.2; }
 .edge.dim { opacity: .55; }
 .node.dim { opacity: .66; }
-.node { cursor: pointer; }
+.node { cursor: grab; }
 .node text { font-size: 14px; fill: #f0f3f6; stroke: #14191f; stroke-width: 5px; paint-order: stroke; }
 .node .core { fill: var(--shade); stroke: var(--fill); stroke-width: 2; }
 .node .pin { fill: var(--fill); }
@@ -78,13 +78,13 @@ dd { margin: 0 0 9px; }
         <button id="smaller" aria-label="Уменьшить масштаб">−</button><button id="larger" aria-label="Увеличить масштаб">+</button><button id="fit">Вписать</button>
       </div>
     </div>
-    <div class="map"><svg id="map" viewBox="0 0 600 360" tabindex="0" aria-label="Граф агентов. Перемещайтесь стрелками, меняйте масштаб плюсом и минусом. Tab и Enter выбирают вершину.">
+    <div class="map"><svg id="map" viewBox="0 0 600 360" tabindex="0" aria-label="Граф агентов" aria-describedby="map-help">
       <defs>
         <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3L0 6Z" fill="#84919f"/></marker>
         <marker id="lit" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 3L0 6Z" fill="#9dc5ff"/></marker>
       </defs><g id="edges"></g><g id="nodes"></g>
     </svg></div>
-    <p class="foot">Стрелка ведёт от инициатора к доступному ему агенту. Перетаскивайте фон для перемещения.</p>
+    <p class="foot" id="map-help">Стрелка ведёт от инициатора к доступному ему агенту. Перетаскивайте вершины, чтобы изменить раскладку, или фон, чтобы сдвинуть карту. Клавиша Tab переводит фокус, стрелки двигают вершину или карту, Enter открывает карточку. Масштаб меняют + и −.</p>
   </section>
   <aside aria-label="Карточка вершины">
     <p class="muted">Выбранная вершина</p><h2 id="agent"></h2>
@@ -122,6 +122,25 @@ const projects = {
 };
 let current = 'checkout';
 const active = () => projects[current];
+function positionKey(projectId, nodeId) {
+  return 'graph-harness:demo:position:v1:' + projectId + ':' + nodeId;
+}
+function restorePosition(projectId, node) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(positionKey(projectId, node.id)));
+    if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) {
+      node.x = saved.x; node.y = saved.y;
+    }
+  } catch { /* The layout in memory remains available without browser storage. */ }
+}
+function savePosition(node) {
+  try {
+    localStorage.setItem(positionKey(current, node.id), JSON.stringify({ x: node.x, y: node.y }));
+  } catch { /* Browser storage can be disabled or full. */ }
+}
+for (const [id, p] of Object.entries(projects)) {
+  for (const node of p.agents) restorePosition(id, node);
+}
 const colors = { 'Работает': ['#a8c9fa','#2c4967'], 'Ожидает': ['#e2be86','#514534'], 'Готов': ['#a9cbb6','#354a40'] };
 function element(tag, attributes) {
   const item = document.createElementNS(ns, tag);
@@ -173,6 +192,26 @@ function highlight(id) {
     node.classList.toggle('preview', node.dataset.id === id && id !== active().selected);
   }
 }
+function placeEdge(edge, from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  const distance = Math.hypot(dx, dy);
+  const tail = Math.min(.5, 17 / (distance || 1));
+  const tip = Math.min(.5, 21 / (distance || 1));
+  edge.setAttribute('x1', from.x + dx * tail);
+  edge.setAttribute('y1', from.y + dy * tail);
+  edge.setAttribute('x2', to.x - dx * tip);
+  edge.setAttribute('y2', to.y - dy * tip);
+}
+function moveNode(node, x, y) {
+  node.x = x; node.y = y;
+  byId('node-' + node.id).setAttribute('transform', 'translate(' + x + ' ' + y + ')');
+  for (const edge of byId('edges').children) {
+    const { from, to } = edge.dataset;
+    if (from === node.id || to === node.id) {
+      placeEdge(edge, active().agents.find(n => n.id === from), active().agents.find(n => n.id === to));
+    }
+  }
+}
 function render() {
   const p = active(), a = p.agents.find(n => n.id === p.selected);
   const shown = visible(p);
@@ -187,8 +226,9 @@ function render() {
   for (const pair of p.links) {
     const [from, to] = pair.map(id => shown.find(n => n.id === id));
     if (!from || !to) continue;
-    const dx = to.x-from.x, dy = to.y-from.y, distance = Math.hypot(dx, dy);
-    byId('edges').append(element('line', { x1: from.x+dx/distance*17, y1: from.y+dy/distance*17, x2: to.x-dx/distance*21, y2: to.y-dy/distance*21, 'data-from': from.id, 'data-to': to.id }));
+    const edge = element('line', { 'data-from': from.id, 'data-to': to.id });
+    placeEdge(edge, from, to);
+    byId('edges').append(edge);
   }
   for (const node of shown) {
     const selected = node.id === a.id;
@@ -198,7 +238,7 @@ function render() {
     const label = element('text', { y: 33, 'text-anchor': 'middle' });
     label.textContent = node.name;
     g.append(element('circle', {r: 19, class: 'halo'}), element('circle', {r: 13, class: 'core'}), element('circle', {r: 4, class: 'pin'}), label);
-    g.onclick = () => selectAgent(node.id, true);
+    g.onclick = event => { if (event.detail === 0) selectAgent(node.id, true); };
     g.onpointerenter = g.onfocus = () => highlight(node.id);
     g.onpointerleave = () => highlight(document.activeElement.closest('.node')?.dataset.id || p.selected);
     g.onblur = () => highlight(p.selected);
@@ -229,36 +269,64 @@ byId('larger').onclick = () => zoom(1.25);
 byId('smaller').onclick = () => zoom(1/1.25);
 svg.addEventListener('wheel', event => { event.preventDefault(); zoom(event.deltaY < 0 ? 1.1 : 1/1.1); }, { passive: false });
 svg.onkeydown = event => {
-  const c = active().camera, step = c.width/c.zoom/10;
-  if (event.key === 'ArrowLeft') c.x -= step;
-  else if (event.key === 'ArrowRight') c.x += step;
-  else if (event.key === 'ArrowUp') c.y -= step;
-  else if (event.key === 'ArrowDown') c.y += step;
-  else if (event.key === '+' || event.key === '=') zoom(1.25);
+  const direction = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] }[event.key];
+  if (direction) {
+    const [dx, dy] = direction;
+    const nodeId = event.target.closest('.node')?.dataset.id;
+    if (nodeId) {
+      const node = active().agents.find(n => n.id === nodeId);
+      const step = 12 / svg.getScreenCTM().a;
+      moveNode(node, node.x + dx * step, node.y + dy * step);
+      savePosition(node);
+    } else {
+      const c = active().camera, step = c.width / c.zoom / 10;
+      c.x += dx * step; c.y += dy * step; camera();
+    }
+  } else if (event.key === '+' || event.key === '=') zoom(1.25);
   else if (event.key === '-') zoom(1/1.25);
   else return;
-  event.preventDefault(); camera();
+  event.preventDefault();
 };
 let drag;
 svg.onpointerdown = event => {
-  if (event.button !== 0 || event.target.closest('.node')) return;
+  if (event.button !== 0 || drag) return;
+  const nodeId = event.target.closest('.node')?.dataset.id;
+  const node = active().agents.find(n => n.id === nodeId);
+  const origin = node || active().camera;
+  drag = { pointer: event.pointerId, project: current, node, moved: false,
+    startX: event.clientX, startY: event.clientY, x: origin.x, y: origin.y, scale: svg.getScreenCTM().a };
   svg.setPointerCapture(event.pointerId);
-  const c = active().camera;
-  drag = { startX: event.clientX, startY: event.clientY, x: c.x, y: c.y, scale: svg.getScreenCTM().a };
 };
 svg.onpointermove = event => {
-  if (!drag) return;
-  const c = active().camera;
-  c.x = drag.x - (event.clientX - drag.startX) / drag.scale;
-  c.y = drag.y - (event.clientY - drag.startY) / drag.scale; camera();
+  if (drag?.pointer !== event.pointerId || drag.project !== current) return;
+  const dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  drag.moved = true;
+  if (drag.node) {
+    moveNode(drag.node, drag.x + dx / drag.scale, drag.y + dy / drag.scale);
+  } else {
+    const c = active().camera;
+    c.x = drag.x - dx / drag.scale; c.y = drag.y - dy / drag.scale; camera();
+  }
 };
-svg.onpointerup = svg.onpointercancel = svg.onlostpointercapture = () => { drag = null; };
+svg.onpointerup = svg.onpointercancel = svg.onlostpointercapture = event => {
+  if (drag?.pointer !== event.pointerId) return;
+  const { project, node, moved, x, y } = drag;
+  drag = null;
+  if (project !== current || !node) return;
+  if (event.type === 'pointerup') {
+    if (moved) savePosition(node);
+    else selectAgent(node.id, true);
+  } else if (moved) moveNode(node, x, y);
+};
 byId('add').onclick = () => {
   const p = active(), from = p.agents.find(n => n.id === p.selected);
   if (p.agents.some(n => n.id === 'research')) {
     selectAgent('research', true); fit(); return;
   }
-  p.agents.push(agent('research', 'Исследователь', 22, -178, 'Готов', 'Нет активного поручения', 'Быстрая модель'));
+  const researcher = agent('research', 'Исследователь', 22, -178, 'Готов', 'Нет активного поручения', 'Быстрая модель');
+  restorePosition(current, researcher);
+  p.agents.push(researcher);
   p.links.push([from.id, 'research']); p.revision++;
   p.activity = 'Граф обновлён. ' + from.name + ' теперь может обращаться к исследователю.';
   render();
