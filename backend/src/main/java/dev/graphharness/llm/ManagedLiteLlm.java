@@ -2,6 +2,9 @@ package dev.graphharness.llm;
 
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import org.springframework.http.HttpStatus;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Comparator;
@@ -52,7 +55,11 @@ class ManagedLiteLlm {
     }
 
     <T, R> R withProxy(Supplier<Plan<T>> prepare, Function<Route<T>, R> run) {
-        Route<T> route = acquire(prepare);
+        return withProxy(prepare, run, null);
+    }
+
+    <T,R> R withProxy(Supplier<Plan<T>> prepare, Function<Route<T>,R> run, Instant deadline) {
+        Route<T> route = acquire(prepare,deadline);
         try {
             return run.apply(route);
         } finally {
@@ -67,10 +74,17 @@ class ManagedLiteLlm {
         }
     }
 
-    private <T> Route<T> acquire(Supplier<Plan<T>> prepare) {
-        lock.lock();
+    private <T> Route<T> acquire(Supplier<Plan<T>> prepare, Instant deadline) {
+        try {
+            if (deadline == null) lock.lockInterruptibly();
+            else if (!lock.tryLock(remainingMillis(deadline), TimeUnit.MILLISECONDS)) throw elapsed();
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new LlmProblem(HttpStatus.CONFLICT, "cancelled", "Cancelled before dispatch.");
+        }
         try {
             while (true) {
+                if (deadline != null) remainingMillis(deadline);
                 if (pendingResets == 0) {
                     var plan = prepare.get();
                     var deployments = ordered(plan.deployments());
@@ -80,12 +94,18 @@ class ManagedLiteLlm {
                     }
                     if (activeCalls == 0) {
                         stop();
-                        worker = start(deployments);
+                        worker = start(deployments,deadline);
                         activeCalls++;
                         return new Route<>(worker.endpoint(), plan.target());
                     }
                 }
-                stateChanged.awaitUninterruptibly();
+                try {
+                    if (deadline == null) stateChanged.await();
+                    else stateChanged.await(remainingMillis(deadline), TimeUnit.MILLISECONDS);
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    throw new LlmProblem(HttpStatus.CONFLICT, "cancelled", "Cancelled before dispatch.");
+                }
             }
         } finally {
             lock.unlock();
@@ -121,7 +141,7 @@ class ManagedLiteLlm {
         return worker != null && worker.child().alive() && worker.deployments().equals(deployments);
     }
 
-    private Worker start(List<Deployment> deployments) {
+    private Worker start(List<Deployment> deployments, Instant deadline) {
         byte[] secret = new byte[32];
         random.nextBytes(secret);
         String key = "sk-" + Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
@@ -137,16 +157,31 @@ class ManagedLiteLlm {
             }
         }, () -> ready.completeExceptionally(LiteLlmProcess.unavailable()));
         try {
-            int port = ready.get(90, TimeUnit.SECONDS);
+            long wait = deadline == null ? 90000 : Math.min(90000, Math.max(1, Duration.between(Instant.now(),deadline).toMillis()));
+            int port = ready.get(wait, TimeUnit.MILLISECONDS);
             return new Worker(deployments, child, new Endpoint(URI.create("http://127.0.0.1:" + port + "/v1/"), key));
         } catch (InterruptedException exception) {
             child.close();
             Thread.currentThread().interrupt();
             throw LiteLlmProcess.unavailable();
-        } catch (ExecutionException | TimeoutException exception) {
+        } catch (TimeoutException exhausted) {
+            child.close();
+            if (deadline != null && !Instant.now().isBefore(deadline)) throw elapsed();
+            throw LiteLlmProcess.unavailable();
+        } catch (ExecutionException exception) {
             child.close();
             throw LiteLlmProcess.unavailable();
         }
+    }
+
+    private static long remainingMillis(Instant deadline) {
+        long millis = Duration.between(Instant.now(), deadline).toMillis();
+        if (millis < 1) throw elapsed();
+        return millis;
+    }
+
+    private static LlmProblem elapsed() {
+        return new LlmProblem(HttpStatus.GATEWAY_TIMEOUT, "deadline_before_dispatch", "Turn deadline elapsed.");
     }
 
     private void stop() {

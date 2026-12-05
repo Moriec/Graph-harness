@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -27,9 +28,17 @@ final class ObservabilityEndpoint {
     private static final int MAX_REPORT_BYTES = 2 * 1024 * 1024;
     private final TurnObservationStore store;
     private final Path gatewayReport;
+    private final GatewayAccounting accounting;
 
-    ObservabilityEndpoint(KernelStore kernel, @Value("${HARNESS_GATEWAY_USAGE_REPORT:}") String report) {
+    ObservabilityEndpoint(KernelStore kernel, String report) {
+        this(kernel, new GatewayAccounting(kernel), report);
+    }
+
+    @Autowired
+    ObservabilityEndpoint(KernelStore kernel, GatewayAccounting accounting,
+                          @Value("${HARNESS_GATEWAY_USAGE_REPORT:}") String report) {
         store = new TurnObservationStore(kernel);
+        this.accounting = accounting;
         gatewayReport = report.isBlank() ? null : Path.of(report);
     }
 
@@ -73,6 +82,24 @@ final class ObservabilityEndpoint {
             calls.put(span.id(), new CallUsage(span.id(), context.projectId(), context.runId(), context.connectionId(),
                 model, span.startedAt(), input, cached, usage.outputTokens(), null));
         }
+        var ledger = accounting.entries();
+        var budgets = new ArrayList<Budget>();
+        addManagedBudgets(budgets);
+        for (var entry : ledger) {
+            var usage = entry.measurement();
+            if (usage == null || "not_sent".equals(usage.dispatch())) continue;
+            var call = entry.invocation();
+            var amount = entry.charge();
+            var charge = amount == null ? null : new Charge(amount.currency(), amount.amountMicros().movePointLeft(6),
+                amount.kind() + ": " + amount.source());
+            var model = usage.reportedModel() == null ? call.model() : usage.reportedModel();
+            calls.put(call.requestId(), new CallUsage(call.requestId(), call.projectId(), call.runId(), call.connectionId(),
+                model, entry.observedAt(), usage.inputTokens(), usage.cachedInputTokens(), usage.outputTokens(), charge));
+            for (var quota : usage.quotas()) {
+                quotas.add(new ProviderQuota(call.connectionId(), quota.scope(), quota.window(), quota.unit(),
+                    quota.remaining(), quota.observedAt(), quota.resetsAt()));
+            }
+        }
         if (report != null) {
             var external = new LinkedHashMap<String, CallUsage>();
             var conflicts = new HashSet<String>();
@@ -81,17 +108,41 @@ final class ObservabilityEndpoint {
                 if (previous != null && !previous.equals(call)) conflicts.add(call.requestId());
             }
             conflicts.forEach(external::remove);
-            external.forEach((id, call) -> calls.merge(id, call, ObservabilityEndpoint::combine));
+            var managedIds = ledger.stream().map(entry -> entry.invocation().requestId()).collect(java.util.stream.Collectors.toSet());
+            external.forEach((id, call) -> {
+                if (!managedIds.contains(id)) calls.merge(id, call, ObservabilityEndpoint::combine);
+            });
             quotas.addAll(report.providerQuotas());
+            budgets.addAll(report.budgets());
         }
         var filter = new Filter(projectId, connectionId, runId, from, until);
         var connections = calls.values().stream()
             .filter(call -> projectId == null || projectId.equals(call.projectId()))
             .map(CallUsage::connectionId).filter(Objects::nonNull)
             .distinct().sorted().toList();
-        return new SummaryView(report == null ? null : report.source(),
-            report != null ? "loaded" : gatewayReport == null ? "not_configured" : "unavailable", connections,
-            summarize(List.copyOf(calls.values()), quotas, report == null ? List.of() : report.budgets(), filter));
+        String source = report == null ? null : report.source();
+        String state = report != null ? "loaded" : gatewayReport == null ? "not_configured" : "unavailable";
+        if (!ledger.isEmpty()) {
+            source = source == null ? "Managed LiteLLM" : "Managed LiteLLM, " + source;
+            if (gatewayReport == null) state = "loaded";
+        }
+        return new SummaryView(source, state, connections, summarize(List.copyOf(calls.values()), quotas, budgets, filter));
+    }
+
+    private void addManagedBudgets(List<Budget> target) {
+        for (var view : accounting.budgets()) {
+            var policy = view.policy();
+            if (policy.tokenLimit() != null) {
+                target.add(new Budget(policy.projectId(), policy.runId(), "tokens", java.math.BigDecimal.valueOf(policy.tokenLimit()),
+                    view.remaining().tokens(), "Managed LiteLLM"));
+            }
+            var money = policy.moneyLimit();
+            if (money != null) {
+                target.add(new Budget(policy.projectId(), policy.runId(), money.currency(),
+                    java.math.BigDecimal.valueOf(money.amountMicros(), 6),
+                    view.remaining().money() == null ? null : view.remaining().money().movePointLeft(6), "Managed LiteLLM"));
+            }
+        }
     }
 
     private static CallUsage combine(CallUsage observed, CallUsage reported) {

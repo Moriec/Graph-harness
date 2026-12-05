@@ -35,7 +35,7 @@ final class LlmGateway {
     Reply respond(UUID roleId, String rawPrompt) {
         String prompt = LlmSettings.text(rawPrompt, MAX_PROMPT_LENGTH, "Введи сообщение длиной до 20 000 символов.");
         return withRoute(roleId, route -> {
-            var response = client.complete(route.endpoint(), route.target().alias(), input(prompt), null, null);
+            var response = client.complete(route.endpoint(), route.target().alias(), input(prompt), null, null, null, diagnostic(route.target()));
             if (response.text().isBlank()) {
                 throw LiteLlmClient.malformed();
             }
@@ -60,7 +60,7 @@ final class LlmGateway {
         String alias = route.target().alias();
         // Z.AI accepts only automatic tool selection.
         boolean automaticToolChoice = route.target().kind() == LlmSettings.Kind.ZAI_API_KEY;
-        var first = client.complete(endpoint, alias, messages, tools, automaticToolChoice ? "auto" : "required");
+        var first = client.complete(endpoint, alias, messages, tools, automaticToolChoice ? "auto" : "required", null, diagnostic(route.target()));
         String callId = validateCall(first.message());
 
         String code = UUID.randomUUID().toString();
@@ -68,12 +68,17 @@ final class LlmGateway {
         messages.add(first.message());
         messages.addObject().put("role", "tool").put("tool_call_id", callId)
             .put("content", json.createObjectNode().put("code", code).toString());
-        var second = client.complete(endpoint, alias, messages, tools, automaticToolChoice ? null : "none");
+        var second = client.complete(endpoint, alias, messages, tools, automaticToolChoice ? null : "none", null, diagnostic(route.target()));
         if (!code.equals(second.text().strip()) || !second.message().path("tool_calls").isEmpty()) {
             throw toolFailed();
         }
         return new Reply(route.target().role().model(), second.text(), sum(first.inputTokens(), second.inputTokens()),
             sum(first.outputTokens(), second.outputTokens()));
+    }
+
+    private static LiteLlmClient.Invocation diagnostic(LlmSettings.Target target) {
+        return new LiteLlmClient.Invocation(UUID.randomUUID().toString(), null, null, null, null,
+            target.role().connectionId(), target.role().model());
     }
 
     private String validateCall(JsonNode message) {

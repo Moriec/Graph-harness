@@ -20,10 +20,15 @@ import org.springframework.web.filter.OncePerRequestFilter;
 class LocalApiTokenFilter extends OncePerRequestFilter {
     private static final String CHALLENGE_PATH = "/api/v1/service/challenge";
     private static final String CHALLENGE_HEADER = "X-Harness-Challenge";
+    private static final String TURN_PATH = "/api/v1/llm/turns";
     private final byte[] expected;
+    private final byte[] inferenceCredential;
     private final SecretKeySpec challengeKey;
 
-    LocalApiTokenFilter(@Value("${harness.api.token}") String token) {
+    LocalApiTokenFilter(@Value("${harness.api.token}") String token,
+                        @Value("${HARNESS_PROVIDER_TURN_TOKEN:}") String providerToken) {
+        if (token.equals(providerToken)) throw new IllegalArgumentException("Dedicated provider token required");
+        inferenceCredential = providerToken.isBlank() ? null : ("Bearer " + providerToken).getBytes(StandardCharsets.UTF_8);
         if (token.isBlank()) {
             throw new IllegalArgumentException("The local API token must not be blank");
         }
@@ -40,11 +45,14 @@ class LocalApiTokenFilter extends OncePerRequestFilter {
             return;
         }
         var authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (authorization == null
-            || !MessageDigest.isEqual(expected, authorization.getBytes(StandardCharsets.UTF_8))) {
+        byte[] required = TURN_PATH.equals(request.getRequestURI()) && "POST".equals(request.getMethod())
+                ? inferenceCredential : expected;
+        if (authorization == null || required == null
+            || !MessageDigest.isEqual(required, authorization.getBytes(StandardCharsets.UTF_8))) {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return;
         }
+        if (required == inferenceCredential) request.setAttribute("graphHarnessProviderTurn", Boolean.TRUE);
         chain.doFilter(request, response);
     }
 
