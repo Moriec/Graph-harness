@@ -292,7 +292,7 @@ public final class KernelStore {
         }
         String runId = id();
         var session = new Session(id(), runId, graph.entryAgentId());
-        var run = new Run(runId, goal, List.copyOf(criteria), base, graph.revision(), graph.entryAgentId(), session.id());
+        var run = new Run(runId, goal, List.copyOf(criteria), base, graph.revision(), graph.entryAgentId(), session.id(), presetAtStart);
         execute(connection, "INSERT INTO runs (project_id, id, graph_revision, content) VALUES (?, ?, ?, ?)",
             projectId, run.id(), run.graphRevision(), JSON.writeValueAsString(run));
         insertSession(connection, projectId, session);
