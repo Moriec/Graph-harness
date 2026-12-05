@@ -4,6 +4,8 @@ on:
     paths:
       - 'backend/src/**/dev/graphharness/sandbox/**'
       - 'backend/src/main/resources/sandbox/**'
+      - 'backend/src/main/java/dev/graphharness/kernel/Command*.java'
+      - 'backend/src/test/java/dev/graphharness/kernel/Command*.java'
       - 'backend/src/main/java/dev/graphharness/kernel/ProjectFileTools.java'
       - 'backend/src/main/java/dev/graphharness/kernel/RunWorkspace.java'
       - 'backend/src/test/java/dev/graphharness/kernel/ProjectFileTurnTest.java'
@@ -31,10 +33,12 @@ jobs:
         run: |
           docker pull public.ecr.aws/docker/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
           docker pull public.ecr.aws/docker/library/python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+          docker pull public.ecr.aws/docker/library/bash@sha256:7735d3c2e575aa30afc281d80934d6ad89e55920de2d70094c8a6d92197f11d4
           docker pull mcr.microsoft.com/powershell@sha256:62300a213a9293916333df2b014cd3a8f22fb0b0b65f2bb446aaf436bcf8c868
       - name: Verify isolation and cancellation
         env:
+          HARNESS_COMMAND_TEST: '1'
           HARNESS_FILES_TEST: '1'
           HARNESS_DOCKER_TEST: '1'
           HARNESS_PWSH_TEST: '1'
-        run: mvn --batch-mode -f backend/pom.xml -Dtest=ContainerRunnerTest,WorkspaceToolsTest,RunWorkspaceTest,ProjectFileTurnTest test
+        run: mvn --batch-mode -f backend/pom.xml -Dtest=ContainerRunnerTest,WorkspaceToolsTest,RunWorkspaceTest,ProjectFileTurnTest,CommandSandboxTest,CommandGateTest test

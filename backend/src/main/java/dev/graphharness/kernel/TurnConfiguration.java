@@ -1,0 +1,85 @@
+package dev.graphharness.kernel;
+
+import dev.graphharness.turn.HttpTurnGateway;
+import dev.graphharness.turn.TurnLoop.*;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.net.URI;
+import java.nio.file.Path;
+import java.util.List;
+
+@Configuration(proxyBeanMethods = false)
+class TurnConfiguration {
+    static final class ConfiguredGateway implements Gateway, AutoCloseable {
+        private final HttpTurnGateway http;
+        private final DemoTurnGateway fixture;
+
+        ConfiguredGateway(String url, String token, boolean demo) {
+            http = url.isBlank() ? null : new HttpTurnGateway(URI.create(url), token);
+            fixture = demo ? new DemoTurnGateway() : null;
+        }
+
+        public Reply complete(Request request) {
+            if (fixture != null && "fixture".equals(request.route().connectionId()))
+                return fixture.complete(request);
+            if (http == null)
+                throw new GatewayFailure("gateway_unavailable", "not_sent", Telemetry.unknown());
+            return http.complete(request);
+        }
+
+        public void close() {
+            if (http != null) http.close();
+        }
+    }
+
+    @Bean
+    ConfiguredGateway gateway(
+            @Value("${HARNESS_TURN_GATEWAY_URL:}") String url,
+            @Value("${HARNESS_TURN_GATEWAY_TOKEN:}") String token,
+            @Value("${harness.api.token}") String ownerToken,
+            @Value("${HARNESS_DEMO_TURNS:false}") boolean demo) {
+        if (!url.isBlank() && token.equals(ownerToken))
+            throw new IllegalArgumentException("Dedicated gateway token required");
+        return new ConfiguredGateway(url, token, demo);
+    }
+
+    @Bean
+    RunWorkspace workspaces(
+            @Value("${HARNESS_KERNEL_DB_FILE:}") String database,
+            @Value("${HARNESS_DATA_DIR:}") String data) {
+        var path =
+                !data.isBlank()
+                        ? Path.of(data)
+                        : database.isBlank()
+                                ? Path.of(System.getProperty("user.home"), ".graph-harness")
+                                : Path.of(database).toAbsolutePath().getParent();
+        return new RunWorkspace(path);
+    }
+
+    @Bean
+    ProjectFileTools fileTools(RunWorkspace manager) {
+        return new ProjectFileTools(manager);
+    }
+
+    @Bean
+    CommandGate commandGate(KernelStore store, RunWorkspace manager, ConfiguredGateway gateway) {
+        return new CommandGate(
+                store,
+                CommandCapability.sandbox(store, manager),
+                CommandCapability.reviewer(store, gateway));
+    }
+
+    @Bean
+    CommandCapability commands(CommandGate gate) {
+        return new CommandCapability(gate);
+    }
+
+    @Bean
+    SessionTurns turns(
+            KernelStore store, ConfiguredGateway gateway, List<AgentCapability> capabilities) {
+        return new SessionTurns(store, gateway, capabilities);
+    }
+}
