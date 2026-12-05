@@ -6,12 +6,18 @@ on:
       - 'backend/src/main/resources/sandbox/**'
       - '.github/workflows/sandbox.yml'
   workflow_dispatch:
+    inputs:
+      windows_probe:
+        description: Report the Windows hosted runner Docker engine and WSL capabilities
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: github.event_name != 'workflow_dispatch' || !inputs.windows_probe
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,3 +41,15 @@ jobs:
           HARNESS_DOCKER_TEST: '1'
           HARNESS_PWSH_TEST: '1'
         run: mvn --batch-mode -f backend/pom.xml -Dtest=ContainerRunnerTest,WorkspaceToolsTest test
+
+  windows-probe:
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_probe
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check Windows Docker and WSL
+        shell: pwsh
+        run: ./scripts/acceptance/windows-container.ps1 -ProbeOnly
