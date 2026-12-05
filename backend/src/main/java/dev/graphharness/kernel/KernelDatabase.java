@@ -102,6 +102,11 @@ final class KernelDatabase {
         }
     }
 
+    static boolean hasColumn(Connection connection, String table, String column) throws SQLException {
+        return one(connection, "SELECT 1 FROM pragma_table_info(?) WHERE name = ?",
+            row -> row.getInt(1), table, column) != null;
+    }
+
     static void execute(Connection connection, String sql, Object... args) throws SQLException {
         try (var statement = prepare(connection, sql, args)) {
             statement.executeUpdate();

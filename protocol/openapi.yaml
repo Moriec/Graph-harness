@@ -5,6 +5,171 @@ info:
 security:
   - localToken: []
 paths:
+  /api/v1/kernel/personal/telegram:
+    get:
+      operationId: getTelegramBinding
+      summary: Read whether the owner is bound
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerTelegramStatus'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/telegram/bind:
+    post:
+      operationId: createTelegramBinding
+      summary: Generate a single-use owner binding secret
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerTelegramBinding'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/reminders:
+    get:
+      operationId: listOwnerReminders
+      summary: Read the owner's reminder state
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerReminderList'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+    post:
+      operationId: createOwnerReminder
+      summary: Schedule a Telegram reminder at local time
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerReminderInput'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerReminder'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/reminders/{reminderId}/cancel:
+    parameters:
+      - name: reminderId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: cancelOwnerReminder
+      summary: Cancel a reminder before sending
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelWorkCommand'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerReminder'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/calendar/external/next:
+    get:
+      operationId: getNextScheduleClass
+      summary: Read the next class from the external XLSX source
+      parameters:
+        - name: after
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerClassSlot'
+        '204':
+          description: No available item in the requested period
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/calendar/free:
+    post:
+      operationId: findOwnerCalendarSlot
+      summary: Find a free slot in the configured personal calendar
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerCalendarFree'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerCalendarSlot'
+        '204':
+          description: No available item in the requested period
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/calendar/events:
+    get:
+      operationId: listOwnerCalendarEvents
+      summary: Read the configured personal calendar
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: until
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: zone
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerCalendarEventList'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+    post:
+      operationId: createConfirmedOwnerCalendarEvent
+      summary: Create the exact confirmed event in the personal calendar
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerCalendarEventInput'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerCalendarEvent'
+        default:
+          $ref: '#/components/responses/KernelProblem'
   /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance:
     parameters:
       - $ref: '#/components/parameters/KernelProjectId'
@@ -955,6 +1120,203 @@ paths:
                 $ref: '#/components/schemas/KernelWorkSession'
         default:
           $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/agents/{agentId}/peers:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelAgentId'
+    get:
+      operationId: listKernelPeers
+      summary: List current outgoing graph grants
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelPeers'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/conversation:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    get:
+      operationId: getKernelConversation
+      summary: Read the current responder for the run
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelConversation'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/conversation/handoff:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: handoffKernelConversation
+      summary: Transfer the user's original request to another current agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelHandoff'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelConversation'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/conversation/messages:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: sendKernelConversationMessage
+      summary: Route an owner's message or the current responder's reply
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelConversationMessage'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelRoutedMessage'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/questions:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    post:
+      operationId: askKernelQuestion
+      summary: Ask a peer from a ready or running session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelAsk'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelQuestion'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/questions/{questionId}:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelQuestionId'
+    get:
+      operationId: getKernelQuestion
+      summary: Read a question and its current status or reason for being blocked
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelQuestion'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/questions/{questionId}/reply:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelQuestionId'
+    post:
+      operationId: replyKernelQuestion
+      summary: Return a response to the exact originating session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelQuestionReply'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelQuestion'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/transfers:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    post:
+      operationId: transferKernelRequest
+      summary: Create a task in the selected project's entry queue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelTransferInput'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelTransfer'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/transfers/{taskId}:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+      - $ref: '#/components/parameters/KernelTaskId'
+    get:
+      operationId: getKernelTransfer
+      summary: Read a transferred task's status from the original personal session
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelTransfer'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/turns:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    post:
+      operationId: executeKernelSessionTurn
+      summary: Execute a model turn using the project scheduler slot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelSessionTurnInput'
+      responses:
+        '200':
+          description: The turn state and any text, or the saved result of an identical command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelSessionTurnResult'
+        default:
+          $ref: '#/components/responses/KernelProblem'
 components:
   securitySchemes:
     localToken:
@@ -971,6 +1333,11 @@ components:
       in: path
       required: true
       schema: { type: string, minLength: 1 }
+    KernelQuestionId:
+      name: questionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     KernelTaskId:
       name: taskId
       in: path
@@ -1051,6 +1418,87 @@ components:
               code: { type: string }
               message: { type: string }
   schemas:
+    OwnerTelegramStatus:
+      type: object
+      required: [bound]
+      properties:
+        bound: { type: boolean }
+    OwnerTelegramBinding:
+      type: object
+      required: [code, expiresAt]
+      properties:
+        code: { type: string }
+        expiresAt: { type: string, format: date-time }
+    OwnerReminderInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [text, localTime, zone]
+          properties:
+            text: { type: string, minLength: 1 }
+            localTime: { type: string, description: ISO local date and time without an offset }
+            zone: { type: string, description: IANA time zone ID }
+    OwnerReminder:
+      type: object
+      required: [id, text, localTime, zone, scheduledAt, channel, status]
+      properties:
+        id: { type: string, format: uuid }
+        text: { type: string }
+        localTime: { type: string }
+        zone: { type: string }
+        scheduledAt: { type: string, format: date-time }
+        channel: { const: telegram }
+        status: { enum: [scheduled, queued, delivered, cancelled, outcome_unknown] }
+    OwnerReminderList:
+      type: array
+      items:
+        $ref: '#/components/schemas/OwnerReminder'
+    OwnerClassSlot:
+      type: object
+      required: [text, startsAt, endsAt]
+      properties:
+        text: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+    OwnerCalendarFree:
+      type: object
+      required: [from, until, zone, durationMinutes]
+      properties:
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        zone: { type: string }
+        durationMinutes: { type: integer, minimum: 1, maximum: 720 }
+    OwnerCalendarSlot:
+      type: object
+      required: [startsAt, endsAt, zone]
+      properties:
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        zone: { type: string }
+    OwnerCalendarEventInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [summary, startsAt, endsAt, zone, confirmed]
+          properties:
+            summary: { type: string, minLength: 1, maxLength: 500 }
+            startsAt: { type: string, format: date-time }
+            endsAt: { type: string, format: date-time }
+            zone: { type: string }
+            confirmed: { const: true }
+    OwnerCalendarEvent:
+      type: object
+      required: [id, summary, start, end, zone]
+      properties:
+        id: { type: string }
+        summary: { type: string }
+        start: { type: string, description: Provider date-time or all-day date }
+        end: { type: string, description: Provider date-time or exclusive all-day date }
+        zone: { type: [string, 'null'] }
+    OwnerCalendarEventList:
+      type: array
+      items:
+        $ref: '#/components/schemas/OwnerCalendarEvent'
     AcceptancePair:
       type: object
       required: [patchVersion, criteriaVersion]
@@ -1237,6 +1685,136 @@ components:
         pair: { $ref: '#/components/schemas/AcceptancePair' }
         roundId: { type: string, format: uuid }
         confirmed: { const: true }
+    KernelSessionTurnInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [text]
+          properties:
+            text: { type: string, minLength: 1, maxLength: 32000 }
+            leaseId:
+              type: [string, 'null']
+              format: uuid
+              description: Optional lease previously issued to this session by work/begin.
+    KernelSessionTurnResult:
+      type: object
+      required: [state, text, trace]
+      properties:
+        state: { type: string }
+        text: { type: [string, 'null'] }
+        trace:
+          type: array
+          items: { type: object }
+    KernelPeers:
+      type: object
+      required: [graphRevision, peers]
+      properties:
+        graphRevision: { type: integer, minimum: 0 }
+        peers:
+          type: array
+          items:
+            type: object
+            required: [agentId, name, permissions]
+            properties:
+              agentId: { type: string }
+              name: { type: string }
+              permissions:
+                type: array
+                items: { type: string }
+    KernelConversation:
+      type: object
+      required: [sessionId, agentId]
+      properties:
+        sessionId: { type: string, format: uuid }
+        agentId: { type: string }
+    KernelHandoff:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [sessionId, toAgentId, reason]
+          properties:
+            sessionId: { type: string, format: uuid }
+            toAgentId: { type: string }
+            reason: { type: string, minLength: 1 }
+    KernelConversationMessage:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [text]
+          properties:
+            sessionId:
+              type: [string, 'null']
+              format: uuid
+              description: Omit for an owner message. For an agent reply use the current responder session.
+            text: { type: string, minLength: 1 }
+    KernelRoutedMessage:
+      type: object
+      required: [sessionId, message]
+      properties:
+        sessionId: { type: string, format: uuid }
+        message:
+          $ref: '#/components/schemas/KernelMessage'
+    KernelAsk:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [targetAgentId, text]
+          properties:
+            targetAgentId: { type: string }
+            text: { type: string, minLength: 1 }
+            context:
+              type: array
+              items: { type: string, minLength: 1 }
+              description: Selected context sent with the question.
+    KernelQuestionReply:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [sessionId, text]
+          properties:
+            sessionId: { type: string, format: uuid }
+            text: { type: string, minLength: 1 }
+    KernelQuestion:
+      type: object
+      required: [id, originSessionId, answerSessionId, originAgentId, targetAgentId, text, context, graphRevision, status, blockReason, answer]
+      properties:
+        id: { type: string, format: uuid }
+        originSessionId: { type: string, format: uuid }
+        answerSessionId: { type: string, format: uuid }
+        originAgentId: { type: string }
+        targetAgentId: { type: string }
+        text: { type: string }
+        context:
+          type: array
+          items: { type: string }
+        graphRevision: { type: integer, minimum: 0 }
+        status: { enum: [waiting, blocked, answered] }
+        blockReason: { type: [string, 'null'] }
+        answer: { type: [string, 'null'] }
+    KernelTransferInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [targetProjectId, text]
+          properties:
+            targetProjectId:
+              type: string
+              format: uuid
+              description: Select a project ID from the project list before sending the command.
+            text: { type: string, minLength: 1 }
+            materials:
+              type: array
+              items: { type: string, minLength: 1 }
+    KernelTransfer:
+      type: object
+      required: [projectId, runId, taskId, targetAgentId, status, result]
+      properties:
+        projectId: { type: string, format: uuid }
+        runId: { type: string, format: uuid }
+        taskId: { type: string, format: uuid }
+        targetAgentId: { type: string }
+        status: { enum: [open, accepted, completed] }
+        result: { type: [string, 'null'] }
     KernelWorkCommand:
       type: object
       required: [commandId]
@@ -1455,7 +2033,7 @@ components:
               permissions:
                 type: array
                 items: { type: string }
-                description: A directed task grant uses the value task.
+                description: Directed grants include question, handoff, and task.
         rules: { $ref: '#/components/schemas/GraphPresetRules' }
     KernelGraphInput:
       allOf:
