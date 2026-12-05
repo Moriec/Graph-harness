@@ -1,4 +1,5 @@
 import type { Harness } from './llm';
+import type { MemoryFilter } from './project-owner-api';
 
 export interface KernelProject {
   id: string;
@@ -123,6 +124,10 @@ export function projectApi(api: Harness, targetId: number) {
     forProject: (id: string) => ({
       previewPreset: (selection: PresetSelection) => api.previewKernelPreset(targetId, id, selection),
       applyPreset: (body: PresetApplication) => api.applyKernelPreset(targetId, id, body),
+      commandReviews: () => api.getCommandReviews(targetId, id),
+      decideCommand: (ticket: string, approve: boolean) => api.decideCommand(targetId, id, ticket, approve),
+      searchMemory: (sessionId: string, filter: MemoryFilter) => api.searchMemory(targetId, id, sessionId, filter),
+      memorySource: (sessionId: string, findingId: string) => api.getMemorySource(targetId, id, sessionId, findingId),
       usage: (runId: string) => api.getUsageSummary(targetId, { projectId: id, runId }),
       checks: (runId: string) => api.getRunChecks(targetId, id, runId),
       traces: (runId: string) => api.getRunTraces(targetId, id, runId),
