@@ -9,6 +9,8 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -153,6 +155,30 @@ class PresetEndpointTest {
             assertThat(unresolved(client, ownedId, selection)).isEqualTo(2);
             Files.delete(skill);
             assertThat(unresolved(client, ownedId, selection)).isEqualTo(2);
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void deniesProjectSkillAfterReplacingItsRegisteredRootWithAnAlias() throws Exception {
+        var repository = repository("registered-root");
+        var foreign = repository("foreign-root");
+        var skill = Files.createDirectories(foreign.resolve(".agents/skills/check-form")).resolve("SKILL.md");
+        Files.writeString(skill, "---\nname: check-form\ndescription: Check the form\n---\n");
+        try (var client = HttpClient.newHttpClient()) {
+            var id = open(client, repository);
+            var created = send(client, "POST", "/presets", """
+                {"name":"Linked skill","configuration":{"entryAgentId":"entry","agents":[
+                  {"id":"entry","name":"Entry","skillRefs":["check-form"]}],"links":[]}}
+                """, true);
+            assertThat(created.statusCode()).isEqualTo(200);
+            var selection = """
+                {"presetId":"%s","version":1}
+                """.formatted(JSON.readTree(created.body()).path("id").stringValue());
+            assertThat(unresolved(client, id, selection)).isEqualTo(1);
+            Files.move(repository, repository.resolveSibling("original-root"));
+            Files.createSymbolicLink(repository, foreign);
+            assertThat(unresolved(client, id, selection)).isEqualTo(1);
         }
     }
 

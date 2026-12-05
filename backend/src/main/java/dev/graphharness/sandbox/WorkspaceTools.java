@@ -47,7 +47,10 @@ public final class WorkspaceTools {
     public static boolean hasProjectSkill(Path project, String name) {
         if (!name.matches("[a-z0-9][a-z0-9-]{0,63}")) return false;
         try {
-            Path root = project.toRealPath();
+            Path root = project.toAbsolutePath().normalize();
+            if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) || !root.equals(root.toRealPath())) {
+                return false;
+            }
             Path directory = root;
             for (String segment : List.of(".agents", "skills", name)) {
                 directory = directory.resolve(segment);
