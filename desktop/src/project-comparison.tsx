@@ -186,6 +186,7 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
     <form className="surface graph-form" onSubmit={showPreview} onChange={() => { setPreview(undefined); setError(''); }}>
       <fieldset className="comparison-fieldset graph-form" disabled={!ready || pending}>
         <legend>Двойная отправка формы</legend>
+        <p className="field-note">Форма использует стенд gh16-form-v1. Каждое обязательное условие проверяется в Chromium.</p>
         <div className="comparison-columns">
           <div className="graph-form">
             <label>Первый пресет <select aria-label="Первый пресет" required value={leftId} onChange={(event) => {
