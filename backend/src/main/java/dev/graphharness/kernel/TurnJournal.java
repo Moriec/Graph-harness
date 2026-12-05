@@ -104,6 +104,16 @@ final class TurnJournal {
         });
     }
 
+    static List<SessionTurns.Outcome> outcomes(Connection connection, String projectId, String runId) throws SQLException {
+        boolean initialized = one(connection, "SELECT 1 FROM sqlite_schema WHERE name = 'session_turns' AND type = 'table'",
+            row -> row.getInt(1)) != null;
+        return initialized ? list(connection, """
+            SELECT t.response FROM session_turns t JOIN sessions s
+                ON s.project_id = t.project_id AND s.id = t.session_id
+            WHERE s.project_id = ? AND s.run_id = ? AND t.response IS NOT NULL ORDER BY t.rowid
+            """, row -> JSON.readValue(row.getString(1), SessionTurns.Outcome.class), projectId, runId) : List.of();
+    }
+
     List<TurnLoop.Message> history(String project,String sessionId) {
         initialize();
         return store.database().read(c -> history(c,project,sessionId));

@@ -5,6 +5,7 @@ import dev.graphharness.turn.TurnLoop;
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -19,7 +20,8 @@ final class SessionTurnController {
                           @Value("${HARNESS_TURN_GATEWAY_TOKEN:}") String token,
                           @Value("${harness.api.token}") String ownerToken,
                           @Value("${HARNESS_DEMO_TURNS:false}") boolean demo,
-                          @Value("${HARNESS_KERNEL_DB_FILE:}") String database) {
+                          @Value("${HARNESS_KERNEL_DB_FILE:}") String database,
+                          ObjectProvider<ComparisonBudgetAccess> comparisonBudgets) {
         if (!url.isBlank() && token.equals(ownerToken)) throw new IllegalArgumentException("Dedicated gateway token required");
         http = url.isBlank() ? null : new HttpTurnGateway(URI.create(url),token);
         var fixture = new DemoTurnGateway();
@@ -29,7 +31,7 @@ final class SessionTurnController {
             if (demo && "fixture".equals(r.route().connectionId())) return fixture.complete(r);
             if (http == null) throw new TurnLoop.GatewayFailure("gateway_unavailable","not_sent",TurnLoop.Telemetry.unknown());
             return http.complete(r);
-        },capabilities);
+        }, capabilities, comparisonBudgets.getIfAvailable(() -> ComparisonBudgetAccess.UNAVAILABLE));
     }
 
     @PostMapping SessionTurns.Outcome execute(@PathVariable String project,@PathVariable String session,

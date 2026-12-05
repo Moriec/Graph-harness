@@ -20,6 +20,7 @@ final class SessionTurns {
     private final TurnJournal journal;
     private final Gateway gateway;
     private final List<AgentCapability> capabilities;
+    private final ComparisonBudgetAccess comparisonBudgets;
     private final ConcurrentHashMap<Key,AtomicBoolean> active = new ConcurrentHashMap<>();
     private final JsonMapper json = new JsonMapper();
 
@@ -28,7 +29,12 @@ final class SessionTurns {
     }
 
     SessionTurns(KernelStore store,Gateway gateway,List<AgentCapability> capabilities) {
+        this(store, gateway, capabilities, ComparisonBudgetAccess.UNAVAILABLE);
+    }
+
+    SessionTurns(KernelStore store, Gateway gateway, List<AgentCapability> capabilities, ComparisonBudgetAccess comparisonBudgets) {
         this.capabilities = List.copyOf(capabilities);
+        this.comparisonBudgets = comparisonBudgets;
         this.store = store;
         journal = new TurnJournal(store);
         this.gateway = gateway;
@@ -38,6 +44,13 @@ final class SessionTurns {
         if (input == null || input.commandId() == null || input.commandId().isBlank()
                 || input.commandId().length() > 200 || input.text() == null || input.text().isBlank()
                 || input.text().length() > 32000) throw KernelProblem.invalid("Invalid command or message");
+        var assignedBudget = store.database().read(connection -> {
+            var session = KernelStore.session(connection, project, sessionId);
+            return ComparisonStore.requiredBudget(connection, project, session.runId());
+        });
+        if (assignedBudget != null && !comparisonBudgets.registered(assignedBudget)) {
+            return new Outcome("budget_policy_missing", null, List.of());
+        }
         var reservation = journal.begin(project,sessionId,input);
         if (reservation.prior() != null) return reservation.prior();
         var key = new Key(project,sessionId,input.commandId());
@@ -49,7 +62,7 @@ final class SessionTurns {
         try {
             var snapshot = store.snapshot(project);
             var session = snapshot.sessions().stream().filter(s -> s.id().equals(sessionId)).findFirst().orElseThrow();
-            var agent = findAgent(snapshot.graph(),session.agentId());
+            var agent = findAgent(store.sessionGraph(project, sessionId), session.agentId());
             var route = agent == null ? null : agent.get("route");
             if (route == null || route.path("model").asString("").isBlank()
                     || route.path("connectionId").asString("").isBlank()) {
@@ -69,7 +82,7 @@ final class SessionTurns {
                 var loop = new TurnLoop(request -> {
                     checkRoute(scope,chosenRoute,"not_sent");
                     var reply = gateway.complete(request);
-                    checkRoute(scope,chosenRoute,"sent");
+                    checkRoute(scope, chosenRoute, "sent", reply == null || reply.telemetry() == null ? Telemetry.unknown() : reply.telemetry());
                     return reply;
                 });
                 var result = loop.run(scope,chosenRoute,history,new GraphTools(goal,chosenRoute),
@@ -96,8 +109,19 @@ final class SessionTurns {
 
     List<Message> history(String project,String session) { return journal.history(project,session); }
 
-    private void checkRoute(Scope scope,Route expected,String dispatch) {
-        var agent = findAgent(store.snapshot(scope.projectId()).graph(),scope.agentId());
+    private void checkRoute(Scope scope, Route expected, String dispatch) {
+        checkRoute(scope, expected, dispatch, Telemetry.unknown());
+    }
+
+    private void checkRoute(Scope scope, Route expected, String dispatch, Telemetry telemetry) {
+        var budget = store.comparisonBudget(scope.projectId(), scope.runId());
+        if (budget != null && !comparisonBudgets.registered(budget)) {
+            throw new GatewayFailure("budget_policy_missing", dispatch, telemetry);
+        }
+        var agent = findAgent(store.sessionGraph(scope.projectId(), scope.sessionId()), scope.agentId());
+        if (budget != null && !store.canUseComparisonReferences(scope.projectId(), scope.sessionId())) {
+            throw new GatewayFailure("permission_denied", dispatch, telemetry);
+        }
         var current = agent == null ? null : agent.get("route");
         if (current == null || !expected.equals(json.treeToValue(current,Route.class))) {
             throw new GatewayFailure("permission_denied",dispatch,Telemetry.unknown());
@@ -121,8 +145,9 @@ final class SessionTurns {
 
         public List<Tool> allowed(Scope scope) {
             var snap = store.snapshot(scope.projectId());
-            var allowed = new ArrayList<>(allowed(snap.graph(),scope.agentId()));
-            var context = context(scope,snap);
+            var graph = store.sessionGraph(scope.projectId(), scope.sessionId());
+            var allowed = new ArrayList<>(allowed(graph, scope.agentId()));
+            var context = context(scope, snap, graph);
             if (context != null) capabilities.forEach(capability -> allowed.addAll(capability.tools(context)));
             return allowed;
         }
@@ -132,8 +157,8 @@ final class SessionTurns {
             var names = agent.path("permissions").valueStream().map(n -> n.asString("")).toList();
             return GRAPH_TOOLS.stream().filter(t -> names.contains(t.name())).toList();
         }
-        private AgentCapability.Context context(Scope scope, KernelModels.Snapshot snap) {
-            var agent = findAgent(snap.graph(),scope.agentId());
+        private AgentCapability.Context context(Scope scope, KernelModels.Snapshot snap, KernelModels.Graph graph) {
+            var agent = findAgent(graph, scope.agentId());
             if (agent == null) return null;
             var run = snap.runs().stream().filter(r -> scope.runId().equals(r.id())).findFirst().orElse(null);
             return new AgentCapability.Context(scope,snap.project(),run,agent);
@@ -141,8 +166,8 @@ final class SessionTurns {
         public String executeAuthorized(Scope scope,Call call) {
             checkRoute(scope,route,"sent");
             var snap = store.snapshot(scope.projectId());
-            var graph = snap.graph();
-            var context = context(scope,snap);
+            var graph = store.sessionGraph(scope.projectId(), scope.sessionId());
+            var context = context(scope, snap, graph);
             if (context != null) {
                 for (var capability : capabilities) {
                     if (capability.tools(context).stream().anyMatch(tool -> tool.name().equals(call.name()))) {
