@@ -34,6 +34,7 @@ class AcceptanceStoreTest {
         repository = Files.createDirectory(temp.resolve("repo"));
         Files.writeString(repository.resolve("form.txt"), "before\n");
         git("init", "--quiet", "--initial-branch=main");
+        git("config", "core.autocrlf", "false");
         git("add", "form.txt");
         git("-c", "user.name=Tests", "-c", "user.email=tests@example.invalid", "-c", "commit.gpgsign=false",
             "commit", "--quiet", "-m", "feat: fixture");
@@ -302,9 +303,10 @@ class AcceptanceStoreTest {
     private String git(String... args) throws Exception {
         var command = new java.util.ArrayList<>(List.of("git", "-C", repository.toString()));
         command.addAll(List.of(args));
-        var process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        var process = new ProcessBuilder(command).start();
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(process.waitFor()).withFailMessage(output).isZero();
+        String diagnostic = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(process.waitFor()).withFailMessage(diagnostic).isZero();
         return output;
     }
 }
