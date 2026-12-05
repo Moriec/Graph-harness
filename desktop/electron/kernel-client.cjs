@@ -27,6 +27,10 @@ function runUsageQuery(id, runId) {
   return usageQuery({ projectId: id, runId });
 }
 
+function memoryPath(id, sessionId) {
+  return `${projectPath(id)}/sessions/${resourceId(sessionId)}/memory`;
+}
+
 function createKernelClient({ endpoint, token }) {
   async function request(method, path, body, timeout = 8_000) {
     let response;
@@ -51,6 +55,22 @@ function createKernelClient({ endpoint, token }) {
   }
 
   return {
+    commandReviews: (id) => request('GET', `${projectPath(id)}/command-reviews`),
+    decideCommand(id, review, approve) {
+      if (typeof approve !== 'boolean') throw new Error('Подтвердите или отклоните указанную команду.');
+      return request('POST', `${projectPath(id)}/command-reviews/${resourceId(review)}/decision`, { approve }, 45_000);
+    },
+    memorySearch(id, sessionId, filter) {
+      const parameters = new URLSearchParams();
+      for (const name of ['query', 'id', 'taskId']) {
+        const value = filter?.[name];
+        if (typeof value === 'string' && value.trim()) parameters.set(name, value.trim());
+      }
+      return request('GET', `${memoryPath(id, sessionId)}?${parameters}`, undefined, 23_000);
+    },
+    memorySource: (id, sessionId, findingId) => request(
+      'GET', `${memoryPath(id, sessionId)}/${resourceId(findingId)}/source`,
+    ),
     usageSummary: (filter) => request('GET', `/observability/summary?${usageQuery(filter)}`),
     runTraces: (id, runId) => request('GET', `/observability/traces?${runUsageQuery(id, runId)}`),
     runChecks: (id, runId) => request('GET', `/observability/checks?${runUsageQuery(id, runId)}`),

@@ -9,6 +9,8 @@ import type {
 import { ProjectAcceptance } from './project-acceptance';
 import { ProjectBoard } from './project-board';
 import { ProjectGraph } from './project-graph';
+import { ProjectCommandReview } from './project-command-review';
+import { ProjectMemory } from './project-memory';
 import { ProjectPresetSelector } from './project-preset-selector';
 import { RunObservability } from './usage-dashboard';
 
@@ -87,7 +89,7 @@ export function Projects({ api, target, ready }: ProjectsProps) {
   </>;
 }
 
-type ProjectPage = 'graph' | 'board' | 'history';
+type ProjectPage = 'graph' | 'board' | 'history' | 'commands' | 'memory';
 
 function ProjectDetails({ service, project, ready, viewportKey }: {
   service: ProjectApi; project: KernelProject; ready: boolean; viewportKey: string;
@@ -251,6 +253,9 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
           <button type="button" aria-pressed={page === 'board'} onClick={() => setPage('board')}>Доска</button>
         )}
         <button type="button" aria-pressed={page === 'history'} onClick={() => setPage('history')}>История</button>
+        {project.kind === 'repository' && <button type="button" aria-pressed={page === 'commands'}
+          onClick={() => setPage('commands')}>Команды</button>}
+        <button type="button" aria-pressed={page === 'memory'} onClick={() => setPage('memory')}>Память</button>
       </nav>
       <form className="run-form" onSubmit={(event) => void startRun(event)}>
         <label htmlFor={`run-goal-${project.id}`}>Цель запуска</label>
@@ -277,6 +282,12 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
                 if (session) openSession(session);
               }} onChanged={() => refreshBoard((revision) => revision + 1)} />}
       </div>}
+      {project.kind === 'repository' && <div hidden={page !== 'commands'}>
+        <ProjectCommandReview project={api} active={page === 'commands'} ready={ready} agentName={agentName} />
+      </div>}
+      {page === 'memory' && (sessionId
+        ? <ProjectMemory key={sessionId} project={api} sessionId={sessionId} ready={ready} />
+        : <p className="field-note">Откройте сессию проекта для поиска по памяти.</p>)}
       <div hidden={page !== 'history'} className="project-history">
         <h3>Запуски</h3>
         <ul>{snapshot.runs.map((run) => <li key={run.id}>

@@ -140,3 +140,28 @@ test('scopes observability to the selected run and query parameters', async (t) 
   assert.deepEqual(await client.usageSummary({ projectId, runId, connectionId: 'fixture-connection', token: 'ignored' }),
     { summary: { calls: 2 } });
 });
+
+test('reports the server state after one owner decision on the scoped command', async (t) => {
+  const review = 'f7a4af74-63c5-4588-a2b9-9b9ba97ffb67';
+  const client = await fixture(t, async (request, response) => {
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/command-reviews/${review}/decision`);
+    assert.equal(request.method, 'POST');
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    assert.deepEqual(JSON.parse(body), { approve: false });
+    response.end(JSON.stringify({ id: review, state: 'executing' }));
+  });
+
+  assert.deepEqual(await client.decideCommand(projectId, review, false), { id: review, state: 'executing' });
+});
+
+test('memory source uses the server route in the current project and session', async (t) => {
+  const sessionId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
+  const finding = '01d687e4-438d-4c36-ab65-d3ba35778a4c';
+  const client = await fixture(t, (request, response) => {
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/sessions/${sessionId}/memory/${finding}/source`);
+    response.end(JSON.stringify({ sessionId, message: { id: 'existing', text: 'Confirmed origin' } }));
+  });
+
+  assert.equal((await client.memorySource(projectId, sessionId, finding)).message.text, 'Confirmed origin');
+});

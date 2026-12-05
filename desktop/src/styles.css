@@ -466,3 +466,11 @@ main > .notice { margin-bottom: 12px; }
 .usage-dashboard h4 { margin: 7px 0 0; }
 .usage-row { border-top: 1px solid var(--line); margin-top: 7px; padding-top: 7px; overflow-wrap: anywhere; }
 .trace-child { margin-left: 12px; border-left: 1px solid var(--line); padding-left: 8px; }
+
+.command-review, .command-ticket, .memory-workspace { display: grid; gap: 10px; }
+.command-review label { display: grid; gap: 4px; }
+.command-review .command-confirmation { display: flex; align-items: center; gap: 7px; }
+.command-confirmation input { min-height: auto; width: auto; }
+.command-ticket .usage-details { overflow-wrap: anywhere; }
+.memory-workspace > ul { display: grid; gap: 8px; }
+.memory-workspace article p { overflow-wrap: anywhere; }

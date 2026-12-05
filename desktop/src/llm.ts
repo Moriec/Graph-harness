@@ -1,3 +1,4 @@
+import type { CommandReview, MemoryFilter, MemoryHit, MemorySource } from './project-owner-api';
 import type { RunCheck, RunTrace, UsageFilter, UsageSummary } from './observability-api';
 import type {
   ApplyPatch, ClaimTask, CompleteTask, CreatePreset, GraphChange, GraphLayout, KernelBoard, KernelChanges, KernelGraph,
@@ -51,6 +52,10 @@ export interface ServiceTarget {
 }
 
 export interface Harness {
+  getCommandReviews(targetId: number, id: string): Promise<CommandReview[]>;
+  decideCommand(targetId: number, id: string, ticket: string, approve: boolean): Promise<CommandReview>;
+  searchMemory(targetId: number, id: string, sessionId: string, filter: MemoryFilter): Promise<MemoryHit[]>;
+  getMemorySource(targetId: number, id: string, sessionId: string, findingId: string): Promise<MemorySource>;
   getUsageSummary(targetId: number, filter: UsageFilter): Promise<UsageSummary>;
   getRunChecks(targetId: number, id: string, runId: string): Promise<RunCheck[]>;
   getRunTraces(targetId: number, id: string, runId: string): Promise<RunTrace[]>;
