@@ -437,6 +437,104 @@ paths:
                 $ref: '#/components/schemas/KernelProblem'
         default:
           $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
+    get:
+      operationId: findSessionMemory
+      summary: Search confirmed findings in the project scope derived from the session
+      parameters:
+        - { name: id, in: query, schema: { type: string } }
+        - { name: taskId, in: query, schema: { type: string } }
+        - { name: query, in: query, schema: { type: string, maxLength: 1000 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        '200':
+          description: Exact matches or ranked semantic matches with source URLs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [finding, score]
+                  properties:
+                    finding: { $ref: '#/components/schemas/MemoryFinding' }
+                    score: { type: [number, 'null'], minimum: -1, maximum: 1 }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/proposals:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
+    get:
+      operationId: listMemoryProposals
+      summary: Read the current session's proposals awaiting owner confirmation
+      responses:
+        '200': { description: Pending scoped proposals }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    post:
+      operationId: proposeSessionMemory
+      summary: Propose a sourced finding for owner confirmation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandId, messageId, kind, text]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                messageId: { type: string, format: uuid }
+                kind: { enum: [finding, artifact, decision] }
+                text: { type: string, maxLength: 4000 }
+                taskId: { type: string, format: uuid }
+      responses:
+        '200': { description: The sourced proposal }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/proposals/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { $ref: '#/components/parameters/KernelSessionId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getMemoryProposal
+      summary: Read the exact proposal before confirming it
+      responses:
+        '200': { description: The sourced proposal }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/proposals/{id}/confirm:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { $ref: '#/components/parameters/KernelSessionId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: confirmSessionMemory
+      summary: Persist a proposal after explicit owner confirmation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmed]
+              properties:
+                confirmed: { const: true }
+      responses:
+        '200':
+          description: Confirmed finding
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoryFinding' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/{id}/source:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { $ref: '#/components/parameters/KernelSessionId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getMemorySource
+      summary: Resolve the stored original message after checking finding visibility
+      responses:
+        '200': { description: Original message with its stored session and project IDs }
+        default: { $ref: '#/components/responses/KernelProblem' }
+
 components:
   securitySchemes:
     localToken:
@@ -513,6 +611,20 @@ components:
               code: { type: string }
               message: { type: string }
   schemas:
+    MemoryFinding:
+      type: object
+      required: [id, seq, kind, text, sourceSessionId, sourceMessageId, confirmedAt, sourceUrl]
+      properties:
+        id: { type: string, format: uuid }
+        seq: { type: integer, minimum: 1 }
+        kind: { enum: [finding, artifact, decision] }
+        text: { type: string }
+        taskId: { type: [string, 'null'], format: uuid }
+        sourceSessionId: { type: string, format: uuid }
+        sourceMessageId: { type: string, format: uuid }
+        confirmedAt: { type: string, format: date-time }
+        sourceUrl: { type: string }
+
     KernelCommandId:
       type: string
       minLength: 1
