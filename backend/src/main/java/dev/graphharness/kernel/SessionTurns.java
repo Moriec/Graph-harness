@@ -104,11 +104,14 @@ final class SessionTurns {
 
     List<Message> history(String project,String session) { return journal.history(project,session); }
 
-    private void checkRoute(Scope scope,Route expected,String dispatch,Telemetry telemetry) {
-        var agent = findAgent(store.snapshot(scope.projectId()).graph(),scope.agentId());
+    private void checkRoute(Scope scope, Route expected, String dispatch, Telemetry telemetry) {
+        var snapshot = store.snapshot(scope.projectId());
+        var graph = snapshot.graph();
+        var agent = findAgent(graph, scope.agentId());
         var current = agent == null ? null : agent.get("route");
-        if (current == null || !expected.equals(json.treeToValue(current,Route.class))) {
-            throw new GatewayFailure("permission_denied",dispatch,telemetry);
+        if (current == null || !expected.equals(json.treeToValue(current, Route.class))
+                || !store.unresolvedPresetReferences(snapshot.project(), graph, scope.agentId()).isEmpty()) {
+            throw new GatewayFailure("permission_denied", dispatch, telemetry);
         }
     }
 

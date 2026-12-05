@@ -11,7 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 @Service
-final class LlmSettings {
+public final class LlmSettings {
     static final String PLUS_ID = "chatgpt-plus";
 
     enum Kind { CHATGPT_PLUS, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, ZAI_API_KEY }
@@ -61,6 +61,11 @@ final class LlmSettings {
         state.keys().forEach(key -> connections.add(view(key)));
         return new Snapshot(List.copyOf(connections), state.roles(), device.state(),
             store.persistent(), store.storageMessage());
+    }
+
+    public boolean hasAvailableConnection(String id) {
+        return PLUS_ID.equals(id) ? device.connected() : store.snapshot().keys().stream()
+            .anyMatch(connection -> connection.id().equals(id));
     }
 
     Connection addApiKey(String label, String rawKey, Provider provider) {

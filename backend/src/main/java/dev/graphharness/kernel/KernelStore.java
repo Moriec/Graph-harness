@@ -169,8 +169,7 @@ public final class KernelStore {
         return database().read(connection -> {
             var project = project(connection, projectId);
             var graph = graph(connection, projectId);
-            return graph.sourcePreset() == null ? List.of() : unresolved(project, graph).stream()
-                .filter(reference -> reference.agentId().equals(agentId)).toList();
+            return unresolvedPresetReferences(project, graph, agentId);
         });
     }
 
@@ -207,6 +206,12 @@ public final class KernelStore {
         var graph = validatedGraph(input, revision);
         return new Graph(revision, graph.entryAgentId(), graph.agents(), graph.links(), config.rules(),
             new PresetModels.Selection(preset.id(), preset.version()));
+    }
+
+    List<PresetModels.Reference> unresolvedPresetReferences(Project project, Graph graph, String agentId) {
+        return graph.sourcePreset() == null ? List.of() : PresetLibrary.references(graph).stream()
+            .filter(reference -> reference.agentId().equals(agentId) && !presetAccess.canUse(project, reference))
+            .toList();
     }
 
     private List<PresetModels.Reference> unresolved(Project project, Graph graph) {
@@ -277,7 +282,7 @@ public final class KernelStore {
             var preset = graph.sourcePreset();
             PresetModels.AtStart presetAtStart = null;
             if (preset != null) {
-                if (unresolved(project, graph).stream().anyMatch(reference -> reference.agentId().equals(graph.entryAgentId()))) {
+                if (!unresolvedPresetReferences(project, graph, graph.entryAgentId()).isEmpty()) {
                     throw KernelProblem.conflict("preset_reference_unresolved", "Entry agent has unresolved preset references");
                 }
                 presetAtStart = new PresetModels.AtStart(preset, selectedPreset(connection, preset).name());
