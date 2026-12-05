@@ -35,6 +35,13 @@ public final class ContainerRunner {
 
     public Result execute(Path copy, Shell shell, String command, Duration timeout)
             throws IOException, InterruptedException {
+        var arguments = new ArrayList<>(shell.invocation.subList(1, shell.invocation.size()));
+        arguments.add(command);
+        return execute(copy, shell.image, shell.invocation.getFirst(), arguments, timeout, false);
+    }
+
+    Result execute(Path copy, String image, String executable, List<String> arguments, Duration timeout,
+                   boolean readOnlyCopy) throws IOException, InterruptedException {
         Path directory = copy.toRealPath();
         if (!copies.equals(directory.getParent()) || !Files.isDirectory(directory)
                 || directory.toString().contains(",") || directory.toString().contains("\"")) {
@@ -48,10 +55,9 @@ public final class ContainerRunner {
             "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--pids-limit=64", "--memory=256m", "--cpus=1", "--user=" + sandboxUser(directory),
             "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=32m", "--env=HOME=/tmp", "--log-driver=none",
-            "--mount", "type=bind,src=" + directory + ",dst=/work,bind-recursive=disabled", "--workdir=/work",
-            "--entrypoint", shell.invocation.getFirst(), shell.image));
-        create.addAll(shell.invocation.subList(1, shell.invocation.size()));
-        create.add(command);
+            "--mount", "type=bind,src=" + directory + ",dst=/work,bind-recursive=disabled" + (readOnlyCopy ? ",readonly" : ""), "--workdir=/work",
+            "--entrypoint", executable, image));
+        create.addAll(arguments);
         try (var container = new ContainerLease(name)) {
             Result created = invoke(create, Duration.ofSeconds(30));
             if (created.exitCode() != 0) throw new IOException("Container creation failed: " + created.output());
