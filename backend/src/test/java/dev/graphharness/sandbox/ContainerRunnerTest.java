@@ -2,6 +2,7 @@ package dev.graphharness.sandbox;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -27,10 +28,7 @@ class ContainerRunnerTest {
     void isolatesHostAndKillsTimedOutContainer() throws Exception {
         Path root = Files.createDirectory(temp.resolve("copies"));
         Path copy = Files.createDirectory(root.resolve("run-1"));
-        if (copy.getFileSystem().supportedFileAttributeViews().contains("unix")
-                && (int) Files.getAttribute(copy, "unix:uid") == 0) {
-            Files.setAttribute(copy, "unix:uid", 65534);
-        }
+        assignWritableTestCopyOwner(copy);
         Path marker = Files.writeString(temp.resolve("private-marker"), "host-only");
         var runner = new ContainerRunner(root);
         var result = runner.execute(copy, ContainerRunner.Shell.SH,
@@ -54,10 +52,7 @@ class ContainerRunnerTest {
     void interruptionRemovesRunningContainer() throws Exception {
         Path root = Files.createDirectory(temp.resolve("copies"));
         Path copy = Files.createDirectory(root.resolve("cancel"));
-        if (copy.getFileSystem().supportedFileAttributeViews().contains("unix")
-                && (int) Files.getAttribute(copy, "unix:uid") == 0) {
-            Files.setAttribute(copy, "unix:uid", 65534);
-        }
+        assignWritableTestCopyOwner(copy);
         var runner = new ContainerRunner(root);
         var outcome = new java.util.concurrent.atomic.AtomicReference<Exception>();
         Thread task = Thread.ofVirtual().start(() -> {
@@ -88,9 +83,40 @@ class ContainerRunnerTest {
     void executesPowerShellInLinuxContainer() throws Exception {
         Path root = Files.createDirectory(temp.resolve("copies"));
         Path copy = Files.createDirectory(root.resolve("run-ps"));
-        var result = new ContainerRunner(root).execute(copy, ContainerRunner.Shell.POWERSHELL,
-                "$PSVersionTable.PSVersion.Major; $IsLinux", Duration.ofSeconds(30));
+        assignWritableTestCopyOwner(copy);
+        Files.writeString(copy.resolve("input.txt"), "inside");
+        Path marker = Files.writeString(temp.resolve("outside-pwsh.txt"), "host-only");
+        var runner = new ContainerRunner(root);
+        var result = runner.execute(copy, ContainerRunner.Shell.POWERSHELL, """
+            $ErrorActionPreference = 'Stop'
+            if ($PSVersionTable.PSVersion.Major -lt 7 -or -not $IsLinux) { exit 21 }
+            if ((Get-Location).Path -ne '/work') { exit 22 }
+            if ((Get-Content -LiteralPath '/work/input.txt' -Raw) -ne 'inside') { exit 23 }
+            if (Test-Path -LiteralPath '../outside-pwsh.txt') { exit 24 }
+            Set-Content -LiteralPath '/work/result.txt' -Value 'ok' -NoNewline
+            Write-Output ("PowerShell={0} Linux={1} Workdir={2}" -f $PSVersionTable.PSVersion, $IsLinux, (Get-Location).Path)
+            """, Duration.ofSeconds(30));
         assertEquals(0, result.exitCode(), result.output());
-        assertEquals("7\nTrue", result.output().strip().replace("\r\n", "\n"));
+        assertFalse(result.timedOut());
+        assertTrue(result.output().contains("Linux=True Workdir=/work"), result.output());
+        assertEquals("ok", Files.readString(copy.resolve("result.txt")));
+        assertEquals("host-only", Files.readString(marker));
+
+        var timeout = runner.execute(copy, ContainerRunner.Shell.POWERSHELL,
+            "Start-Sleep -Seconds 5; Set-Content -LiteralPath '/work/escaped.txt' -Value 'unexpected'",
+            Duration.ofSeconds(2));
+        assertTrue(timeout.timedOut());
+        assertEquals(-1, timeout.exitCode());
+        Thread.sleep(5100);
+        assertFalse(Files.exists(copy.resolve("escaped.txt")));
+        System.out.println("Java host=" + System.getProperty("os.name") + " " + result.output().strip()
+            + " BindMount=read-write OutsideMarker=hidden Timeout=confirmed");
+    }
+
+    private static void assignWritableTestCopyOwner(Path copy) throws IOException {
+        if (copy.getFileSystem().supportedFileAttributeViews().contains("unix")
+                && (int) Files.getAttribute(copy, "unix:uid") == 0) {
+            Files.setAttribute(copy, "unix:uid", 65534);
+        }
     }
 }
