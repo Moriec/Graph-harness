@@ -5,6 +5,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import dev.graphharness.kernel.GatewayAccounting;
+import dev.graphharness.kernel.KernelStore;
+import java.nio.file.Path;
+import org.junit.jupiter.api.io.TempDir;
+
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -22,6 +27,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 class LlmGatewayTest {
+    @TempDir Path temp;
     private final JsonMapper json = JsonMapper.builder().build();
     private final ConcurrentLinkedQueue<JsonNode> requests = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<ManagedLiteLlm.Plan<LlmSettings.Target>> plans = new ConcurrentLinkedQueue<>();
@@ -48,7 +54,7 @@ class LlmGatewayTest {
             return operation.apply(new ManagedLiteLlm.Route<>(endpoint, plan.target()));
         });
         settings = new LlmSettings(new LlmStore("", ""), device, proxy);
-        client = new LiteLlmClient();
+        client = new LiteLlmClient(new GatewayAccounting(new KernelStore(temp.resolve("gateway.sqlite"))));
         gateway = new LlmGateway(settings, proxy, client);
     }
 

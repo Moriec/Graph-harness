@@ -1,5 +1,6 @@
 package dev.graphharness.kernel;
 
+import dev.graphharness.llm.ProviderTurnGateway;
 import dev.graphharness.turn.HttpTurnGateway;
 import dev.graphharness.turn.TurnLoop.*;
 
@@ -17,8 +18,10 @@ class TurnConfiguration {
     static final class ConfiguredGateway implements Gateway, AutoCloseable {
         private final HttpTurnGateway http;
         private final DemoTurnGateway fixture;
+        private final ProviderTurnGateway managed;
 
-        ConfiguredGateway(String url, String token, boolean demo) {
+        ConfiguredGateway(String url, String token, boolean demo, ProviderTurnGateway managed) {
+            this.managed = managed;
             http = url.isBlank() ? null : new HttpTurnGateway(URI.create(url), token);
             fixture = demo ? new DemoTurnGateway() : null;
         }
@@ -26,9 +29,7 @@ class TurnConfiguration {
         public Reply complete(Request request) {
             if (fixture != null && "fixture".equals(request.route().connectionId()))
                 return fixture.complete(request);
-            if (http == null)
-                throw new GatewayFailure("gateway_unavailable", "not_sent", Telemetry.unknown());
-            return http.complete(request);
+            return http == null ? managed.complete(request) : http.complete(request);
         }
 
         public void close() {
@@ -42,14 +43,14 @@ class TurnConfiguration {
     }
 
     @Bean
-    ConfiguredGateway gateway(
+    ConfiguredGateway gateway(ProviderTurnGateway managed,
             @Value("${HARNESS_TURN_GATEWAY_URL:}") String url,
             @Value("${HARNESS_TURN_GATEWAY_TOKEN:}") String token,
             @Value("${harness.api.token}") String ownerToken,
             @Value("${HARNESS_DEMO_TURNS:false}") boolean demo) {
         if (!url.isBlank() && token.equals(ownerToken))
             throw new IllegalArgumentException("Dedicated gateway token required");
-        return new ConfiguredGateway(url, token, demo);
+        return new ConfiguredGateway(url, token, demo, managed);
     }
 
     @Bean

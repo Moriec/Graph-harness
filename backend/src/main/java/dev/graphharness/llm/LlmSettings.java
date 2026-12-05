@@ -157,6 +157,22 @@ public final class LlmSettings {
         var state = store.snapshot();
         var selected = state.roles().stream().filter(role -> role.id().equals(id)).findFirst()
             .orElseThrow(LlmSettings::roleNotFound);
+        return route(state, selected);
+    }
+
+    ManagedLiteLlm.Plan<Target> turnRoute(String connection, String model) {
+        var state = store.snapshot();
+        var configured = state.roles().stream().filter(role -> connection.equals(role.connectionId())
+            && model.equals(role.model())).findFirst();
+        if (configured.isPresent()) return route(state, configured.get());
+        var known = PLUS_ID.equals(connection) ? PLUS_MODELS : findKey(state, connection).provider().models;
+        if (!known.contains(model))
+            throw new LlmProblem(HttpStatus.UNPROCESSABLE_ENTITY, "unsupported_route", "Unknown model for the selected connection.");
+        var selected = new Role(new UUID(0,0), "kernel", connection, model);
+        return route(state, selected);
+    }
+
+    private ManagedLiteLlm.Plan<Target> route(LlmStore.State state, Role selected) {
         if (selected.connectionId() == null) {
             throw new LlmProblem(HttpStatus.CONFLICT, "connection_required", "Выбери подключение и модель для агента.");
         }
@@ -166,7 +182,7 @@ public final class LlmSettings {
             throw new LlmProblem(HttpStatus.CONFLICT, "chatgpt_sign_in_required", "Подключи ChatGPT Plus в настройках.");
         }
         Kind kind = plus ? Kind.CHATGPT_PLUS : findKey(state, selected.connectionId()).provider().kind;
-        var deployments = state.roles().stream()
+        var deployments = java.util.stream.Stream.concat(state.roles().stream(), java.util.stream.Stream.of(selected))
             .filter(role -> role.connectionId() != null && (!PLUS_ID.equals(role.connectionId()) || plusConnected))
             .map(role -> deploy(state, role)).distinct().toList();
         return new ManagedLiteLlm.Plan<>(deployments, new Target(selected, kind, alias(selected)));

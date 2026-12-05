@@ -213,7 +213,7 @@ def serve(config, emit, token_dir, token_key):
 
     if token_key is not None:
         install_encrypted_auth_storage(token_dir, token_key)
-    litellm.drop_params = True
+    litellm.drop_params = False
     proxy_server.disable_spend_logs = True
     proxy_server.llm_router = litellm.Router(model_list=deployments, num_retries=0, timeout=80)
     proxy_server.llm_model_list = proxy_server.llm_router.registry().deployments()
