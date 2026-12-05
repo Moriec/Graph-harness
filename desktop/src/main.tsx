@@ -20,8 +20,8 @@ const healthText: Record<Health, string> = {
 
 function App() {
   const api = window.harness;
-  const [page, setPage] = useState<Page>('roles');
-  const [openedProjects, setOpenedProjects] = useState(false);
+  const [page, setPage] = useState<Page>('projects');
+  const [projectNav,setProjectNav] = useState<HTMLDivElement | null>(null);
   const [target, setTarget] = useState<ServiceTarget>();
   const [health, setHealth] = useState<Health>('checking');
   const [targetError, setTargetError] = useState('');
@@ -50,7 +50,6 @@ function App() {
   }, [api, target]);
 
   function openProjects() {
-    setOpenedProjects(true);
     setPage('projects');
   }
 
@@ -73,12 +72,13 @@ function App() {
   return <div className="shell">
     <aside className="sidebar">
       <div className="brand"><span className="brand-mark" aria-hidden="true">GH</span>Graph Harness</div>
-      <nav aria-label="Рабочая область">
+      <nav aria-label="Рабочая область"><button type="button" disabled={switching} aria-current={page === 'projects' ? 'page' : undefined} onClick={openProjects}>Проекты</button></nav>
+      <div ref={setProjectNav} className="sidebar-projects" />
+      <details className="shell-settings"><summary>Настройки</summary><nav aria-label="Настройки">
         <button type="button" disabled={switching} aria-current={page === 'roles' ? 'page' : undefined} onClick={() => setPage('roles')}>Агенты</button>
         <button type="button" disabled={switching} aria-current={page === 'connections' ? 'page' : undefined} onClick={() => setPage('connections')}>Подключения</button>
-        <button type="button" disabled={switching} aria-current={page === 'projects' ? 'page' : undefined} onClick={openProjects}>Проекты</button>
         <button type="button" aria-current={page === 'service' ? 'page' : undefined} onClick={() => setPage('service')}>Служба</button>
-      </nav>
+      </nav></details>
       <div className="service-status">
         {target && <p className="service-host">{target.label}{target.address && <span>{target.address}</span>}</p>}
         <p className={`health ${health}`} role="status"><span className="dot" aria-hidden="true" />{healthText[health]}</p>
@@ -86,9 +86,9 @@ function App() {
     </aside>
     <main>
       {targetError && <p className="notice error" role="alert">{targetError}</p>}
-      {api && target && openedProjects && <div hidden={page !== 'projects'}>
+      {api && target && <div hidden={page !== 'projects'}>
         <Suspense fallback={<p role="status">Загрузка проектов…</p>}>
-          <Projects key={target.id} api={api} target={target} ready={health === 'ready' && page === 'projects'} />
+          <Projects key={target.id} api={api} target={target} navigation={projectNav} onShow={openProjects} ready={health === 'ready' && page === 'projects'} />
         </Suspense>
       </div>}
       {api && target && page === 'service' && <ServiceSettings target={target} onSelect={select} />}

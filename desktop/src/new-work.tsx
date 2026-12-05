@@ -1,0 +1,145 @@
+import { useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { KernelSnapshot, KernelTask, ProjectResource } from './project-api';
+import { errorMessage } from './llm';
+
+interface Props {
+  api: ProjectResource;
+  snapshot: KernelSnapshot;
+  ready: boolean;
+  onGraph: () => void;
+  onPresets: () => void;
+  onCancel: () => void;
+  onPublished: (task: KernelTask) => void;
+}
+
+export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, onPublished }: Props) {
+  const [title, setTitle] = useState('');
+  const [expected, setExpected] = useState('');
+  const [author, setAuthor] = useState(snapshot.runs.at(-1)?.entrySessionId ?? '');
+  const [target, setTarget] = useState('');
+  const [created, setCreated] = useState<{ id: string; entrySessionId: string }>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const pendingRef = useRef(false);
+  const start = useRef<{ goal: string; id: string } | undefined>(undefined);
+  const publish = useRef<{ key: string; id: string } | undefined>(undefined);
+  const agentName = (id: string) => snapshot.graph.agents.find((agent) => agent.id === id)?.name ?? id;
+  const sessions = snapshot.sessions.filter((session) => session.runId);
+  const createRun = !author && !created;
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const goal = title.trim(),
+      result = expected.trim();
+    if (!ready || pendingRef.current || !goal || !result) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError('');
+    try {
+      let runId = created?.id ?? sessions.find((session) => session.id === author)?.runId;
+      let authorId = created?.entrySessionId ?? author;
+      if (!runId && createRun) {
+        if (start.current?.goal !== goal) start.current = { goal, id: crypto.randomUUID() };
+        const run = await api.startRun(start.current.id, goal);
+        setCreated(run);
+        runId = run.id;
+        authorId = run.entrySessionId;
+      }
+      if (!runId || !authorId) throw Error('Выберите доступную сессию автора.');
+      const body = {
+        authorSessionId: authorId,
+        title: goal,
+        expectedResult: result,
+        targetAgentId: target || undefined,
+      };
+      const key = JSON.stringify([runId, body]);
+      if (publish.current?.key !== key) publish.current = { key, id: crypto.randomUUID() };
+      onPublished(await api.publish(runId, { ...body, commandId: publish.current.id }));
+    } catch (failure) {
+      setError(errorMessage(failure, 'Не удалось опубликовать поручение.'));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  }
+  return (
+    <section className="work-section new-work">
+      <h2 tabIndex={-1}>Новое поручение</h2>
+      {!snapshot.graph.entryAgentId && !sessions.length ? (
+        <>
+          <p>Для первого запуска нужна входная вершина графа.</p>
+          <div className="actions">
+            <button className="primary" onClick={onGraph}>
+              Настроить граф
+            </button>
+            <button onClick={onPresets}>Выбрать пресет</button>
+          </div>
+        </>
+      ) : (
+        <form className="graph-form" onSubmit={submit}>
+          <fieldset disabled={pending || !ready}>
+            <label>
+              Название
+              <input
+                required
+                maxLength={1000}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </label>
+            <label>
+              Ожидаемый результат
+              <textarea required value={expected} onChange={(event) => setExpected(event.target.value)} />
+            </label>
+            {created ? (
+              <p className="field-note">Запуск создан. Поручение будет опубликовано в нём.</p>
+            ) : (
+              <label>
+                Запуск и сессия автора
+                <select value={author} onChange={(event) => setAuthor(event.target.value)}>
+                  {snapshot.graph.entryAgentId && (
+                    <option value="">Новый запуск · {agentName(snapshot.graph.entryAgentId)}</option>
+                  )}
+                  {sessions.map((session) => (
+                    <option key={session.id} value={session.id}>
+                      {snapshot.runs.find((run) => run.id === session.runId)?.goal} ·{' '}
+                      {agentName(session.agentId)} · {session.id.slice(0, 8)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              Адресат
+              <select value={target} onChange={(event) => setTarget(event.target.value)}>
+                <option value="">Без назначения</option>
+                {snapshot.graph.agents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="actions">
+              <button className="primary" type="submit">
+                {pending
+                  ? 'Публикация…'
+                  : createRun
+                    ? 'Создать запуск и поручение'
+                    : 'Опубликовать поручение'}
+              </button>
+            </div>
+          </fieldset>
+        </form>
+      )}
+      {error && (
+        <p className="notice error" role="alert">
+          {error}
+        </p>
+      )}
+      <button className="link-button" disabled={pending} onClick={onCancel}>
+        Назад к обзору
+      </button>
+    </section>
+  );
+}

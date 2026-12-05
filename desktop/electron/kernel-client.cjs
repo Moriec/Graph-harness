@@ -48,7 +48,9 @@ function createKernelClient({ endpoint, token }) {
     if (allowEmpty && response.status === 204) return null;
     const value = await response.json().catch(() => null);
     if (!response.ok || value === null) {
-      const error = new Error(value?.message || 'Служба не выполнила запрос проекта.');
+      const message = value?.message || (response.status === 404
+        ? 'Служба не нашла запрошенный ресурс.' : 'Служба не выполнила запрос проекта.');
+      const error = new Error(`${message} (HTTP ${response.status})`);
       error.code = value?.code;
       throw error;
     }
@@ -75,6 +77,8 @@ function createKernelClient({ endpoint, token }) {
     registerComparisonBudget(id, runId) {
       return request('PUT', '/gateway-usage/comparison-budget', budgetScope(id, runId), undefined, true);
     },
+    workDecisions: (id) => request('GET', `${projectPath(id)}/work-decisions`),
+    commandReview: (id, ticket) => request('GET', `${projectPath(id)}/command-reviews/${resourceId(ticket)}`),
     commandReviews: (id) => request('GET', `${projectPath(id)}/command-reviews`),
     decideCommand(id, review, approve) {
       if (typeof approve !== 'boolean') throw new Error('Подтвердите или отклоните указанную команду.');

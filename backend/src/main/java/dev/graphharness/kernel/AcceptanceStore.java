@@ -3,6 +3,7 @@ package dev.graphharness.kernel;
 import static dev.graphharness.kernel.AcceptanceModels.*;
 import static dev.graphharness.kernel.KernelDatabase.execute;
 import static dev.graphharness.kernel.KernelDatabase.one;
+import static dev.graphharness.kernel.KernelDatabase.list;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.security.MessageDigest;
@@ -45,6 +46,33 @@ public final class AcceptanceStore {
     AcceptanceStore(KernelStore kernel, BiFunction<String, Patch, GitPatchApplication.Result> worktreeApplier) {
         this.kernel = kernel;
         this.worktreeApplier = worktreeApplier;
+    }
+
+    record PendingPatch(String runId, String roundId, long patchVersion, long criteriaVersion) {}
+
+    // Matching expressions let SQLite read the small projected fields from the partial index.
+    private static final String PENDING_COLUMNS = """
+        json_extract(content,'$.rounds[#-1].id'), json_extract(content,'$.rounds[#-1].pair.patchVersion'),
+        json_extract(content,'$.rounds[#-1].pair.criteriaVersion')
+        """;
+    private static final String PENDING_PAIR = """
+        json_extract(content,'$.rounds[#-1].state')='accepted'
+        AND json_extract(content,'$.rounds[#-1].pair.patchVersion')=json_extract(content,'$.patches[#-1].version')
+        AND json_extract(content,'$.rounds[#-1].pair.criteriaVersion')=json_extract(content,'$.criteria[#-1].version')
+        """;
+
+    List<PendingPatch> pendingOwnerPatches(String projectId) {
+        ensureInstalled();
+        return kernel.database().read(connection -> {
+            KernelStore.project(connection, projectId);
+            var sql = "SELECT run_id, " + PENDING_COLUMNS + " FROM acceptance_runs AS r WHERE project_id=? AND " + PENDING_PAIR + """
+                AND NOT EXISTS (SELECT 1 FROM acceptance_applies a WHERE a.project_id=r.project_id AND a.run_id=r.run_id
+                  AND json_extract(a.content,'$.roundId')=json_extract(r.content,'$.rounds[#-1].id'))
+                ORDER BY run_id
+                """;
+            return list(connection, sql, row -> new PendingPatch(row.getString(1), row.getString(2),
+                row.getLong(3), row.getLong(4)), projectId);
+        });
     }
 
     public Snapshot snapshot(String projectId, String runId) {
@@ -367,6 +395,8 @@ public final class AcceptanceStore {
                         FOREIGN KEY(project_id, run_id) REFERENCES acceptance_runs(project_id, run_id)
                     )
                     """);
+                execute(connection, "CREATE INDEX IF NOT EXISTS acceptance_owner_pending ON acceptance_runs(project_id, run_id, "
+                    + PENDING_COLUMNS + ") WHERE " + PENDING_PAIR);
                 return null;
             });
             installed = true;

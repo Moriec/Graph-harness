@@ -1,3 +1,24 @@
+export interface PendingCommand {
+  id: string;
+  runId: string;
+  agentId: string;
+  sessionId: string;
+  taskId: string | null;
+  scriptPreview: string;
+}
+
+export interface PendingPatch {
+  runId: string;
+  roundId: string;
+  patchVersion: number;
+  criteriaVersion: number;
+}
+
+export interface WorkDecisions {
+  commands: PendingCommand[];
+  patches: PendingPatch[];
+}
+
 export interface CommandReview {
   id: string;
   scope: {

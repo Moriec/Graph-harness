@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('harness', {
   getServiceTarget: () => ipcRenderer.invoke('backend:target'),
   selectService: (input) => ipcRenderer.invoke('backend:select', input),
+  getWorkDecisions: (targetId, id) => ipcRenderer.invoke('kernel:work-decisions', targetId, id),
+  getCommandReview: (targetId, id, ticket) => ipcRenderer.invoke('kernel:command-review', targetId, id, ticket),
   getCommandReviews: (targetId, id) => ipcRenderer.invoke('kernel:command-reviews', targetId, id),
   decideCommand: (targetId, id, ticket, approve) => ipcRenderer.invoke('kernel:command-decision', targetId, id, ticket, approve),
   searchMemory: (targetId, id, sessionId, filter) => ipcRenderer.invoke('kernel:memory-search', targetId, id, sessionId, filter),

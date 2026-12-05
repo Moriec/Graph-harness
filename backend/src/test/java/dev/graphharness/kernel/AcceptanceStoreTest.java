@@ -51,6 +51,27 @@ class AcceptanceStoreTest {
     }
 
     @Test
+    void projectSummaryIncludesOnlyTheLatestAcceptedUnappliedPair() throws Exception {
+        var pair = candidate(List.of("a"));
+        report("check", pair, "passed");
+        var round = open("round", pair, List.of("a", "b"), null);
+        assertThat(acceptance.pendingOwnerPatches(project.id())).isEmpty();
+        vote("first", round.id(), round.reviewers().getFirst().sessionId(), "approve");
+        vote("second", round.id(), round.reviewers().getLast().sessionId(), "approve");
+        var pending = new AcceptanceStore.PendingPatch(run.id(), round.id(), pair.patchVersion(), pair.criteriaVersion());
+        assertThat(acceptance.pendingOwnerPatches(project.id())).containsExactly(pending);
+        var other = new KernelStore(data).openPersonal();
+        assertThat(acceptance.pendingOwnerPatches(other.id())).isEmpty();
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + data); var statement = connection.createStatement()) {
+            statement.execute("DROP INDEX acceptance_owner_pending");
+        }
+        var reopened = new AcceptanceStore(new KernelStore(data));
+        assertThat(reopened.pendingOwnerPatches(project.id())).containsExactly(pending);
+        reopened.apply(project.id(), run.id(), new ConfirmApply("apply", pair, round.id(), true));
+        assertThat(reopened.pendingOwnerPatches(project.id())).isEmpty();
+    }
+
+    @Test
     void requiresVerifiedPairBeforeOpeningReviewAndCountsOnlyAssignedSessionVotes() {
         var pair = candidate(List.of("a"));
         var unavailable = report("test-1", pair, "unavailable");

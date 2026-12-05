@@ -207,6 +207,8 @@ export function projectApi(api: Harness, targetId: number) {
       startComparison: (input: ComparisonInput) => api.startKernelComparison(targetId, id, input),
       comparison: (comparisonId: string) => api.getKernelComparison(targetId, id, comparisonId),
       applyPreset: (body: PresetApplication) => api.applyKernelPreset(targetId, id, body),
+      workDecisions: () => api.getWorkDecisions(targetId, id),
+      commandReview: (ticket: string) => api.getCommandReview(targetId, id, ticket),
       commandReviews: () => api.getCommandReviews(targetId, id),
       decideCommand: (ticket: string, approve: boolean) => api.decideCommand(targetId, id, ticket, approve),
       searchMemory: (sessionId: string, filter: MemoryFilter) => api.searchMemory(targetId, id, sessionId, filter),

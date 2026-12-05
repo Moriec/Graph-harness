@@ -62,6 +62,8 @@ function registerHandlers(router) {
     'kernel:budget-read': 'readBudget',
     'kernel:budget-save': 'saveBudget',
     'kernel:comparison-budget': 'registerComparisonBudget',
+    'kernel:work-decisions': 'workDecisions',
+    'kernel:command-review': 'commandReview',
     'kernel:command-reviews': 'commandReviews',
     'kernel:command-decision': 'decideCommand',
     'kernel:memory-search': 'memorySearch',

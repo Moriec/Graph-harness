@@ -245,3 +245,8 @@ test('loads and revises owner budgets for the exact selected scope and handles a
     ['PUT', '/api/v1/kernel/gateway-usage/comparison-budget', { projectId, runId }],
   ]);
 });
+
+test('distinguishes a missing capability on an older service from an empty owner queue', async (t) => {
+  const client = await fixture(t, (_, response) => response.writeHead(404).end(JSON.stringify({status:404,error:'Not Found'})));
+  await assert.rejects(client.commandReviews(projectId), /HTTP 404/);
+});

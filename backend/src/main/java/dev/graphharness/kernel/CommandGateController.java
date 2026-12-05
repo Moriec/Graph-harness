@@ -19,6 +19,11 @@ final class CommandGateController {
         return gate.listForOwner(project);
     }
 
+    @GetMapping("/{id}")
+    CommandGate.Ticket ticket(@PathVariable String project, @PathVariable String id) {
+        return gate.forOwner(project, id);
+    }
+
     @GetMapping("/policy")
     CommandGate.Policy policy(@PathVariable String project) {
         return gate.currentPolicy(project);

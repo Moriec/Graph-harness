@@ -4,6 +4,7 @@ import type { ProjectResource } from './project-api';
 import type { CommandReview } from './project-owner-api';
 
 interface Props {
+  ticketId?: string;
   project: ProjectResource;
   active: boolean;
   ready: boolean;
@@ -29,7 +30,7 @@ const reasons: Record<string, string> = {
   worker_restarted: 'Процесс службы перезапустился.',
 };
 
-export function ProjectCommandReview({ project, active, ready, agentName }: Props) {
+export function ProjectCommandReview({ project, active, ready, agentName, ticketId }: Props) {
   const [tickets, setTickets] = useState<CommandReview[]>([]);
   const [selected, setSelected] = useState('');
   const [confirmed, setConfirmed] = useState('');
@@ -42,23 +43,25 @@ export function ProjectCommandReview({ project, active, ready, agentName }: Prop
   const refresh = useCallback(async () => {
     const read = ++latest.current;
     try {
-      const current = await project.commandReviews();
-      if (latest.current !== read) return;
+      const current = ticketId ? [await project.commandReview(ticketId)] : await project.commandReviews();
+      if (latest.current !== read) return false;
       setTickets(current);
       setReadError('');
       setLoaded(true);
+      return true;
     } catch (failure) {
       if (latest.current === read) setReadError(errorMessage(failure, 'Не удалось прочитать решения по командам.'));
+      return false;
     }
-  }, [project]);
+  }, [project, ticketId]);
 
   useEffect(() => {
     if (!active || !ready) return;
     let stopped = false;
     let timer: number | undefined;
     async function poll() {
-      await refresh();
-      if (!stopped) timer = window.setTimeout(poll, 1800);
+      const succeeded = await refresh();
+      if (!stopped && succeeded) timer = window.setTimeout(poll, 1800);
     }
     void poll();
     return () => {
@@ -68,13 +71,13 @@ export function ProjectCommandReview({ project, active, ready, agentName }: Prop
     };
   }, [active, ready, refresh]);
 
-  const ticket = tickets.find(({ id }) => id === selected) ?? tickets.find(({ state }) => state === 'owner') ?? tickets[0];
+  const ticket = ticketId ? tickets.find(entry=>entry.id===ticketId) : tickets.find(({ id }) => id === selected) ?? tickets.find(({ state }) => state === 'owner') ?? tickets[0];
   const approval = ticket?.state === 'owner' ? JSON.stringify([
     ticket.id, ticket.graphRevision, ticket.policyVersion, ticket.operation,
   ]) : '';
 
   async function decide(approve: boolean) {
-    if (!ticket || !ready || !active || pending || ticket.state !== 'owner' || approve && confirmed !== approval) return;
+    if (!ticket || !ready || !active || readError || pending || ticket.state !== 'owner' || approve && confirmed !== approval) return;
     const id = ticket.id;
     setSelected(id);
     setPending(true);
@@ -94,9 +97,10 @@ export function ProjectCommandReview({ project, active, ready, agentName }: Prop
 
   return <section className="command-review" aria-label="Решения по командам">
     <h3>Команды</h3>
-    {readError && <p className="notice error" role="alert">{readError}</p>}
+    {readError && <p className="notice error" role="alert">{readError} <button disabled={!ready} onClick={()=>void refresh()}>Повторить</button></p>}
     {loaded && tickets.length === 0 && <p>В этом проекте нет команд на проверку.</p>}
-    {tickets.length > 0 && <label>Команда <select value={ticket?.id} onChange={(event) => {
+    {ticketId && loaded && !ticket && <p role="status">Этот запрос больше не доступен.</p>}
+    {!ticketId && tickets.length > 0 && <label>Команда <select value={ticket?.id} onChange={(event) => {
       setSelected(event.target.value);
       setConfirmed('');
       setDecisionError('');
@@ -126,9 +130,9 @@ export function ProjectCommandReview({ project, active, ready, agentName }: Prop
           Разрешаю выполнить указанную команду один раз
         </label>
         <div className="project-toolbar">
-          <button type="button" className="primary" disabled={!ready || confirmed !== approval || pending}
+          <button type="button" className="primary" disabled={!ready || Boolean(readError) || confirmed !== approval || pending}
             onClick={() => void decide(true)}>Разрешить команду</button>
-          <button type="button" disabled={!ready || pending} onClick={() => void decide(false)}>Отклонить команду</button>
+          <button type="button" disabled={!ready || Boolean(readError) || pending} onClick={() => void decide(false)}>Отклонить команду</button>
         </div>
       </>}
       {pending && <p role="status">Посылаю решение…</p>}

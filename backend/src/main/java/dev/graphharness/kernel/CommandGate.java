@@ -135,6 +135,7 @@ final class CommandGate {
                                       id TEXT NOT NULL, session_id TEXT NOT NULL, call_id TEXT NOT NULL, worker TEXT NOT NULL, content TEXT NOT NULL,
                                       PRIMARY KEY(project_id,id), UNIQUE(project_id,session_id,call_id))
                                     """);
+                            execute(c, "CREATE INDEX IF NOT EXISTS command_owner_pending ON command_reviews(project_id) WHERE json_extract(content,'$.state')='owner'");
                             for (var ticket :
                                     list(
                                             c,
@@ -430,9 +431,25 @@ final class CommandGate {
         return ticket;
     }
 
-    Ticket forOwner(String project, String id) {
+    record PendingCommand(String id, String runId, String agentId, String sessionId, String taskId, String scriptPreview) {}
+
+    List<PendingCommand> pendingOwnerCommands(String projectId) {
         init();
-        return store.database().read(connection -> read(connection, project, id));
+        return store.database().read(connection -> {
+            project(connection, projectId);
+            return list(connection, """
+                SELECT id, json_extract(content,'$.scope.runId'), json_extract(content,'$.scope.agentId'),
+                       json_extract(content,'$.scope.sessionId'), json_extract(content,'$.scope.taskId'),
+                       substr(json_extract(content,'$.operation.script'), 1, 120)
+                FROM command_reviews WHERE project_id=? AND json_extract(content,'$.state')='owner' ORDER BY rowid DESC
+                """, row -> new PendingCommand(row.getString(1), row.getString(2), row.getString(3),
+                    row.getString(4), row.getString(5), row.getString(6)), projectId);
+        });
+    }
+
+    Ticket forOwner(String projectId, String id) {
+        init();
+        return store.database().read(connection -> read(connection, projectId, id));
     }
 
     List<Ticket> listForOwner(String project) {
