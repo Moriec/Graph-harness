@@ -3,6 +3,7 @@ package dev.graphharness.turn;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -65,7 +66,9 @@ public final class TurnLoop {
     }
 
     public record Reply(UUID requestId, Message message, Telemetry telemetry) {}
-    public record Trace(UUID requestId, String state, Telemetry telemetry) {}
+    public record Trace(UUID requestId, String state, Telemetry telemetry, String dispatch,
+                        Instant startedAt, long latencyMs) {}
+    public record ToolTrace(UUID requestId, String name, String state, Instant startedAt, long latencyMs) {}
     public record Result(String state, List<Message> messages) {}
 
     public interface Gateway { Reply complete(Request request); }
@@ -74,6 +77,10 @@ public final class TurnLoop {
     public interface Tools {
         List<Tool> allowed(Scope scope);
         String executeAuthorized(Scope scope, Call call);
+    }
+
+    public static class ToolFailure extends RuntimeException {
+        public ToolFailure(String code) { super(code); }
     }
 
     public static final class GatewayFailure extends RuntimeException {
@@ -95,6 +102,12 @@ public final class TurnLoop {
     public Result run(Scope scope, Route route, List<Message> history, Tools tools,
                       Consumer<Trace> audit, BooleanSupplier cancelled, Instant deadline,
                       int maxTurns, int maxOutputTokens) {
+        return run(scope, route, history, tools, audit, ignored -> {}, cancelled, deadline, maxTurns, maxOutputTokens);
+    }
+
+    public Result run(Scope scope, Route route, List<Message> history, Tools tools,
+                      Consumer<Trace> audit, Consumer<ToolTrace> toolAudit, BooleanSupplier cancelled, Instant deadline,
+                      int maxTurns, int maxOutputTokens) {
         if (maxTurns < 1 || maxOutputTokens < 1) throw new IllegalArgumentException("Invalid turn budget");
         var messages = new ArrayList<>(history);
         var used = new HashSet<String>();
@@ -107,18 +120,23 @@ public final class TurnLoop {
             var request = new Request(UUID.randomUUID(), scope, route, List.copyOf(messages),
                     List.copyOf(tools.allowed(scope)), maxOutputTokens, deadline);
             Reply reply;
+            var callStarted = Instant.now();
+            long callNanos = System.nanoTime();
             try {
                 reply = gateway.complete(request);
             } catch (GatewayFailure failure) {
                 String state = "unknown".equals(failure.dispatch) ? "outcome_unknown" : failure.code;
-                audit.accept(new Trace(request.requestId(), state, failure.telemetry));
+                audit.accept(new Trace(request.requestId(), state, failure.telemetry, failure.dispatch, callStarted, elapsed(callNanos)));
                 return new Result(state, List.copyOf(messages));
             }
-            if (reply == null || !request.requestId().equals(reply.requestId()) || reply.telemetry() == null || !valid(reply.message(), used)) {
-                audit.accept(new Trace(request.requestId(), "invalid_response", Telemetry.unknown()));
+            boolean matched = reply != null && request.requestId().equals(reply.requestId());
+            if (!matched || reply.telemetry() == null || !valid(reply.message(), used)) {
+                var known = matched && reply.telemetry() != null ? reply.telemetry() : Telemetry.unknown();
+                audit.accept(new Trace(request.requestId(), "invalid_response", known,
+                    matched ? "sent" : "unknown", callStarted, elapsed(callNanos)));
                 return new Result("invalid_response", List.copyOf(messages));
             }
-            audit.accept(new Trace(request.requestId(), "reply", reply.telemetry()));
+            audit.accept(new Trace(request.requestId(), "reply", reply.telemetry(), "sent", callStarted, elapsed(callNanos)));
             stop = stopped(cancelled, deadline);
             if (stop != null) return new Result(stop, List.copyOf(messages));
             messages.add(reply.message());
@@ -128,7 +146,11 @@ public final class TurnLoop {
                 Call call = calls.get(i);
                 stop = stopped(cancelled, deadline);
                 if (stop != null) return finishBatch(stop, messages, calls, i);
+                var toolStarted = Instant.now();
+                long toolNanos = System.nanoTime();
                 if (!permits(request.tools(), call) || !permits(tools.allowed(scope), call)) {
+                    toolAudit.accept(new ToolTrace(request.requestId(), null, "permission_denied", toolStarted,
+                        elapsed(toolNanos)));
                     messages.add(Message.tool(call, "error", "Permission denied"));
                     return finishBatch("permission_denied", messages, calls, i + 1);
                 }
@@ -136,15 +158,29 @@ public final class TurnLoop {
                     String result = Objects.requireNonNull(tools.executeAuthorized(scope, call));
                     messages.add(Message.tool(call, "ok", result));
                 } catch (SecurityException denied) {
+                    toolAudit.accept(new ToolTrace(request.requestId(), call.name(), "permission_denied", toolStarted,
+                        elapsed(toolNanos)));
                     messages.add(Message.tool(call, "error", "Permission denied"));
                     return finishBatch("permission_denied", messages, calls, i + 1);
+                } catch (ToolFailure failure) {
+                    toolAudit.accept(new ToolTrace(request.requestId(), call.name(), failure.getMessage(), toolStarted,
+                        elapsed(toolNanos)));
+                    messages.add(Message.tool(call, "error", failure.getMessage()));
+                    return finishBatch(failure.getMessage(), messages, calls, i + 1);
                 } catch (RuntimeException failure) {
+                    toolAudit.accept(new ToolTrace(request.requestId(), call.name(), "tool_error", toolStarted,
+                        elapsed(toolNanos)));
                     messages.add(Message.tool(call, "error", "Tool failed"));
                     return finishBatch("tool_error", messages, calls, i + 1);
                 }
+                toolAudit.accept(new ToolTrace(request.requestId(), call.name(), "ok", toolStarted, elapsed(toolNanos)));
             }
         }
         return new Result("turn_limit", List.copyOf(messages));
+    }
+
+    private static long elapsed(long start) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
     }
 
     private static Result finishBatch(String state, List<Message> messages, List<Call> calls, int firstSkipped) {

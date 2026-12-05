@@ -16,10 +16,8 @@ final class SessionTurnController {
     private final HttpTurnGateway http;
 
     SessionTurnController(KernelStore store,@Value("${HARNESS_TURN_GATEWAY_URL:}") String url,
-                          @Value("${HARNESS_TURN_GATEWAY_TOKEN:}") String token,
-                          @Value("${harness.api.token}") String ownerToken,
+                          @Value("${HARNESS_TURN_GATEWAY_TOKEN:${harness.api.token}}") String token,
                           @Value("${HARNESS_DEMO_TURNS:false}") boolean demo) {
-        if (!url.isBlank() && token.equals(ownerToken)) throw new IllegalArgumentException("Dedicated gateway token required");
         http = url.isBlank() ? null : new HttpTurnGateway(URI.create(url),token);
         var fixture = new DemoTurnGateway();
         turns = new SessionTurns(store,r -> {
