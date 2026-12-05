@@ -168,12 +168,311 @@ paths:
           $ref: '#/components/responses/LlmReply'
         default:
           $ref: '#/components/responses/LlmProblem'
+  /api/v1/kernel/projects:
+    get:
+      operationId: listKernelProjects
+      summary: List opened spaces on the kernel host
+      responses:
+        '200':
+          description: The projects and the personal space, if already opened
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/KernelProject'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+    post:
+      operationId: openKernelProject
+      summary: Open a local Git worktree by canonical directory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelProjectInput'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelProject'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal:
+    post:
+      operationId: openPersonalSpace
+      summary: Open the singleton personal space and its conversation
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelProject'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/snapshot:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+    get:
+      operationId: getKernelSnapshot
+      summary: Read project state and its journal cursor in one transaction
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelSnapshot'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/graph:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+    put:
+      operationId: saveKernelGraph
+      summary: Save a graph revision using optimistic concurrency
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelGraphInput'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelGraph'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/layout/{agentId}:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelAgentId'
+    put:
+      operationId: saveKernelAgentPosition
+      summary: Save project view coordinates independently of graph revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelPositionInput'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelAgentPosition'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+    post:
+      operationId: startKernelRun
+      summary: Store a goal and open the entry agent session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelRunInput'
+      responses:
+        '201':
+          description: Created, or the original result of the same command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelRun'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    get:
+      operationId: getKernelRun
+      summary: Read a run by its project and run ID
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelRun'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/sessions:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: openKernelRunSession
+      summary: Open a distinct session for an agent in a run
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelSessionInput'
+      responses:
+        '201':
+          description: Created, or the original result of the same command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelSession'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/messages:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    get:
+      operationId: listKernelMessages
+      summary: Read session history in journal order
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/KernelMessage'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+    post:
+      operationId: appendKernelMessage
+      summary: Append a message to the specified session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelMessageInput'
+      responses:
+        '201':
+          description: Created, or the original result of the same command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelMessage'
+        '401':
+          description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/events:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelAfter'
+    get:
+      operationId: listKernelEvents
+      summary: Read up to 100 saved events strictly after the cursor
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelEventPage'
+        '401':
+          description: Missing or invalid launch token
+        '410':
+          description: The cursor cannot be replayed. Retrieve a new project snapshot before reconnecting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelProblem'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/events/stream:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelAfter'
+      - $ref: '#/components/parameters/KernelLastEventId'
+    get:
+      operationId: streamKernelEvents
+      summary: Replay saved events and follow new events with SSE
+      responses:
+        '200':
+          description: Each frame uses the cursor as its ID, the event type as its name, and a KernelEvent JSON value as its data. A stream.error frame signals a failure after streaming starts. The stream periodically closes and clients reconnect from their last cursor.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401':
+          description: Missing or invalid launch token
+        '410':
+          description: The cursor cannot be replayed. Retrieve a new project snapshot before reconnecting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelProblem'
+        default:
+          $ref: '#/components/responses/KernelProblem'
 components:
   securitySchemes:
     localToken:
       type: http
       scheme: bearer
   parameters:
+    KernelProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    KernelRunId:
+      name: runId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    KernelSessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    KernelAgentId:
+      name: agentId
+      in: path
+      required: true
+      schema: { type: string }
+    KernelAfter:
+      name: after
+      in: query
+      description: Cursor from a snapshot, replay page, or SSE frame. Omit to read from the beginning.
+      schema: { type: string }
+    KernelLastEventId:
+      name: Last-Event-ID
+      in: header
+      description: Most recent SSE cursor. Takes precedence over after during reconnection.
+      schema: { type: string }
     ConnectionId:
       name: id
       in: path
@@ -185,6 +484,12 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    KernelProblem:
+      description: Invalid input, a resource outside the project, a command or graph revision conflict, or unavailable storage.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/KernelProblem'
     LlmReply:
       description: Model reply and usage when reported by the provider
       content:
@@ -208,6 +513,194 @@ components:
               code: { type: string }
               message: { type: string }
   schemas:
+    KernelCommandId:
+      type: string
+      minLength: 1
+      maxLength: 200
+      description: Unique within the project across all command kinds. An identical retry returns the saved result.
+    KernelProjectInput:
+      type: object
+      required: [directory]
+      properties:
+        directory: { type: string, minLength: 1, description: Path to a Git worktree on the kernel host }
+    KernelProject:
+      type: object
+      required: [id, kind, directory, personalSessionId]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { enum: [repository, personal] }
+        directory: { type: [string, 'null'] }
+        personalSessionId: { type: [string, 'null'], format: uuid }
+    KernelGraphFields:
+      type: object
+      required: [agents, links]
+      properties:
+        entryAgentId: { type: [string, 'null'] }
+        agents:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, minLength: 1 }
+              name: { type: string, minLength: 1 }
+            description: Stable agent identity and configuration. Store coordinates through the layout endpoint.
+        links:
+          type: array
+          items:
+            type: object
+            required: [fromAgentId, toAgentId]
+            properties:
+              fromAgentId: { type: string }
+              toAgentId: { type: string }
+    KernelGraphInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelGraphFields'
+        - type: object
+          required: [commandId, expectedRevision]
+          properties:
+            commandId:
+              $ref: '#/components/schemas/KernelCommandId'
+            expectedRevision: { type: integer, minimum: 0 }
+    KernelGraph:
+      allOf:
+        - $ref: '#/components/schemas/KernelGraphFields'
+        - type: object
+          required: [revision, entryAgentId]
+          properties:
+            revision: { type: integer, minimum: 0 }
+    KernelPositionFields:
+      type: object
+      required: [x, y]
+      properties:
+        x: { type: number }
+        y: { type: number }
+    KernelPositionInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelPositionFields'
+        - type: object
+          required: [commandId]
+          properties:
+            commandId:
+              $ref: '#/components/schemas/KernelCommandId'
+    KernelAgentPosition:
+      allOf:
+        - $ref: '#/components/schemas/KernelPositionFields'
+        - type: object
+          required: [agentId]
+          properties:
+            agentId: { type: string }
+    KernelRunFields:
+      type: object
+      required: [goal]
+      properties:
+        goal: { type: string, minLength: 1 }
+        criteria:
+          type: array
+          items: { type: string, minLength: 1 }
+        gitBase:
+          type: [string, 'null']
+          pattern: '^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$'
+          description: Full commit ID. A new repository run defaults to HEAD. Personal runs have no Git base.
+    KernelRunInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelRunFields'
+        - type: object
+          required: [commandId]
+          properties:
+            commandId:
+              $ref: '#/components/schemas/KernelCommandId'
+    KernelRun:
+      allOf:
+        - $ref: '#/components/schemas/KernelRunFields'
+        - type: object
+          required: [id, criteria, gitBase, graphRevision, responsibleAgentId, entrySessionId]
+          properties:
+            id: { type: string, format: uuid }
+            graphRevision: { type: integer, minimum: 0 }
+            responsibleAgentId: { type: string }
+            entrySessionId: { type: string, format: uuid }
+    KernelSessionInput:
+      type: object
+      required: [commandId, agentId]
+      properties:
+        commandId:
+          $ref: '#/components/schemas/KernelCommandId'
+        agentId: { type: string }
+    KernelSession:
+      type: object
+      required: [id, runId, agentId]
+      properties:
+        id: { type: string, format: uuid }
+        runId: { type: [string, 'null'], format: uuid }
+        agentId: { type: string }
+    KernelMessageFields:
+      type: object
+      required: [role, text]
+      properties:
+        role: { enum: [user, assistant] }
+        text: { type: string, minLength: 1 }
+    KernelMessageInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelMessageFields'
+        - type: object
+          required: [commandId]
+          properties:
+            commandId:
+              $ref: '#/components/schemas/KernelCommandId'
+    KernelMessage:
+      allOf:
+        - $ref: '#/components/schemas/KernelMessageFields'
+        - type: object
+          required: [id]
+          properties:
+            id: { type: string, format: uuid }
+    KernelEvent:
+      type: object
+      required: [cursor, type, data]
+      properties:
+        cursor: { type: string }
+        type: { type: string }
+        data:
+          type: object
+          description: Payload varies by event type.
+    KernelEventPage:
+      type: object
+      required: [nextCursor, events]
+      properties:
+        nextCursor: { type: string }
+        events:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/KernelEvent'
+    KernelSnapshot:
+      type: object
+      required: [project, graph, runs, sessions, layout, cursor]
+      properties:
+        project:
+          $ref: '#/components/schemas/KernelProject'
+        graph:
+          $ref: '#/components/schemas/KernelGraph'
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/KernelRun'
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/KernelSession'
+        layout:
+          type: array
+          items:
+            $ref: '#/components/schemas/KernelAgentPosition'
+        cursor: { type: string, description: Journal position at the same instant as this snapshot }
+    KernelProblem:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
     LlmSettings:
       type: object
       required: [connections, roles, oauth, storagePersistent, storageMessage]

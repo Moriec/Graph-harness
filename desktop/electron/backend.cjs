@@ -4,7 +4,7 @@ const { join } = require('node:path');
 const { createInterface } = require('node:readline');
 const { createLlmGateway } = require('./llm-gateway.cjs');
 
-function startBackend({ packaged, resourcesPath, storage, openExternal }) {
+function startBackend({ packaged, resourcesPath, storage, kernelDbFile, openExternal }) {
   const javaName = process.platform === 'win32' ? 'java.exe' : 'java';
   const javaHome = packaged ? join(resourcesPath, 'runtime') : process.env.JAVA_HOME;
   const java = javaHome ? join(javaHome, 'bin', javaName) : javaName;
@@ -13,13 +13,13 @@ function startBackend({ packaged, resourcesPath, storage, openExternal }) {
     : join(__dirname, '..', '..', 'backend', 'target', 'harness-backend.jar');
   const token = randomBytes(32).toString('base64url');
   const env = { ...process.env };
-  const privateNames = ['HARNESS_API_TOKEN', 'HARNESS_LLM_STORAGE_KEY', 'HARNESS_LLM_STORAGE_FILE'];
+  const privateNames = ['HARNESS_API_TOKEN', 'HARNESS_LLM_STORAGE_KEY', 'HARNESS_LLM_STORAGE_FILE', 'HARNESS_KERNEL_DB_FILE'];
   for (const name of Object.keys(env)) {
     if (privateNames.includes(name.toUpperCase())) delete env[name];
   }
-  Object.assign(env, storage.env, { HARNESS_API_TOKEN: token });
+  Object.assign(env, storage.env, { HARNESS_API_TOKEN: token, HARNESS_KERNEL_DB_FILE: kernelDbFile });
 
-  const child = spawn(java, ['-jar', jar], {
+  const child = spawn(java, ['--enable-native-access=ALL-UNNAMED', '-jar', jar], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
