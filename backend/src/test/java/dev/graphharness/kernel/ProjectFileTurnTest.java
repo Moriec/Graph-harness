@@ -1,0 +1,62 @@
+package dev.graphharness.kernel;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static dev.graphharness.turn.TurnLoop.*;
+import java.nio.file.*;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.json.JsonMapper;
+
+@EnabledIfEnvironmentVariable(named="HARNESS_FILES_TEST",matches="1")
+class ProjectFileTurnTest {
+    @TempDir Path temp;
+
+    @Test void dispatchesFileReadAndBoundEditOnTheRunCopy() throws Exception {
+        Path repo = Files.createDirectory(temp.resolve("repo"));
+        git(repo,"init","-b","main");
+        Files.createDirectory(repo.resolve("src"));
+        Files.writeString(repo.resolve("src/AGENTS.md"),"Change only the form");
+        Files.writeString(repo.resolve("src/form"),"old");
+        git(repo,"add",".");
+        git(repo,"-c","user.name=fixture","-c","user.email=fixture@example.invalid","commit","-m","fixture");
+        var store = new KernelStore(temp.resolve("kernel.sqlite"));
+        var project = store.openProject(repo.toString());
+        var json = new JsonMapper();
+        var agent = json.createObjectNode().put("id","a").put("name","Test");
+        agent.putObject("route").put("connectionId","fixture").put("model","demo");
+        agent.putArray("permissions").add("file_read").add("file_edit");
+        store.saveGraph(project.id(),new KernelModels.SaveGraph("config",0L,"a",List.of(agent), List.of()));
+        var run = store.startRun(project.id(),new KernelModels.StartRun("run","update",List.of(),null));
+        var manager = new RunWorkspace(temp.resolve("data"));
+        var step = new AtomicInteger();
+        Gateway gateway = request -> {
+            Message answer = switch(step.getAndIncrement()) {
+                case 0 -> Message.assistant("",List.of(new Call("read","file_read",Map.of("path","src/form"))),null);
+                case 1 -> {
+                    var value = json.readTree(request.messages().getLast().content());
+                    assertEquals("Change only the form",value.path("instructions").get(0).path("text").asString());
+                    yield Message.assistant("",List.of(new Call("edit","file_edit",Map.of("path","src/form",
+                        "before","old","after","new","contextId",value.path("contextId").asString()))),null);
+                }
+                default -> Message.assistant("Changed",List.of(),null);
+            };
+            return new Reply(request.requestId(),answer,Telemetry.unknown());
+        };
+        var turns = new SessionTurns(store,gateway,List.of(new ProjectFileTools(manager)));
+        assertEquals("completed",turns.execute(project.id(),run.entrySessionId(),new SessionTurns.Input("cmd","edit")).state());
+        assertEquals("old",Files.readString(repo.resolve("src/form")));
+        assertEquals("new",Files.readString(manager.prepare(project,run).copy().resolve("src/form")));
+    }
+
+    private static void git(Path repo,String... args) throws Exception {
+        var cmd = new java.util.ArrayList<>(List.of("git","-C",repo.toString()));
+        cmd.addAll(List.of(args));
+        var process = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(0,process.waitFor(),output);
+    }
+}

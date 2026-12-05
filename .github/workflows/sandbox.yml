@@ -4,6 +4,9 @@ on:
     paths:
       - 'backend/src/**/dev/graphharness/sandbox/**'
       - 'backend/src/main/resources/sandbox/**'
+      - 'backend/src/main/java/dev/graphharness/kernel/ProjectFileTools.java'
+      - 'backend/src/main/java/dev/graphharness/kernel/RunWorkspace.java'
+      - 'backend/src/test/java/dev/graphharness/kernel/ProjectFileTurnTest.java'
       - '.github/workflows/sandbox.yml'
   workflow_dispatch:
     inputs:
@@ -40,7 +43,7 @@ jobs:
           HARNESS_FILES_TEST: '1'
           HARNESS_DOCKER_TEST: '1'
           HARNESS_PWSH_TEST: '1'
-        run: mvn --batch-mode -f backend/pom.xml -Dtest=ContainerRunnerTest,WorkspaceToolsTest test
+        run: mvn --batch-mode -f backend/pom.xml -Dtest=ContainerRunnerTest,WorkspaceToolsTest,RunWorkspaceTest,ProjectFileTurnTest test
 
   windows-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.windows_probe
