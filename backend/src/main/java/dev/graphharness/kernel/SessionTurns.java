@@ -14,7 +14,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 final class SessionTurns {
-    record Input(String commandId,String text) {}
+    record Input(String commandId, String text, String leaseId) {
+        Input(String commandId, String text) {
+            this(commandId, text, null);
+        }
+    }
     record Outcome(String state,String text,List<Trace> trace) {}
     private record Key(String project,String session,String command) {}
     private final KernelStore store;
@@ -57,7 +61,7 @@ final class SessionTurns {
             var agent = findAgent(snapshot.graph(),session.agentId());
             var route = agent == null ? null : agent.get("route");
             String runId = session.runId() == null ? UUID.randomUUID().toString() : session.runId();
-            var scope = new Scope(project,runId,session.agentId(),sessionId,null);
+            var scope = new Scope(project, runId, session.agentId(), sessionId, reservation.taskId());
             boolean supported = route != null && !route.path("model").asString("").isBlank()
                 && !route.path("connectionId").asString("").isBlank();
             var chosenRoute = supported ? json.treeToValue(route,Route.class) : null;
@@ -75,13 +79,13 @@ final class SessionTurns {
                         + String.join("\n",run.criteria()),null,null,null,null,null));
                 history.addAll(reservation.history());
                 var loop = new TurnLoop(request -> {
-                    checkRoute(scope,chosenRoute,"not_sent",Telemetry.unknown());
+                    checkRoute(scope,chosenRoute, key, reservation.leaseId(), "not_sent",Telemetry.unknown());
                     var reply = gateway.complete(request);
-                    checkRoute(scope,chosenRoute,"sent", reply != null && reply.telemetry() != null
+                    checkRoute(scope,chosenRoute, key, reservation.leaseId(), "sent", reply != null && reply.telemetry() != null
                         ? reply.telemetry() : Telemetry.unknown());
                     return reply;
                 });
-                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal,chosenRoute),
+                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation.leaseId()),
                         entry -> {
                             observations.gateway(correlation, entry);
                             trace.add(entry);
@@ -96,7 +100,7 @@ final class SessionTurns {
         } finally {
             active.remove(key,cancelled);
         }
-        journal.finish(project,sessionId,input.commandId(),outcome,delta,observed,
+        journal.finish(project,sessionId,input.commandId(),reservation.leaseId(),outcome,delta,observed,
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         return outcome;
     }
@@ -110,15 +114,15 @@ final class SessionTurns {
 
     List<Message> history(String project,String session) { return journal.history(project,session); }
 
-    private void checkRoute(Scope scope, Route expected, String dispatch, Telemetry telemetry) {
-        var snapshot = store.snapshot(scope.projectId());
-        var graph = snapshot.graph();
+    private KernelModels.Graph checkRoute(Scope scope, Route expected, Key key, String lease, String dispatch, Telemetry telemetry) {
+        var graph = journal.graphUnderLease(key.project(), key.session(), key.command(), lease);
         var agent = findAgent(graph, scope.agentId());
         var current = agent == null ? null : agent.get("route");
         if (current == null || !expected.equals(json.treeToValue(current, Route.class))
-                || !store.unresolvedPresetReferences(snapshot.project(), graph, scope.agentId()).isEmpty()) {
+                || !store.unresolvedPresetReferences(store.snapshot(scope.projectId()).project(), graph, scope.agentId()).isEmpty()) {
             throw new GatewayFailure("permission_denied", dispatch, telemetry);
         }
+        return graph;
     }
 
     private static JsonNode findAgent(KernelModels.Graph graph,String agentId) {
@@ -134,12 +138,21 @@ final class SessionTurns {
     private final class GraphTools implements Tools {
         private final String goal;
         private final Route route;
-        GraphTools(String goal,Route route) { this.goal = goal; this.route = route; }
+        private final Key key;
+        private final String lease;
+
+        GraphTools(String goal, Route route, Key key, String lease) {
+            this.goal = goal;
+            this.route = route;
+            this.key = key;
+            this.lease = lease;
+        }
 
         public List<Tool> allowed(Scope scope) {
+            var graph = journal.graphUnderLease(key.project(), key.session(), key.command(), lease);
             var snap = store.snapshot(scope.projectId());
-            var allowed = new ArrayList<>(allowed(snap.graph(),scope.agentId()));
-            var context = context(scope,snap);
+            var allowed = new ArrayList<>(allowed(graph,scope.agentId()));
+            var context = context(scope,snap,graph);
             if (context != null) capabilities.forEach(capability -> allowed.addAll(capability.tools(context)));
             return allowed;
         }
@@ -149,17 +162,16 @@ final class SessionTurns {
             var names = agent.path("permissions").valueStream().map(n -> n.asString("")).toList();
             return GRAPH_TOOLS.stream().filter(t -> names.contains(t.name())).toList();
         }
-        private AgentCapability.Context context(Scope scope, KernelModels.Snapshot snap) {
-            var agent = findAgent(snap.graph(),scope.agentId());
+        private AgentCapability.Context context(Scope scope, KernelModels.Snapshot snap, KernelModels.Graph graph) {
+            var agent = findAgent(graph,scope.agentId());
             if (agent == null) return null;
             var run = snap.runs().stream().filter(r -> scope.runId().equals(r.id())).findFirst().orElse(null);
             return new AgentCapability.Context(scope,snap.project(),run,agent);
         }
         public String executeAuthorized(Scope scope,Call call) {
-            checkRoute(scope,route,"sent",Telemetry.unknown());
+            var graph = checkRoute(scope,route,key,lease,"sent",Telemetry.unknown());
             var snap = store.snapshot(scope.projectId());
-            var graph = snap.graph();
-            var context = context(scope,snap);
+            var context = context(scope,snap,graph);
             if (context != null) {
                 for (var capability : capabilities) {
                     if (capability.tools(context).stream().anyMatch(tool -> tool.name().equals(call.name()))) {
