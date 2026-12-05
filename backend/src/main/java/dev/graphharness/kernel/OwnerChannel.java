@@ -1,0 +1,506 @@
+package dev.graphharness.kernel;
+
+import static dev.graphharness.kernel.KernelDatabase.execute;
+import static dev.graphharness.kernel.KernelDatabase.list;
+import static dev.graphharness.kernel.KernelDatabase.one;
+import static dev.graphharness.kernel.KernelStore.appendEvent;
+import static dev.graphharness.kernel.KernelStore.requireText;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import dev.graphharness.kernel.KernelModels.AppendMessage;
+import dev.graphharness.kernel.KernelModels.Project;
+import dev.graphharness.kernel.KernelRouting.Transfer;
+import dev.graphharness.kernel.KernelRouting.TransferInput;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+@Component
+final class OwnerChannel {
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private final KernelStore store;
+    private final KernelRouting routing;
+    private final Clock clock;
+    private volatile boolean initialized;
+
+    @Autowired
+    OwnerChannel(KernelStore store, KernelRouting routing) {
+        this(store, routing, Clock.systemUTC());
+    }
+
+    OwnerChannel(KernelStore store, KernelRouting routing, Clock clock) {
+        this.store = store;
+        this.routing = routing;
+        this.clock = clock;
+    }
+
+    Binding newBinding() {
+        initialize();
+        byte[] secret = new byte[18];
+        RANDOM.nextBytes(secret);
+        String code = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+        Instant expires = clock.instant().plus(Duration.ofMinutes(10));
+        return store.database().write(connection -> {
+            if (owner(connection) != null) {
+                throw KernelProblem.conflict("telegram_already_bound", "Telegram owner is already bound");
+            }
+            execute(connection, """
+                INSERT INTO telegram_owner (slot, bind_hash, bind_expires) VALUES (1, ?, ?)
+                ON CONFLICT(slot) DO UPDATE SET bind_hash = excluded.bind_hash, bind_expires = excluded.bind_expires
+                """, digest(code), expires.toEpochMilli());
+            return new Binding(code, expires);
+        });
+    }
+
+    Owner owner() {
+        initialize();
+        return store.database().read(OwnerChannel::owner);
+    }
+
+    long offset() {
+        initialize();
+        return store.database().read(connection -> {
+            var update = one(connection, """
+                SELECT update_id, received_at FROM telegram_receipts ORDER BY rowid DESC LIMIT 1
+                """, row -> new long[] {row.getLong(1), row.getLong(2)});
+            return update == null || clock.instant().minus(Duration.ofDays(7)).toEpochMilli() > update[1]
+                ? 0 : update[0] + 1;
+        });
+    }
+
+    void receive(Incoming incoming) {
+        receive(incoming, null);
+    }
+
+    void receive(Incoming incoming, PersonalReply personalReply) {
+        initialize();
+        if (store.database().read(connection -> received(connection, incoming.updateId()))) {
+            return;
+        }
+        long now = clock.millis();
+        if (!incoming.privateChat() || incoming.chatId() == 0 || incoming.userId() == 0
+            || incoming.text() == null || incoming.text().isBlank()) {
+            record(incoming, null, now);
+            return;
+        }
+
+        Owner owner = owner();
+        if (owner == null) {
+            store.database().write(connection -> {
+                if (received(connection, incoming.updateId())) {
+                    return null;
+                }
+                var challenge = one(connection, "SELECT bind_hash, bind_expires FROM telegram_owner WHERE slot = 1",
+                    row -> new Challenge(row.getBytes(1), row.getLong(2)));
+                String text = incoming.text().strip();
+                if (challenge != null && challenge.digest() != null && now < challenge.expiresAt()
+                    && text.startsWith("/bind ") && MessageDigest.isEqual(challenge.digest(), digest(text.substring(6).strip()))) {
+                    execute(connection, """
+                        UPDATE telegram_owner SET chat_id = ?, user_id = ?, bind_hash = NULL, bind_expires = NULL WHERE slot = 1
+                        """, incoming.chatId(), incoming.userId());
+                    enqueue(connection, "tg:" + incoming.updateId(), incoming.chatId(),
+                        new Notice("Привязка подтверждена. Команда /projects покажет доступные проекты.", null), null);
+                }
+                record(connection, incoming.updateId(), now);
+                return null;
+            });
+            return;
+        }
+        if (owner.chatId() != incoming.chatId() || owner.userId() != incoming.userId()) {
+            record(incoming, null, now);
+            return;
+        }
+        Notice notice;
+        try {
+            notice = process(incoming, personalReply);
+        } catch (KernelProblem problem) {
+            if (problem.status.is5xxServerError()) {
+                throw problem;
+            }
+            notice = new Notice(problem.getMessage(), null);
+        }
+        record(incoming, notice, now);
+    }
+
+    private Notice process(Incoming incoming, PersonalReply personalReply) {
+        String text = incoming.text().strip();
+        String command = "telegram:" + incoming.updateId();
+        var personal = store.openPersonal();
+        if (text.startsWith("/bind ")) {
+            return new Notice("Владелец уже привязан.", null);
+        }
+        if ("/projects".equals(text)) {
+            var projects = store.listProjects().stream().filter(project -> "repository".equals(project.kind())).toList();
+            return new Notice(projects.isEmpty() ? "Открытых проектов нет."
+                : String.join("\n", projects.stream().map(project -> name(project) + " · " + project.id()).toList()), null);
+        }
+        if (text.startsWith("/project ")) {
+            String[] parts = text.split("\\s+", 3);
+            if (parts.length != 3 || parts[2].isBlank()) {
+                throw KernelProblem.invalid("Укажите проект и поручение. Список проектов доступен через /projects.");
+            }
+            var target = selectProject(parts[1]);
+            var transfer = routing.transfer(personal.id(), personal.personalSessionId(),
+                new TransferInput(command, target.id(), parts[2], List.of()));
+            return new Notice("Проект " + name(target) + "\nПоручение " + transfer.taskId() + " добавлено на доску.",
+                transfer.taskId());
+        }
+        if (text.startsWith("/status ")) {
+            var transfer = routing.transferStatus(personal.id(), personal.personalSessionId(), text.substring(8).strip());
+            return statusNotice(transfer);
+        }
+        if (text.startsWith("/remind ")) {
+            String[] parts = text.split("\\s+", 4);
+            if (parts.length != 4) {
+                throw KernelProblem.invalid("Формат /remind ГГГГ-ММ-ДДTЧЧ:ММ Asia/Zone текст напоминания");
+            }
+            var reminder = remind(new NewReminder(command, parts[3], parts[1], parts[2]));
+            return new Notice("Напомню " + reminder.localTime() + " (" + reminder.zone() + ").", null);
+        }
+        if (incoming.replyMessageId() != null) {
+            String task = store.database().read(connection -> one(connection, """
+                SELECT task_id FROM telegram_outbox WHERE chat_id = ? AND telegram_message_id = ? AND state = 'sent'
+                """, row -> row.getString(1), incoming.chatId(), incoming.replyMessageId()));
+            if (task != null) {
+                var transfer = routing.transferStatus(personal.id(), personal.personalSessionId(), task);
+                if ("completed".equals(transfer.status())) {
+                    return statusNotice(transfer);
+                }
+                var session = store.database().read(connection -> KernelBoard.task(connection, transfer.projectId(), task));
+                String destination = session.sessionId();
+                if (destination == null) {
+                    throw KernelProblem.conflict("task_unassigned", "Поручение ещё не принято. Уточнение можно отправить после принятия.");
+                }
+                store.appendMessage(transfer.projectId(), destination, new AppendMessage(command, "user", text));
+                return new Notice("Уточнение доставлено в сессию поручения " + task + ".", task);
+            }
+        }
+        if (personalReply != null) {
+            String answer = personalReply.respond(personal, command, text);
+            if (answer != null) {
+                return new Notice(answer, null);
+            }
+        }
+        store.appendMessage(personal.id(), personal.personalSessionId(), new AppendMessage(command, "user", text));
+        return new Notice("Сохранил сообщение в общей личной сессии.", null);
+    }
+
+    private Project selectProject(String value) {
+        var candidates = store.listProjects().stream().filter(project -> "repository".equals(project.kind())).toList();
+        return candidates.stream().filter(project -> project.id().equals(value)).findFirst().orElseGet(() -> {
+            var matches = candidates.stream().filter(project -> name(project).equalsIgnoreCase(value)).toList();
+            if (matches.size() != 1) {
+                throw KernelProblem.conflict("project_selection_required", "Укажите ID проекта из списка /projects.");
+            }
+            return matches.getFirst();
+        });
+    }
+
+    private static String name(Project project) {
+        return Path.of(project.directory()).getFileName().toString();
+    }
+
+    private static Notice statusNotice(Transfer transfer) {
+        String status = switch (transfer.status()) {
+            case "open" -> "ожидает исполнителя";
+            case "accepted" -> "в работе";
+            case "completed" -> "завершено";
+            default -> transfer.status();
+        };
+        return new Notice("Поручение " + transfer.taskId() + ": " + status
+            + (transfer.result() == null ? "" : "\n" + transfer.result()), transfer.taskId());
+    }
+
+    Reminder remind(NewReminder input) {
+        initialize();
+        requireText(input.text(), "Reminder text is required");
+        var personal = store.openPersonal();
+        return store.command(personal.id(), input.commandId(), "create_reminder", input, Reminder.class,
+            (connection, project) -> {
+                var owner = owner(connection);
+                if (owner == null) {
+                    throw KernelProblem.conflict("telegram_not_bound", "Bind Telegram before scheduling a reminder");
+                }
+                var scheduled = scheduledAt(input.localTime(), input.zone());
+                if (!scheduled.isAfter(clock.instant())) {
+                    throw KernelProblem.invalid("Reminder time must be in the future");
+                }
+                var reminder = new Reminder(UUID.randomUUID().toString(), input.text(), input.localTime(), input.zone(),
+                    scheduled, "telegram", "scheduled");
+                execute(connection, """
+                    INSERT INTO owner_reminders (id, project_id, chat_id, text, local_time, zone, due_at, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled')
+                    """, reminder.id(), personal.id(), owner.chatId(), reminder.text(), reminder.localTime(),
+                    reminder.zone(), scheduled.toEpochMilli());
+                appendEvent(connection, personal.id(), "reminder.scheduled", reminder);
+                return reminder;
+            });
+    }
+
+    Reminder cancelReminder(String id, String commandId) {
+        initialize();
+        var personal = store.openPersonal();
+        return store.command(personal.id(), commandId, "cancel_reminder", id, Reminder.class, (connection, project) -> {
+            var existing = one(connection, """
+                SELECT id, text, local_time, zone, due_at, status FROM owner_reminders WHERE id = ? AND project_id = ?
+                """, OwnerChannel::readReminder, id, personal.id());
+            if (existing == null) {
+                throw KernelProblem.missing("Reminder");
+            }
+            if (!"scheduled".equals(existing.status()) && !"queued".equals(existing.status())) {
+                throw KernelProblem.conflict("reminder_started", "Reminder can no longer be cancelled");
+            }
+            var state = one(connection, "SELECT state FROM telegram_outbox WHERE reminder_id = ?",
+                row -> row.getString(1), id);
+            if (state != null && !"pending".equals(state)) {
+                throw KernelProblem.conflict("reminder_started", "Reminder can no longer be cancelled");
+            }
+            execute(connection, "DELETE FROM telegram_outbox WHERE reminder_id = ? AND state = 'pending'", id);
+            setReminderState(connection, id, "cancelled");
+            return new Reminder(id, existing.text(), existing.localTime(), existing.zone(), existing.scheduledAt(),
+                "telegram", "cancelled");
+        });
+    }
+
+    List<Reminder> reminders() {
+        initialize();
+        var personal = store.openPersonal();
+        return store.database().read(connection -> list(connection, """
+            SELECT id, text, local_time, zone, due_at, status FROM owner_reminders
+            WHERE project_id = ? ORDER BY due_at, rowid
+            """, OwnerChannel::readReminder, personal.id()));
+    }
+
+    void publishReminders() {
+        initialize();
+        store.database().write(connection -> {
+            var due = list(connection, """
+                SELECT id, chat_id, text FROM owner_reminders WHERE status = 'scheduled' AND due_at <= ?
+                ORDER BY due_at, rowid LIMIT 20
+                """, row -> new PendingReminder(row.getString(1), row.getLong(2), row.getString(3)), clock.millis());
+            for (var reminder : due) {
+                enqueue(connection, "reminder:" + reminder.id(), reminder.chatId(), new Notice(reminder.text(), null), reminder.id());
+                setReminderState(connection, reminder.id(), "queued");
+            }
+            return null;
+        });
+    }
+
+    void publishCompletedTransfers() {
+        initialize();
+        var owner = owner();
+        if (owner == null) {
+            return;
+        }
+        var personal = store.openPersonal();
+        store.database().write(connection -> {
+            if (!KernelRouting.hasTable(connection, "project_transfers")) {
+                return null;
+            }
+            var results = list(connection, """
+                SELECT t.target_project_id, t.task_id, b.run_id, b.target_agent_id, json_extract(b.content, '$.result')
+                FROM project_transfers t
+                JOIN board_tasks b ON b.project_id = t.target_project_id AND b.id = t.task_id
+                WHERE t.source_project_id = ? AND b.status = 'completed'
+                AND NOT EXISTS (SELECT 1 FROM telegram_outbox o WHERE o.source_key = 'task:' || t.task_id)
+                LIMIT 20
+                """, row -> new Transfer(row.getString(1), row.getString(3), row.getString(2),
+                    row.getString(4), "completed", row.getString(5)), personal.id());
+            for (var transfer : results) {
+                enqueue(connection, "task:" + transfer.taskId(), owner.chatId(), statusNotice(transfer), null);
+            }
+            return null;
+        });
+    }
+
+    Delivery reserveDelivery() {
+        initialize();
+        return store.database().write(connection -> {
+            var delivery = one(connection, """
+                SELECT id, chat_id, text FROM telegram_outbox WHERE state = 'pending' ORDER BY id LIMIT 1
+                """, row -> new Delivery(row.getLong(1), row.getLong(2), row.getString(3)));
+            if (delivery != null) {
+                execute(connection, "UPDATE telegram_outbox SET state = 'sending' WHERE id = ?", delivery.id());
+            }
+            return delivery;
+        });
+    }
+
+    void sent(long id, long telegramMessageId) {
+        deliveryState(id, "sent", telegramMessageId);
+    }
+
+    void failed(long id, boolean knownNotSent) {
+        deliveryState(id, knownNotSent ? "pending" : "outcome_unknown", null);
+    }
+
+    void recoverDeliveries() {
+        initialize();
+        store.database().write(connection -> {
+            var sending = list(connection, "SELECT id, reminder_id FROM telegram_outbox WHERE state = 'sending'",
+                row -> new Reserved(row.getLong(1), row.getString(2)));
+            for (var reserved : sending) {
+                execute(connection, "UPDATE telegram_outbox SET state = 'outcome_unknown' WHERE id = ?", reserved.id());
+                if (reserved.reminderId() != null) {
+                    setReminderState(connection, reserved.reminderId(), "outcome_unknown");
+                }
+            }
+            return null;
+        });
+    }
+
+    private void deliveryState(long id, String next, Long telegramMessageId) {
+        store.database().write(connection -> {
+            var current = one(connection, "SELECT id, reminder_id FROM telegram_outbox WHERE id = ? AND state = 'sending'",
+                row -> new Reserved(row.getLong(1), row.getString(2)), id);
+            if (current != null) {
+                execute(connection, "UPDATE telegram_outbox SET state = ?, telegram_message_id = ? WHERE id = ?",
+                    next, telegramMessageId, id);
+                if (current.reminderId() != null && !"pending".equals(next)) {
+                    setReminderState(connection, current.reminderId(), "sent".equals(next) ? "delivered" : next);
+                }
+            }
+            return null;
+        });
+    }
+
+    private static void setReminderState(Connection connection, String id, String status) throws SQLException {
+        execute(connection, "UPDATE owner_reminders SET status = ? WHERE id = ?", status, id);
+        var project = one(connection, "SELECT project_id FROM owner_reminders WHERE id = ?", row -> row.getString(1), id);
+        appendEvent(connection, project, "reminder." + status, java.util.Map.of("id", id, "status", status));
+    }
+
+    private static Reminder readReminder(java.sql.ResultSet row) throws SQLException {
+        return new Reminder(row.getString(1), row.getString(2), row.getString(3), row.getString(4),
+            Instant.ofEpochMilli(row.getLong(5)), "telegram", row.getString(6));
+    }
+
+    private static Instant scheduledAt(String candidate, String zoneName) {
+        requireText(candidate, "Local time is required");
+        requireText(zoneName, "Time zone is required");
+        try {
+            var time = LocalDateTime.parse(candidate);
+            var zone = ZoneId.of(zoneName);
+            var offsets = zone.getRules().getValidOffsets(time);
+            if (offsets.size() != 1) {
+                throw KernelProblem.invalid("Local time must have exactly one valid time-zone offset");
+            }
+            return time.toInstant(offsets.getFirst());
+        } catch (DateTimeException exception) {
+            throw KernelProblem.invalid("Invalid local time or time zone");
+        }
+    }
+
+    private void record(Incoming incoming, Notice notice, long now) {
+        store.database().write(connection -> {
+            record(connection, incoming.updateId(), now);
+            if (notice != null) {
+                enqueue(connection, "tg:" + incoming.updateId(), incoming.chatId(), notice, null);
+            }
+            return null;
+        });
+    }
+
+    private static void record(Connection connection, long update, long now) throws SQLException {
+        execute(connection, "INSERT OR IGNORE INTO telegram_receipts (update_id, received_at) VALUES (?, ?)", update, now);
+    }
+
+    private static boolean received(Connection connection, long update) throws SQLException {
+        return one(connection, "SELECT 1 FROM telegram_receipts WHERE update_id = ?", row -> row.getInt(1), update) != null;
+    }
+
+    private static Owner owner(Connection connection) throws SQLException {
+        return one(connection, "SELECT chat_id, user_id FROM telegram_owner WHERE slot = 1 AND chat_id IS NOT NULL",
+            row -> new Owner(row.getLong(1), row.getLong(2)));
+    }
+
+    private static void enqueue(Connection connection, String key, long chat, Notice notice, String reminder)
+        throws SQLException {
+        execute(connection, """
+            INSERT OR IGNORE INTO telegram_outbox (source_key, chat_id, text, task_id, reminder_id, state)
+            VALUES (?, ?, ?, ?, ?, 'pending')
+            """, key, chat, notice.text(), notice.taskId(), reminder);
+    }
+
+    private static byte[] digest(String value) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(UTF_8));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private void initialize() {
+        if (!initialized) {
+            initializeOnce();
+        }
+    }
+
+    private synchronized void initializeOnce() {
+        if (initialized) {
+            return;
+        }
+        store.database().write(connection -> {
+            execute(connection, """
+                CREATE TABLE IF NOT EXISTS telegram_owner (
+                    slot INTEGER PRIMARY KEY CHECK (slot = 1), chat_id INTEGER, user_id INTEGER,
+                    bind_hash BLOB, bind_expires INTEGER
+                )
+                """);
+            execute(connection, """
+                CREATE TABLE IF NOT EXISTS telegram_receipts (
+                    sequence INTEGER PRIMARY KEY, update_id INTEGER NOT NULL UNIQUE, received_at INTEGER NOT NULL
+                )
+                """);
+            execute(connection, """
+                CREATE TABLE IF NOT EXISTS telegram_outbox (
+                    id INTEGER PRIMARY KEY, source_key TEXT NOT NULL UNIQUE, chat_id INTEGER NOT NULL,
+                    text TEXT NOT NULL, task_id TEXT, reminder_id TEXT, state TEXT NOT NULL, telegram_message_id INTEGER
+                )
+                """);
+            execute(connection, """
+                CREATE INDEX IF NOT EXISTS telegram_reply_route ON telegram_outbox(chat_id, telegram_message_id)
+                """);
+            execute(connection, """
+                CREATE TABLE IF NOT EXISTS owner_reminders (
+                    id TEXT PRIMARY KEY NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id), chat_id INTEGER NOT NULL,
+                    text TEXT NOT NULL, local_time TEXT NOT NULL, zone TEXT NOT NULL, due_at INTEGER NOT NULL, status TEXT NOT NULL
+                )
+                """);
+            execute(connection, "CREATE INDEX IF NOT EXISTS due_owner_reminders ON owner_reminders(status, due_at)");
+            return null;
+        });
+        initialized = true;
+    }
+
+    record Binding(String code, Instant expiresAt) {}
+    record Owner(long chatId, long userId) {}
+    record Incoming(long updateId, long chatId, long userId, Long replyMessageId, String text,
+                    boolean privateChat) {}
+    record Delivery(long id, long chatId, String text) {}
+    record NewReminder(String commandId, String text, String localTime, String zone) {}
+    record Reminder(String id, String text, String localTime, String zone, Instant scheduledAt, String channel, String status) {}
+    private record Challenge(byte[] digest, long expiresAt) {}
+    private record Notice(String text, String taskId) {}
+    private record PendingReminder(String id, long chatId, String text) {}
+    private record Reserved(long id, String reminderId) {}
+
+    @FunctionalInterface
+    interface PersonalReply {
+        String respond(Project personal, String commandId, String text);
+    }
+}
