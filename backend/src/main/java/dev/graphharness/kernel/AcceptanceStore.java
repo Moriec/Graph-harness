@@ -58,6 +58,9 @@ public final class AcceptanceStore {
     public Criteria setCriteria(String projectId, String runId, SetCriteria input) {
         return update(projectId, runId, input.commandId(), "acceptance.criteria_set", input, Criteria.class,
             (connection, run, state) -> {
+                if (ComparisonStore.pinnedGraph(connection, projectId, runId) != null) {
+                    throw KernelProblem.conflict("comparison_criteria_pinned", "Comparison criteria are pinned");
+                }
                 checkRevision(input.expectedVersion(), state.pair().criteriaVersion());
                 checkCriteria(input.criteria());
                 var revised = new Criteria(state.pair().criteriaVersion() + 1, List.copyOf(input.criteria()));
