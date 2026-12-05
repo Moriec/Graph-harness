@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <title>Submission form</title>
+  <h1>Submission form</h1>
+  <form>
+    <label>Name <input name="name" required></label>
+    <button>Submit</button>
+    <p role="status"></p>
+  </form>
+  <script>
+    const form = document.querySelector('form');
+    const status = document.querySelector('[role="status"]');
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      status.textContent = '';
+      try {
+        const response = await fetch('/submit', { method: 'POST', body: new FormData(form) });
+        if (!response.ok) throw new Error('Request failed');
+        status.textContent = 'Submitted';
+      } catch {
+        status.textContent = 'Submission failed. Try again.';
+      }
+    });
+  </script>
+</html>
