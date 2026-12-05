@@ -85,6 +85,35 @@ class KernelEndpointTest {
     }
 
     @Test
+    void registersOwnerBudgetsForPersonalProjectsAndExactRepositoryRuns() throws Exception {
+        String budget = "/gateway-usage/budget";
+        String personal = request("POST", "/personal", null, 200).path("id").stringValue();
+        var unauthenticated = HttpRequest.newBuilder(uri(budget + "?projectId=" + personal)).GET().build();
+        assertThat(client.send(unauthenticated, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        request("GET", budget + "?projectId=" + personal, null, 204);
+        String personalPolicy = """
+            {"projectId":"%s","runId":null,"expectedVersion":0,"tokenLimit":0,"moneyLimit":null}
+            """.formatted(personal);
+        assertThat(request("PUT", budget, personalPolicy, 200).path("version").intValue()).isEqualTo(1);
+        assertThat(request("GET", budget + "?projectId=" + personal, null, 200).path("remaining").path("tokens").intValue()).isZero();
+        assertThat(request("PUT", budget, personalPolicy, 409).path("code").stringValue()).isEqualTo("budget_version_conflict");
+        var repository = open("budget-repository");
+        saveGraph(repository);
+        String run = request("POST", projectPath(repository) + "/runs", """
+            {"commandId":"budget-run","goal":"Budget fixture","criteria":[]}
+            """, 201).path("id").stringValue();
+        request("GET", budget + "?projectId=" + personal + "&runId=" + run, null, 404);
+        request("GET", budget + "?projectId=" + repository + "&runId=" + run, null, 204);
+        String runPolicy = """
+            {"projectId":"%s","runId":"%s","expectedVersion":0,"tokenLimit":null,"moneyLimit":null}
+            """.formatted(repository, run);
+        request("PUT", budget, runPolicy, 200);
+        assertThat(request("GET", budget + "?projectId=" + repository + "&runId=" + run, null, 200)
+            .path("policy").path("tokenLimit").isNull()).isTrue();
+        request("GET", "/gateway-usage/calls?projectId=" + repository, null, 200);
+    }
+
+    @Test
     void personalSessionKeepsTheSameIdAndHistoryForBothClients() throws Exception {
         var telegram = request("POST", "/personal", null, 200);
         var electron = request("POST", "/personal", null, 200);

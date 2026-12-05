@@ -66,7 +66,20 @@ export interface ServiceTarget {
   needsToken?: boolean;
 }
 
+export interface BudgetInput {
+  expectedVersion: number;
+  tokenLimit: number | null;
+  moneyLimit: { currency: string; amountMicros: number } | null;
+}
+export interface BudgetView {
+  policy: BudgetInput;
+  remaining: { tokens: number | null; money: number | null };
+}
+
 export interface Harness {
+  getGatewayBudget(targetId: number, id: string, runId: string | null): Promise<BudgetView | null>;
+  saveGatewayBudget(targetId: number, id: string, runId: string | null, policy: BudgetInput): Promise<{ version: number }>;
+  registerComparisonBudget(targetId: number, id: string, runId: string): Promise<void>;
   getCommandReviews(targetId: number, id: string): Promise<CommandReview[]>;
   decideCommand(targetId: number, id: string, ticket: string, approve: boolean): Promise<CommandReview>;
   searchMemory(targetId: number, id: string, sessionId: string, filter: MemoryFilter): Promise<MemoryHit[]>;

@@ -2,6 +2,7 @@ package dev.graphharness.llm;
 
 import dev.graphharness.kernel.GatewayAccounting;
 import dev.graphharness.kernel.GatewayAccounting.Measurement;
+import dev.graphharness.kernel.GatewayAccounting.ObservedQuota;
 import dev.graphharness.turn.TurnLoop.Quota;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
@@ -94,6 +95,7 @@ final class LiteLlmClient {
         String body = payload.toString();
         var request = request(endpoint, "chat/completions").timeout(timeout)
             .header("Content-Type", "application/json")
+            .header("x-litellm-num-retries", "0")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         GatewayAccounting.Reservation reservation;
         try {
@@ -159,23 +161,38 @@ final class LiteLlmClient {
         return new Measurement(state, "sent", input, cached, output, quotas(headers), actualModel, providerId);
     }
 
-    private static List<Quota> quotas(HttpHeaders headers) {
+    private static List<ObservedQuota> quotas(HttpHeaders headers) {
         var observed = Instant.now();
-        var quotas = new ArrayList<Quota>();
+        var quotas = new ArrayList<ObservedQuota>();
         for (String unit : List.of("requests", "tokens")) {
             var remaining = headers.firstValue("x-ratelimit-remaining-" + unit).orElse("");
             var window = headers.firstValue("x-ratelimit-window-" + unit).orElse("");
             var reset = headers.firstValue("x-ratelimit-reset-" + unit).orElse("");
-            if (!remaining.matches("[0-9]{1,24}") || !window.matches("[A-Za-z0-9_ .:-]{1,64}")) continue;
-            Instant resetsAt;
-            try {
-                resetsAt = reset.isBlank() ? null : Instant.parse(reset);
-            } catch (DateTimeParseException unknown) {
-                resetsAt = null;
-            }
-            quotas.add(new Quota("connection", window, unit, new BigDecimal(remaining), observed, resetsAt));
+            if (!remaining.matches("[0-9]{1,24}")) continue;
+            if (!window.matches("[A-Za-z0-9_ .:-]{1,64}")) window = null;
+            quotas.add(new ObservedQuota("connection", window, unit, new BigDecimal(remaining), observed, resetAt(reset, observed)));
         }
         return List.copyOf(quotas);
+    }
+
+    private static Instant resetAt(String reset, Instant observed) {
+        try {
+            return Instant.parse(reset);
+        } catch (DateTimeParseException unknown) {
+            if (!reset.matches("(?:[0-9]{1,6}(?:ms|[hms])){1,4}")) return null;
+            var parts = java.util.regex.Pattern.compile("([0-9]+)(ms|[hms])").matcher(reset);
+            Instant result = observed;
+            while (parts.find()) {
+                long count = Long.parseLong(parts.group(1));
+                result = switch (parts.group(2)) {
+                    case "h" -> result.plusSeconds(count * 3600);
+                    case "m" -> result.plusSeconds(count * 60);
+                    case "s" -> result.plusSeconds(count);
+                    default -> result.plusMillis(count);
+                };
+            }
+            return result;
+        }
     }
 
     private static String fingerprint(String body) {

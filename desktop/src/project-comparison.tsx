@@ -176,6 +176,15 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
     }, 'Не удалось запустить пару или прочитать результат.');
   }
 
+  function registerBudget() {
+    if (!report) return;
+    const { comparison } = report;
+    void action(async () => {
+      await project.registerComparisonBudget(comparison.left.runId);
+      setReport(await project.comparison(comparison.id));
+    }, 'Не удалось сохранить бюджеты сравнения.');
+  }
+
   function readReport(id: string) {
     if (!id) {
       setSelected('');
@@ -247,6 +256,8 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
         {saved.map((pair) => <option key={pair.id} value={pair.id}>{pair.goal} · {pair.left.name} / {pair.right.name} · {pair.id.slice(0, 8)}</option>)}
       </select></label>
       <button type="button" disabled={!ready || pending || !selected} onClick={() => readReport(selected)}>Обновить отчёт</button>
+      {report?.left.budgetState === 'registration_required' && <button type="button" disabled={!ready || pending}
+        onClick={registerBudget}>Сохранить бюджеты двух запусков</button>}
     </div>
     {report && <div className="comparison-columns">
       <ComparisonSideReport title={presetLabel(report.comparison.plan.left)} result={report.left} side={report.comparison.left}

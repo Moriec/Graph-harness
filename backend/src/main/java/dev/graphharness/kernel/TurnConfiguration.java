@@ -19,16 +19,22 @@ class TurnConfiguration {
         private final HttpTurnGateway http;
         private final DemoTurnGateway fixture;
         private final ProviderTurnGateway managed;
+        private final KernelStore store;
 
-        ConfiguredGateway(String url, String token, boolean demo, ProviderTurnGateway managed) {
+        ConfiguredGateway(String url, String token, boolean demo, ProviderTurnGateway managed, KernelStore store) {
             this.managed = managed;
+            this.store = store;
             http = url.isBlank() ? null : new HttpTurnGateway(URI.create(url), token);
             fixture = demo ? new DemoTurnGateway() : null;
         }
 
         public Reply complete(Request request) {
-            if (fixture != null && "fixture".equals(request.route().connectionId()))
+            if (fixture != null && "fixture".equals(request.route().connectionId())) {
+                if (store.comparisonBudget(request.scope().projectId(), request.scope().runId()) != null) {
+                    throw new GatewayFailure("budget_policy_missing", "not_sent", Telemetry.unknown());
+                }
                 return fixture.complete(request);
+            }
             return http == null ? managed.complete(request) : http.complete(request);
         }
 
@@ -43,14 +49,14 @@ class TurnConfiguration {
     }
 
     @Bean
-    ConfiguredGateway gateway(ProviderTurnGateway managed,
+    ConfiguredGateway gateway(ProviderTurnGateway managed, KernelStore store,
             @Value("${HARNESS_TURN_GATEWAY_URL:}") String url,
             @Value("${HARNESS_TURN_GATEWAY_TOKEN:}") String token,
             @Value("${harness.api.token}") String ownerToken,
             @Value("${HARNESS_DEMO_TURNS:false}") boolean demo) {
         if (!url.isBlank() && token.equals(ownerToken))
             throw new IllegalArgumentException("Dedicated gateway token required");
-        return new ConfiguredGateway(url, token, demo, managed);
+        return new ConfiguredGateway(url, token, demo, managed, store);
     }
 
     @Bean
@@ -108,7 +114,8 @@ class TurnConfiguration {
             KernelStore store, ConfiguredGateway gateway, List<AgentCapability> capabilities,
             @Value("${HARNESS_CONTEXT_BYTES:131072}") int contextBytes,
             ObjectProvider<ComparisonBudgetAccess> budgetAccess) {
-        return new SessionTurns(store, gateway, capabilities, contextBytes,
-            budgetAccess.getIfAvailable(() -> ComparisonBudgetAccess.UNAVAILABLE));
+        var budgets = gateway.http == null ? budgetAccess.getIfAvailable(() -> ComparisonBudgetAccess.UNAVAILABLE)
+            : ComparisonBudgetAccess.UNAVAILABLE;
+        return new SessionTurns(store, gateway, capabilities, contextBytes, budgets);
     }
 }

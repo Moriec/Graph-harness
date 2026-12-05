@@ -95,7 +95,7 @@ final class ObservabilityEndpoint {
             var model = usage.reportedModel() == null ? call.model() : usage.reportedModel();
             calls.put(call.requestId(), new CallUsage(call.requestId(), call.projectId(), call.runId(), call.connectionId(),
                 model, entry.observedAt(), usage.inputTokens(), usage.cachedInputTokens(), usage.outputTokens(), charge));
-            for (var quota : usage.quotas()) {
+            for (var quota : usage.observedQuotas()) {
                 quotas.add(new ProviderQuota(call.connectionId(), quota.scope(), quota.window(), quota.unit(),
                     quota.remaining(), quota.observedAt(), quota.resetsAt()));
             }

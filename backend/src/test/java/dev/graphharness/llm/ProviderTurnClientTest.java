@@ -47,4 +47,54 @@ class ProviderTurnClientTest {
             server.stop(0);
         }
     }
+    @Test void journalsPhysicalRequestsOnlyAndBlocksTheSecondToolHopBeforeNetwork() throws Exception {
+        var received = new java.util.concurrent.atomic.AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            received.incrementAndGet();
+            exchange.getResponseHeaders().set("x-ratelimit-remaining-requests", "17");
+            exchange.getResponseHeaders().set("x-ratelimit-window-requests", "minute");
+            exchange.getResponseHeaders().set("x-ratelimit-reset-requests", "2026-02-02T00:01:00Z");
+            var bytes = """
+                {"id":"physical-1","model":"actual","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[]}}],
+                 "usage":{"prompt_tokens":12,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens":7}}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        var db = temp.resolve("scoped.sqlite");
+        var ledger = new GatewayAccounting(new KernelStore(db));
+        ledger.register(new GatewayAccounting.BudgetPolicy("project", null, 0, 50L, null));
+        ledger.register(new GatewayAccounting.BudgetPolicy("project", "run", 0, 50L, null));
+        ledger.putRoute(new GatewayAccounting.RoutePolicy("provider", "model", Instant.EPOCH, 28, null));
+        var client = new LiteLlmClient(ledger);
+        try {
+            var endpoint = new ManagedLiteLlm.Endpoint(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/"), "not-a-real-key");
+            var limits = new LiteLlmClient.Limits(14, null, Instant.now().plusSeconds(10));
+            var first = new LiteLlmClient.Invocation("first", "project", "run", "agent", "session", "provider", "model");
+            var second = new LiteLlmClient.Invocation("second", "project", "run", "agent", "session", "provider", "model");
+            var messages = new JsonMapper().createArrayNode();
+            messages.addObject().put("role", "user").put("content", "synthetic private prompt");
+            var reply = client.complete(endpoint, "alias", messages, null, "auto", limits, first);
+            assertEquals(0L, reply.cachedInputTokens());
+            assertEquals(17, reply.quotas().getFirst().remaining().intValueExact());
+            assertEquals("outcome_unknown", assertThrows(LlmProblem.class,
+                () -> client.complete(endpoint, "alias", messages, null, "auto", limits, first)).code());
+            assertEquals("budget_exhausted", assertThrows(LlmProblem.class,
+                () -> client.complete(endpoint, "alias", messages, null, "auto", limits, second)).code());
+            assertEquals(1, received.get());
+            var persisted = new GatewayAccounting(new KernelStore(db)).entries().getFirst();
+            assertEquals("session", persisted.invocation().sessionId());
+            assertEquals(12L, persisted.measurement().inputTokens());
+            assertEquals(7L, persisted.measurement().outputTokens());
+            assertEquals(0, persisted.cachePercentage().signum());
+            assertFalse(persisted.toString().contains("synthetic private prompt"));
+        } finally {
+            client.close();
+            server.stop(0);
+        }
+    }
+
 }

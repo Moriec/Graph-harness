@@ -1,4 +1,4 @@
-import type { Harness } from './llm';
+import type { BudgetInput, Harness } from './llm';
 import type { MemoryFilter } from './project-owner-api';
 
 export interface KernelProject {
@@ -198,6 +198,9 @@ export function projectApi(api: Harness, targetId: number) {
     open: (directory: string) => api.openKernelProject(targetId, directory),
     openPersonal: () => api.openKernelPersonal(targetId),
     forProject: (id: string) => ({
+      readBudget: (runId: string | null) => api.getGatewayBudget(targetId, id, runId),
+      saveBudget: (runId: string | null, policy: BudgetInput) => api.saveGatewayBudget(targetId, id, runId, policy),
+      registerComparisonBudget: (runId: string) => api.registerComparisonBudget(targetId, id, runId),
       previewPreset: (selection: PresetSelection) => api.previewKernelPreset(targetId, id, selection),
       comparisons: () => api.listKernelComparisons(targetId, id),
       previewComparison: (input: ComparisonInput) => api.previewKernelComparison(targetId, id, input),
