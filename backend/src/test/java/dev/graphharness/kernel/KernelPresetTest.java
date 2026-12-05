@@ -130,7 +130,8 @@ class KernelPresetTest {
               },
               "mcpRefs": ["calendar"],
               "skillRefs": ["planner"],
-              "permissions": ["list_peers"],
+              "permissions": ["list_peers", "file_read"],
+              "fileRoots": ["src/forms"],
               "projectPath": "/path/to/source",
               "sessionHistory": ["do-not-export"]
             }
@@ -142,15 +143,18 @@ class KernelPresetTest {
         var agent = preset.configuration().agents().getFirst();
         assertThat(agent.route().model()).isEqualTo("provider/model");
         assertThat(agent.route().effort()).isEqualTo("medium");
-        assertThat(agent.permissions()).containsExactly("list_peers");
+        assertThat(agent.permissions()).containsExactly("list_peers", "file_read");
         assertThat(agent.skillRefs()).containsExactly("planner");
+        assertThat(exported).contains("\"fileRoots\":[\"src/forms\"]");
 
         var withAccess = new KernelStore(data, (project, reference) -> project.id().equals(allowed.id()));
         var choice = new PresetModels.Selection(preset.id(), preset.version());
         assertThat(withAccess.previewPreset(allowed.id(), choice).unresolved()).isEmpty();
         assertThat(withAccess.previewPreset(denied.id(), choice).unresolved())
             .extracting(PresetModels.Reference::key).containsExactly("shared-connection", "planner", "calendar");
-        withAccess.applyPreset(denied.id(), new PresetModels.Apply("apply", choice, 0L, true));
+        var applied = withAccess.applyPreset(denied.id(), new PresetModels.Apply("apply", choice, 0L, true));
+        assertThat(applied.agents().getFirst().path("fileRoots").valueStream().map(node -> node.stringValue()))
+            .containsExactly("src/forms");
         assertThatThrownBy(() -> withAccess.startRun(denied.id(), new KernelModels.StartRun("attempt", "Run", List.of(), null)))
             .isInstanceOf(KernelProblem.class).hasMessage("Entry agent has unresolved preset references");
         withAccess.applyPreset(allowed.id(), new PresetModels.Apply("apply", choice, 0L, true));

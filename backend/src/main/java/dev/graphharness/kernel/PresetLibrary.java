@@ -9,11 +9,14 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 import tools.jackson.databind.json.JsonMapper;
 
 final class PresetLibrary {
@@ -122,7 +125,7 @@ final class PresetLibrary {
     static Configuration fromGraph(KernelModels.Graph graph) {
         try {
             return portable(new Configuration(graph.entryAgentId(),
-                graph.agents().stream().map(node -> JSON.treeToValue(node, Agent.class)).toList(),
+                graph.agents().stream().map(PresetLibrary::agentFromGraph).toList(),
                 graph.links().stream().map(node -> JSON.treeToValue(node, Link.class)).toList(),
                 graph.rules()));
         } catch (IllegalArgumentException | tools.jackson.core.JacksonException e) {
@@ -187,6 +190,32 @@ final class PresetLibrary {
         return new Configuration(input.entryAgentId(), agents, links, rules);
     }
 
+    private static Agent agentFromGraph(JsonNode node) {
+        if (node instanceof ObjectNode object && object.has("fileRoots") && object.path("fileRoots").isNull()) {
+            var copy = object.deepCopy();
+            copy.set("fileRoots", JSON.createArrayNode());
+            return JSON.treeToValue(copy, Agent.class);
+        }
+        return JSON.treeToValue(node, Agent.class);
+    }
+
+    private static List<String> fileRoots(List<String> values) {
+        if (values == null) {
+            return null;
+        }
+        for (String root : values) {
+            if (".".equals(root)) {
+                continue;
+            }
+            if (root == null || root.indexOf('\0') >= 0 || root.contains("\\") || root.contains(":")
+                    || Arrays.stream(root.split("/", -1)).anyMatch(name -> name.isBlank() || ".".equals(name)
+                        || "..".equals(name) || ".git".equalsIgnoreCase(name))) {
+                throw KernelProblem.invalid("File roots must be relative workspace paths");
+            }
+        }
+        return List.copyOf(values);
+    }
+
     private static Agent portableAgent(Agent agent) {
         var route = agent.route();
         if (route != null) {
@@ -197,7 +226,7 @@ final class PresetLibrary {
         }
         positive(agent.taskLimit());
         return new Agent(agent.id(), agent.name(), agent.description(), agent.instructions(), route,
-            references(agent.skillRefs()), references(agent.mcpRefs()), references(agent.permissions()), agent.taskLimit());
+            references(agent.skillRefs()), references(agent.mcpRefs()), references(agent.permissions()), fileRoots(agent.fileRoots()), agent.taskLimit());
     }
 
     private static List<String> references(List<String> values) {
@@ -222,7 +251,7 @@ final class PresetLibrary {
 
     private static Agent agent(String id, String name, String instructions) {
         return new Agent(id, name, null, instructions, null, List.of(), List.of(),
-            List.of("list_peers", "send_message", "tasks", "review"), 1);
+            List.of("list_peers", "send_message", "tasks", "review"), null, 1);
     }
 
     private static Link link(String from, String to) {

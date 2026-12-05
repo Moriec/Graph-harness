@@ -1,5 +1,6 @@
 package dev.graphharness.kernel;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 
 public final class PresetModels {
@@ -30,7 +31,7 @@ public final class PresetModels {
 
     public record Agent(String id, String name, String description, String instructions, Route route,
                          List<String> skillRefs, List<String> mcpRefs, List<String> permissions,
-                        Integer taskLimit) {}
+                        @JsonInclude(JsonInclude.Include.NON_NULL) List<String> fileRoots, Integer taskLimit) {}
 
     public record Route(String connectionId, String model, String effort) {}
 
