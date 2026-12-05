@@ -2391,6 +2391,16 @@ components:
         budgetState: { enum: [registration_required, registered] }
         turnState: { type: [string, 'null'] }
         usage: { $ref: '#/components/schemas/PresetComparisonUsage' }
+        workMs:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          description: Sum of session milliseconds in running state through the report or owner stop. Null for historical or interrupted work with no reliable duration.
+        waitMs:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          description: Sum of session milliseconds in waiting state through the report or owner stop. Ready queue time is excluded. Null for attempts with no timing baseline.
         costMicros: { type: [integer, 'null'], minimum: 0 }
     PresetComparisonUsage:
       type: object

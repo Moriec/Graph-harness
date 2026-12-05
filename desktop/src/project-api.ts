@@ -176,6 +176,8 @@ export interface ComparisonResult {
     outputTokens: number | null;
     models: string[];
   };
+  workMs?: number | null;
+  waitMs?: number | null;
   costMicros: number | null;
 }
 export interface ComparisonReport {

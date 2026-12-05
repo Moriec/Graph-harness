@@ -96,9 +96,17 @@ public final class ComparisonStore {
     }
 
     public Report report(String projectId, String comparisonId) {
+        return report(projectId, comparisonId, System.currentTimeMillis());
+    }
+
+    Report report(String projectId, String comparisonId, long now) {
         var comparison = get(projectId, comparisonId);
-        return new Report(comparison, reportSide(comparison, "left", comparison.left().runId()),
-            reportSide(comparison, "right", comparison.right().runId()));
+        record TimingPair(ComparisonTiming.Durations left, ComparisonTiming.Durations right) {}
+        var timing = kernel.database().read(connection -> new TimingPair(
+            ComparisonTiming.read(connection, projectId, comparison.left().runId(), now),
+            ComparisonTiming.read(connection, projectId, comparison.right().runId(), now)));
+        return new Report(comparison, reportSide(comparison, "left", comparison.left().runId(), timing.left()),
+            reportSide(comparison, "right", comparison.right().runId(), timing.right()));
     }
 
     static KernelModels.Graph pinnedGraph(Connection connection, String projectId, String runId) throws SQLException {
@@ -172,6 +180,7 @@ public final class ComparisonStore {
             scenario.criteria().stream().map(AcceptanceModels.Criterion::expected).toList(), scenario.base());
         execute(connection, "INSERT INTO comparison_run_graphs (project_id, run_id, content) VALUES (?, ?, ?)",
             project.id(), run.id(), JSON.writeValueAsString(graph));
+        ComparisonTiming.start(connection, project.id(), run.id());
         AcceptanceStore.seedCriteria(connection, project.id(), run.id(), scenario.criteria());
         execute(connection, "INSERT INTO comparison_memory_scopes (project_id, run_id, baseline_seq) VALUES (?, ?, ?)",
             project.id(), run.id(), baselineSequence);
@@ -233,7 +242,7 @@ public final class ComparisonStore {
         return value == null ? null : Math.multiplyExact(value, 2);
     }
 
-    private SideReport reportSide(Comparison comparison, String side, String runId) {
+    private SideReport reportSide(Comparison comparison, String side, String runId, ComparisonTiming.Durations timing) {
         var state = acceptance.snapshot(comparison.projectId(), runId);
         Long patchVersion = state.patches().isEmpty() ? null : state.patches().getLast().version();
         long criteriaVersion = 1;
@@ -262,7 +271,8 @@ public final class ComparisonStore {
         return new SideReport(side, runId, patchVersion, observations, reviewState, state.application(),
             budgetAccess.registered(limits) ? "registered" : "registration_required",
             outcomes.isEmpty() ? null : outcomes.getLast().state(), summary,
-            budgetAccess.billedMicros(comparison.projectId(), runId, comparison.plan().perSide().currency()));
+            budgetAccess.billedMicros(comparison.projectId(), runId, comparison.plan().perSide().currency()),
+            timing.workMs(), timing.waitMs());
     }
 
     private static List<Long> measured(List<TurnLoop.Usage> usage, Function<TurnLoop.Usage, Long> field) {
@@ -284,6 +294,7 @@ public final class ComparisonStore {
     private synchronized void ensureInstalled() {
         if (!installed) {
             kernel.database().write(connection -> {
+                BoardSessions.initialize(connection);
                 execute(connection, """
                     CREATE TABLE IF NOT EXISTS comparisons (
                         project_id TEXT NOT NULL REFERENCES projects(id),
