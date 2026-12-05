@@ -6,7 +6,8 @@ import java.nio.file.*;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,12 +16,21 @@ import tools.jackson.databind.json.JsonMapper;
 class ProjectFileTurnTest {
     @TempDir Path temp;
 
-    @Test void dispatchesFileReadAndBoundEditOnTheRunCopy() throws Exception {
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+        "whole file, 'header old footer', 'header old footer', 'new', 'new', completed",
+        "unique fragment, 'header old footer', 'old', 'new', 'header new footer', completed",
+        "repeated fragment, 'header old old footer', 'old', 'new', 'header old old footer', tool_error",
+        "overlapping matches, 'header aaa footer', 'aa', 'new', 'header aaa footer', tool_error",
+        "missing fragment, 'header old footer', 'absent', 'new', 'header old footer', tool_error"
+    })
+    void dispatchesFileReadAndBoundEditOnTheRunCopy(String description, String source, String before,
+                                                   String after, String expected, String state) throws Exception {
         Path repo = Files.createDirectory(temp.resolve("repo"));
         git(repo,"init","-b","main");
         Files.createDirectory(repo.resolve("src"));
         Files.writeString(repo.resolve("src/AGENTS.md"),"Change only the form");
-        Files.writeString(repo.resolve("src/form"),"old");
+        Files.writeString(repo.resolve("src/form"),source);
         git(repo,"add",".");
         git(repo,"-c","user.name=fixture","-c","user.email=fixture@example.invalid","commit","-m","fixture");
         var store = new KernelStore(temp.resolve("kernel.sqlite"));
@@ -40,16 +50,16 @@ class ProjectFileTurnTest {
                     var value = json.readTree(request.messages().getLast().content());
                     assertEquals("Change only the form",value.path("instructions").get(0).path("text").asString());
                     yield Message.assistant("",List.of(new Call("edit","file_edit",Map.of("path","src/form",
-                        "before","old","after","new","contextId",value.path("contextId").asString()))),null);
+                        "before",before,"after",after,"contextId",value.path("contextId").asString()))),null);
                 }
                 default -> Message.assistant("Changed",List.of(),null);
             };
             return new Reply(request.requestId(),answer,Telemetry.unknown());
         };
         var turns = new SessionTurns(store,gateway,List.of(new ProjectFileTools(manager)));
-        assertEquals("completed",turns.execute(project.id(),run.entrySessionId(),new SessionTurns.Input("cmd","edit")).state());
-        assertEquals("old",Files.readString(repo.resolve("src/form")));
-        assertEquals("new",Files.readString(manager.prepare(project,run).copy().resolve("src/form")));
+        assertEquals(state,turns.execute(project.id(),run.entrySessionId(),new SessionTurns.Input("cmd","edit")).state());
+        assertEquals(source,Files.readString(repo.resolve("src/form")));
+        assertEquals(expected,Files.readString(manager.prepare(project,run).copy().resolve("src/form")));
     }
 
     private static void git(Path repo,String... args) throws Exception {

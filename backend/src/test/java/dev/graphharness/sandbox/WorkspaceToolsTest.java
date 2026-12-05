@@ -1,7 +1,10 @@
 package dev.graphharness.sandbox;
 
 import static org.junit.jupiter.api.Assertions.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -11,6 +14,26 @@ import org.junit.jupiter.api.io.TempDir;
 @EnabledIfEnvironmentVariable(named="HARNESS_FILES_TEST",matches="1")
 class WorkspaceToolsTest {
     @TempDir Path temp;
+
+    @Test void checksTheWholeSnapshotBeforeReplacingAnUnchangedFragment() throws Exception {
+        Path copies = Files.createDirectory(temp.resolve("copies"));
+        Path copy = Files.createDirectory(copies.resolve("run"));
+        Path form = Files.writeString(copy.resolve("form.html"), "prefix original suffix");
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(form)));
+        Files.writeString(form, "changed prefix original suffix");
+        var tools = new WorkspaceTools(new ContainerRunner(copies), copy, Set.of("file_edit"), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> tools.edit("form.html", "original", "edited", digest));
+        assertThrows(IllegalArgumentException.class, () -> tools.edit("form.html", "original", "edited"));
+        assertEquals("changed prefix original suffix", Files.readString(form));
+
+        String unicode = "ж".repeat(11_999) + "xy";
+        Files.writeString(form, unicode);
+        String unicodeDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+            .digest(unicode.getBytes(StandardCharsets.UTF_8)));
+        assertThrows(IllegalArgumentException.class, () -> tools.edit("form.html", "xy", "xyz", unicodeDigest));
+        assertEquals(unicode, Files.readString(form));
+    }
 
     @Test void nestedInstructionsSelectedSkillAndScopedEdit() throws Exception {
         Path copies = Files.createDirectory(temp.resolve("copies"));
