@@ -249,6 +249,25 @@ class ComparisonStoreTest {
     }
 
     @Test
+    void scopesReadyOffersAndTurnsEvenWhenTheProjectGraphReusesAPinnedAgentId() {
+        var pair = comparisons.start(project.id(), input);
+        var left = pair.left();
+        var graph = left.graph();
+        kernel.saveGraph(project.id(), new KernelModels.SaveGraph("reuse-agent", 0L, graph.entryAgentId(),
+            graph.agents(), graph.links()));
+        var ordinary = kernel.startRun(project.id(), new KernelModels.StartRun("ordinary", "Project baseline",
+            List.of(), input.scenario().base()));
+        var board = new KernelBoard(kernel);
+        String entry = graph.entryAgentId();
+        assertThat(board.dispatch(project.id(), entry).sessionId()).isEqualTo(ordinary.entrySessionId());
+        assertThat(board.dispatch(project.id(), entry, left.runId()).sessionId()).isEqualTo(left.entrySessionId());
+        var lease = board.beginTurn(project.id(), ordinary.entrySessionId(), "ordinary-lease");
+        assertThat(board.dispatch(project.id(), entry, left.runId()).kind()).isEqualTo("idle");
+        board.finishTurn(project.id(), ordinary.entrySessionId(), "finish-ordinary", lease.leaseId(), "ready");
+        assertThat(board.beginTurn(project.id(), left.entrySessionId(), "comparison-lease").status()).isEqualTo("running");
+    }
+
+    @Test
     void previewDoesNotStartRunsAndRejectsAnOverflowingLimit() {
         var invalid = new Input("invalid", input.left(), input.right(), input.scenario(),
             new Budget(Long.MAX_VALUE, null, null));

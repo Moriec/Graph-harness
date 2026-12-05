@@ -5,6 +5,7 @@ import static dev.graphharness.kernel.KernelDatabase.hasColumn;
 import static dev.graphharness.kernel.KernelDatabase.list;
 import static dev.graphharness.kernel.KernelDatabase.one;
 import static dev.graphharness.kernel.KernelStore.appendEvent;
+import static dev.graphharness.kernel.KernelStore.graph;
 import static dev.graphharness.kernel.KernelStore.graphForRun;
 import static dev.graphharness.kernel.KernelStore.session;
 
@@ -76,7 +77,18 @@ final class BoardSessions {
             """, row -> row.getInt(1), projectId, agentId) != null;
     }
 
-    static String nextReady(Connection connection, String projectId, String agentId) throws SQLException {
+    static String nextReady(Connection connection, String projectId, String agentId, String comparisonRunId)
+        throws SQLException {
+        if (ComparisonStore.hasPins(connection)) {
+            return one(connection, """
+                SELECT pending.session_id FROM board_sessions pending
+                JOIN sessions s ON s.project_id = pending.project_id AND s.id = pending.session_id
+                LEFT JOIN comparison_run_graphs pinned ON pinned.project_id = s.project_id AND pinned.run_id = s.run_id
+                WHERE pending.project_id = ? AND pending.agent_id = ? AND pending.status = 'ready'
+                    AND pinned.run_id IS NOT DISTINCT FROM ?
+                ORDER BY pending.sequence LIMIT 1
+                """, row -> row.getString(1), projectId, agentId, comparisonRunId);
+        }
         return one(connection, """
             SELECT session_id FROM board_sessions WHERE project_id = ? AND agent_id = ? AND status = 'ready'
             ORDER BY sequence LIMIT 1
@@ -119,11 +131,13 @@ final class BoardSessions {
             throw KernelProblem.conflict("turn_outcome_unknown", "Previous turn outcome must be reconciled before resuming");
         }
         var session = session(connection, projectId, sessionId);
-        GraphPermissions.agent(graphForRun(connection, projectId, session.runId()), session.agentId());
+        var pinned = ComparisonStore.pinnedGraph(connection, projectId, session.runId());
+        GraphPermissions.agent(pinned == null ? graph(connection, projectId) : pinned, session.agentId());
         if (modelBusy(connection, projectId, session.agentId())) {
             throw KernelProblem.conflict("agent_model_busy", "Agent model slot is occupied");
         }
-        if (!sessionId.equals(nextReady(connection, projectId, session.agentId()))) {
+        String comparisonRunId = pinned == null ? null : session.runId();
+        if (!sessionId.equals(nextReady(connection, projectId, session.agentId(), comparisonRunId))) {
             throw KernelProblem.conflict("session_not_ready", "Session is not next in the ready queue");
         }
         return set(connection, projectId, sessionId, RUNNING);
