@@ -1,7 +1,13 @@
 package dev.graphharness.kernel;
 
-import static dev.graphharness.kernel.KernelDatabase.*;
-import static dev.graphharness.kernel.KernelStore.*;
+import static dev.graphharness.kernel.KernelDatabase.execute;
+import static dev.graphharness.kernel.KernelDatabase.hasColumn;
+import static dev.graphharness.kernel.KernelDatabase.list;
+import static dev.graphharness.kernel.KernelDatabase.one;
+import static dev.graphharness.kernel.KernelStore.appendEvent;
+import static dev.graphharness.kernel.KernelStore.insertMessage;
+import static dev.graphharness.kernel.KernelStore.session;
+
 import dev.graphharness.turn.TurnLoop;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -11,118 +17,198 @@ import java.util.UUID;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Reserves the command before contacting the gateway. A lost worker never redispatches it. */
+/** Records a gateway attempt without owning a second model slot. */
 final class TurnJournal {
     private static final JsonMapper JSON = new JsonMapper();
     private static final String WORKER = UUID.randomUUID().toString();
     private final KernelStore store;
     private volatile boolean initialized;
 
-    TurnJournal(KernelStore store) { this.store = store; }
+    TurnJournal(KernelStore store) {
+        this.store = store;
+    }
 
     private synchronized void initialize() {
-        if (initialized) return;
-        store.database().write(c -> {
-            execute(c,"""
-                CREATE TABLE IF NOT EXISTS session_turns(
-                  project_id TEXT NOT NULL, session_id TEXT NOT NULL, agent_id TEXT NOT NULL, command_id TEXT NOT NULL, prompt TEXT NOT NULL,
-                  worker TEXT NOT NULL, state TEXT NOT NULL, response TEXT, message_id TEXT, native_messages TEXT,
-                  PRIMARY KEY(project_id, command_id),
-                  FOREIGN KEY(project_id,session_id) REFERENCES sessions(project_id,id))
+        if (initialized) {
+            return;
+        }
+        store.database().write(connection -> {
+            BoardSessions.initialize(connection);
+            execute(connection, """
+                CREATE TABLE IF NOT EXISTS session_turns (
+                    project_id TEXT NOT NULL, session_id TEXT NOT NULL, agent_id TEXT NOT NULL, command_id TEXT NOT NULL,
+                    prompt TEXT NOT NULL, worker TEXT NOT NULL, state TEXT NOT NULL, response TEXT,
+                    message_id TEXT, native_messages TEXT, board_lease TEXT,
+                    PRIMARY KEY(project_id, command_id),
+                    FOREIGN KEY(project_id, session_id) REFERENCES sessions(project_id, id)
+                )
                 """);
-            execute(c,"""
-                CREATE UNIQUE INDEX IF NOT EXISTS one_active_agent_turn ON session_turns(project_id,agent_id)
-                WHERE state='running'
-                """);
-            execute(c,"CREATE INDEX IF NOT EXISTS turn_message ON session_turns(project_id,session_id,message_id)");
-            // GH-33 owns a single process lock for the data directory.
-            execute(c,"UPDATE session_turns SET state='outcome_unknown' WHERE state='running' AND worker<>?", WORKER);
+            if (!hasColumn(connection, "session_turns", "agent_id")) {
+                execute(connection, "ALTER TABLE session_turns ADD COLUMN agent_id TEXT");
+                execute(connection, """
+                    UPDATE session_turns SET agent_id = (
+                        SELECT json_extract(s.content, '$.agentId') FROM sessions s
+                        WHERE s.project_id = session_turns.project_id AND s.id = session_turns.session_id
+                    )
+                    """);
+            }
+            boolean legacy = !hasColumn(connection, "session_turns", "board_lease");
+            if (legacy) {
+                execute(connection, "ALTER TABLE session_turns ADD COLUMN board_lease TEXT");
+            }
+            // The board's partial unique index is the only slot constraint.
+            execute(connection, "DROP INDEX IF EXISTS one_active_agent_turn");
+            execute(connection, "DROP INDEX IF EXISTS one_active_turn");
+            execute(connection, "CREATE INDEX IF NOT EXISTS turn_message ON session_turns(project_id, session_id, message_id)");
+            recover(connection, legacy);
             return null;
         });
         initialized = true;
     }
 
-    record Reservation(SessionTurns.Outcome prior,List<TurnLoop.Message> history) {}
+    private static void recover(Connection connection, boolean legacy) throws SQLException {
+        var stranded = list(connection, """
+            SELECT project_id, session_id, command_id, board_lease FROM session_turns
+            WHERE state = 'running' AND worker IS DISTINCT FROM ?
+            """, row -> new Stranded(row.getString(1), row.getString(2), row.getString(3), row.getString(4)), WORKER);
+        for (var turn : stranded) {
+            var slot = BoardSessions.state(connection, turn.projectId(), turn.sessionId());
+            if (turn.leaseId() != null && turn.leaseId().equals(slot.leaseId())
+                && turn.commandId().equals(slot.turnCommandId())) {
+                BoardSessions.set(connection, turn.projectId(), turn.sessionId(), BoardSessions.OUTCOME_UNKNOWN);
+            }
+        }
+        execute(connection, """
+            UPDATE session_turns SET state = 'outcome_unknown' WHERE state = 'running' AND worker IS DISTINCT FROM ?
+            """, WORKER);
+        if (legacy) {
+            // Previous releases could record an unknown turn while leaving its separate board row ready.
+            var latestUnknown = list(connection, """
+                SELECT t.project_id, t.session_id FROM session_turns t
+                WHERE t.state = 'outcome_unknown' AND NOT EXISTS (
+                    SELECT 1 FROM session_turns newer WHERE newer.project_id = t.project_id
+                    AND newer.session_id = t.session_id AND newer.rowid > t.rowid
+                )
+                """, row -> new SessionKey(row.getString(1), row.getString(2)));
+            for (var key : latestUnknown) {
+                var slot = BoardSessions.state(connection, key.projectId(), key.sessionId());
+                if (BoardSessions.READY.equals(slot.status())) {
+                    BoardSessions.set(connection, key.projectId(), key.sessionId(), BoardSessions.OUTCOME_UNKNOWN);
+                }
+            }
+        }
+    }
+
+    record Reservation(SessionTurns.Outcome prior, List<TurnLoop.Message> history, String leaseId, String taskId) {}
 
     Reservation begin(String project, String sessionId, SessionTurns.Input input) {
         initialize();
-        return store.database().write(c -> {
-            var session = session(c,project,sessionId);
-            var prior = one(c,"""
-                SELECT session_id,prompt,state,response FROM session_turns WHERE project_id=? AND command_id=?
+        return store.database().write(connection -> {
+            var session = session(connection, project, sessionId);
+            var prior = one(connection, """
+                SELECT session_id, prompt, state, response FROM session_turns WHERE project_id = ? AND command_id = ?
                 """, row -> {
                     if (!sessionId.equals(row.getString(1)) || !input.text().equals(row.getString(2))) {
-                        throw KernelProblem.conflict("command_conflict","Command ID was already used");
+                        throw KernelProblem.conflict("command_conflict", "Command ID was already used");
                     }
                     String response = row.getString(4);
-                    return response == null ? new SessionTurns.Outcome(row.getString(3),null,List.of())
-                            : JSON.readValue(response, SessionTurns.Outcome.class);
-                },project,input.commandId());
-            if (prior != null) return new Reservation(prior,List.of());
-            if (one(c,"SELECT 1 FROM session_turns WHERE project_id=? AND agent_id=? AND state='running'",
-                    row -> row.getInt(1),project,session.agentId()) != null) {
-                throw KernelProblem.conflict("agent_busy","A turn is active for this agent");
+                    return response == null ? new SessionTurns.Outcome(row.getString(3), null, List.of())
+                        : JSON.readValue(response, SessionTurns.Outcome.class);
+                }, project, input.commandId());
+            if (prior != null) {
+                return new Reservation(prior, List.of(), null, null);
             }
-            execute(c,"INSERT INTO session_turns(project_id,session_id,agent_id,command_id,prompt,worker,state) VALUES(?,?,?,?,?,?,'running')",
-                    project,sessionId,session.agentId(),input.commandId(),input.text(),WORKER);
-            append(c,project,sessionId,"user",input.text());
-            return new Reservation(null,history(c,project,sessionId));
+
+            String lease = BoardSessions.attachTurn(connection, project, sessionId, input.leaseId(), input.commandId());
+            execute(connection, """
+                INSERT INTO session_turns (project_id, session_id, agent_id, command_id, prompt, worker, state, board_lease)
+                VALUES (?, ?, ?, ?, ?, ?, 'running', ?)
+                """, project, sessionId, session.agentId(), input.commandId(), input.text(), WORKER, lease);
+            insertMessage(connection, project, sessionId, "user", input.text());
+            String task = KernelRouting.hasTable(connection, "board_tasks")
+                ? one(connection, """
+                    SELECT id FROM board_tasks WHERE project_id = ? AND session_id = ? AND status = 'accepted'
+                    LIMIT 1
+                    """, row -> row.getString(1), project, sessionId) : null;
+            return new Reservation(null, history(connection, project, sessionId), lease, task);
         });
     }
 
-    private static String append(Connection c,String project,String sessionId,String role,String text) throws SQLException {
-        var message = new KernelModels.Message(UUID.randomUUID().toString(),role,text);
-        execute(c,"INSERT INTO messages(project_id,session_id,content) VALUES(?,?,?)",
-                project,sessionId,JSON.writeValueAsString(message));
-        appendEvent(c,project,"session.message_appended",JSON.createObjectNode().put("sessionId",sessionId)
-            .set("message",JSON.valueToTree(message)));
-        return message.id();
-    }
-
-    void finish(String project,String sessionId,String command,SessionTurns.Outcome outcome,List<TurnLoop.Message> delta) {
-        store.database().write(c -> {
-            try (var claim = c.prepareStatement("""
-                UPDATE session_turns SET state=? WHERE project_id=? AND session_id=? AND command_id=?
-                AND worker=? AND state='running'
+    void finish(String project, String sessionId, String command, String lease, SessionTurns.Outcome outcome,
+                List<TurnLoop.Message> delta) {
+        store.database().write(connection -> {
+            String next = BoardSessions.OUTCOME_UNKNOWN.equals(outcome.state()) ? BoardSessions.OUTCOME_UNKNOWN
+                : BoardSessions.READY;
+            BoardSessions.finish(connection, project, sessionId, lease, command, next);
+            try (var claim = connection.prepareStatement("""
+                UPDATE session_turns SET state = ?
+                WHERE project_id = ? AND session_id = ? AND command_id = ?
+                    AND worker = ? AND state = 'running' AND board_lease = ?
                 """)) {
-                claim.setString(1,outcome.state());
-                claim.setString(2,project);
-                claim.setString(3,sessionId);
-                claim.setString(4,command);
-                claim.setString(5,WORKER);
-                if (claim.executeUpdate() != 1) throw KernelProblem.conflict("turn_lease_lost","Worker lost turn");
+                claim.setString(1, outcome.state());
+                claim.setString(2, project);
+                claim.setString(3, sessionId);
+                claim.setString(4, command);
+                claim.setString(5, WORKER);
+                claim.setString(6, lease);
+                if (claim.executeUpdate() != 1) {
+                    throw KernelProblem.conflict("turn_lease_lost", "Worker lost turn");
+                }
             }
-            String id = append(c,project,sessionId,"assistant",outcome.text() == null ? outcome.state() : outcome.text());
-            execute(c,"""
-                UPDATE session_turns SET state=?,response=?,message_id=?,native_messages=?
-                WHERE project_id=? AND session_id=? AND command_id=?
-                """,outcome.state(),JSON.writeValueAsString(outcome),id,JSON.writeValueAsString(delta),
-                project,sessionId,command);
-            appendEvent(c,project,"session.turn_finished",JSON.createObjectNode().put("sessionId",sessionId)
-                    .put("commandId",command).set("outcome",JSON.valueToTree(outcome)));
+            String text = outcome.text() == null ? outcome.state() : outcome.text();
+            var message = insertMessage(connection, project, sessionId, "assistant", text);
+            execute(connection, """
+                UPDATE session_turns SET response = ?, message_id = ?, native_messages = ?
+                WHERE project_id = ? AND session_id = ? AND command_id = ?
+                """, JSON.writeValueAsString(outcome), message.id(), JSON.writeValueAsString(delta),
+                project, sessionId, command);
+            appendEvent(connection, project, "session.turn_finished", JSON.createObjectNode().put("sessionId", sessionId)
+                .put("commandId", command).set("outcome", JSON.valueToTree(outcome)));
             return null;
         });
     }
 
-    List<TurnLoop.Message> history(String project,String sessionId) {
-        initialize();
-        return store.database().read(c -> history(c,project,sessionId));
+    KernelModels.Graph graphUnderLease(String project, String sessionId, String command, String lease) {
+        return store.database().read(connection -> {
+            BoardSessions.active(connection, project, sessionId, lease, command);
+            var active = one(connection, """
+                SELECT 1 FROM session_turns
+                WHERE project_id = ? AND session_id = ? AND command_id = ? AND worker = ?
+                    AND state = 'running' AND board_lease = ?
+                """, row -> row.getInt(1), project, sessionId, command, WORKER, lease);
+            if (active == null) {
+                throw KernelProblem.conflict("turn_lease_lost", "Worker lost turn");
+            }
+            return KernelStore.graph(connection, project);
+        });
     }
 
-    private static List<TurnLoop.Message> history(Connection c,String project,String sessionId) throws SQLException {
-            session(c,project,sessionId);
-            var history = new ArrayList<TurnLoop.Message>();
-            for (var batch : list(c,"""
-                SELECT m.content,t.native_messages FROM messages m LEFT JOIN session_turns t
-                ON t.project_id=m.project_id AND t.session_id=m.session_id AND t.message_id=json_extract(m.content,'$.id')
-                WHERE m.project_id=? AND m.session_id=? ORDER BY m.sequence
-                """, row -> {
-                    if (row.getString(2) != null) return JSON.readValue(row.getString(2),
-                        new TypeReference<List<TurnLoop.Message>>(){});
-                    var message = JSON.readValue(row.getString(1),KernelModels.Message.class);
-                    return List.of("user".equals(message.role()) ? TurnLoop.Message.user(message.text())
-                            : TurnLoop.Message.assistant(message.text(),List.of(),null));
-                },project,sessionId)) history.addAll(batch);
-            return List.copyOf(history);
+    List<TurnLoop.Message> history(String project, String sessionId) {
+        initialize();
+        return store.database().read(connection -> history(connection, project, sessionId));
     }
+
+    private static List<TurnLoop.Message> history(Connection connection, String project, String sessionId)
+        throws SQLException {
+        session(connection, project, sessionId);
+        var history = new ArrayList<TurnLoop.Message>();
+        for (var batch : list(connection, """
+            SELECT m.content, t.native_messages FROM messages m LEFT JOIN session_turns t
+            ON t.project_id = m.project_id AND t.session_id = m.session_id AND t.message_id = json_extract(m.content, '$.id')
+            WHERE m.project_id = ? AND m.session_id = ? ORDER BY m.sequence
+            """, row -> {
+                if (row.getString(2) != null) {
+                    return JSON.readValue(row.getString(2), new TypeReference<List<TurnLoop.Message>>() {});
+                }
+                var message = JSON.readValue(row.getString(1), KernelModels.Message.class);
+                return List.of("user".equals(message.role()) ? TurnLoop.Message.user(message.text())
+                    : TurnLoop.Message.assistant(message.text(), List.of(), null));
+            }, project, sessionId)) {
+            history.addAll(batch);
+        }
+        return List.copyOf(history);
+    }
+
+    private record Stranded(String projectId, String sessionId, String commandId, String leaseId) {}
+    private record SessionKey(String projectId, String sessionId) {}
 }

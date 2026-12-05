@@ -3,7 +3,6 @@ package dev.graphharness.kernel;
 import static dev.graphharness.kernel.BoardSessions.COMPLETED;
 import static dev.graphharness.kernel.BoardSessions.OUTCOME_UNKNOWN;
 import static dev.graphharness.kernel.BoardSessions.READY;
-import static dev.graphharness.kernel.BoardSessions.RUNNING;
 import static dev.graphharness.kernel.BoardSessions.WAITING;
 import static dev.graphharness.kernel.KernelDatabase.execute;
 import static dev.graphharness.kernel.KernelDatabase.list;
@@ -191,17 +190,7 @@ final class KernelBoard {
     WorkSession beginTurn(String projectId, String sessionId, String commandId) {
         initialize();
         return store.command(projectId, commandId, "begin_board_turn", sessionId, WorkSession.class,
-            (connection, project) -> {
-                var current = session(connection, projectId, sessionId);
-                GraphPermissions.agent(graph(connection, projectId), current.agentId());
-                if (BoardSessions.modelBusy(connection, projectId, current.agentId())) {
-                    throw KernelProblem.conflict("agent_model_busy", "Agent model slot is occupied");
-                }
-                if (!sessionId.equals(BoardSessions.nextReady(connection, projectId, current.agentId()))) {
-                    throw KernelProblem.conflict("session_not_ready", "Session is not next in the ready queue");
-                }
-                return BoardSessions.set(connection, projectId, sessionId, RUNNING);
-            });
+            (connection, project) -> BoardSessions.begin(connection, projectId, sessionId));
     }
 
     WorkSession finishTurn(String projectId, String sessionId, String commandId, String leaseId, String next) {
@@ -212,14 +201,7 @@ final class KernelBoard {
                 if (next == null || !BoardSessions.TURN_RESULTS.contains(next)) {
                     throw KernelProblem.invalid("Unknown session state");
                 }
-                var current = BoardSessions.state(connection, projectId, sessionId);
-                if (!RUNNING.equals(current.status()) || !leaseId.equals(current.leaseId())) {
-                    throw KernelProblem.conflict("stale_turn_lease", "Turn lease is no longer active");
-                }
-                String prepared = GraphQuestions.consumeDeferred(connection, projectId, sessionId);
-                String resolved = prepared == null ? next : prepared;
-                boolean terminal = current.closeAfterTurn() || COMPLETED.equals(next);
-                return BoardSessions.set(connection, projectId, sessionId, terminal ? COMPLETED : resolved);
+                return BoardSessions.finish(connection, projectId, sessionId, leaseId, null, next);
             });
     }
 

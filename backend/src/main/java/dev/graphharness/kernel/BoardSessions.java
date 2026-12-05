@@ -1,12 +1,16 @@
 package dev.graphharness.kernel;
 
 import static dev.graphharness.kernel.KernelDatabase.execute;
+import static dev.graphharness.kernel.KernelDatabase.hasColumn;
 import static dev.graphharness.kernel.KernelDatabase.list;
 import static dev.graphharness.kernel.KernelDatabase.one;
 import static dev.graphharness.kernel.KernelStore.appendEvent;
+import static dev.graphharness.kernel.KernelStore.graph;
+import static dev.graphharness.kernel.KernelStore.session;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -31,11 +35,15 @@ final class BoardSessions {
                 status TEXT NOT NULL CHECK (status IN ('ready', 'running', 'waiting', 'completed', 'outcome_unknown')),
                 worker TEXT,
                 lease_id TEXT,
+                turn_command_id TEXT,
                 close_after_turn INTEGER NOT NULL DEFAULT 0 CHECK (close_after_turn IN (0, 1)),
                 UNIQUE (project_id, session_id),
                 FOREIGN KEY (project_id, session_id) REFERENCES sessions(project_id, id)
             )
             """);
+        if (!hasColumn(connection, "board_sessions", "turn_command_id")) {
+            execute(connection, "ALTER TABLE board_sessions ADD COLUMN turn_command_id TEXT");
+        }
         execute(connection, """
             CREATE INDEX IF NOT EXISTS queue_session ON board_sessions(project_id, agent_id, status, sequence)
             """);
@@ -77,8 +85,8 @@ final class BoardSessions {
 
     static State state(Connection connection, String projectId, String sessionId) throws SQLException {
         var current = one(connection, """
-            SELECT status, lease_id, close_after_turn FROM board_sessions WHERE project_id = ? AND session_id = ?
-            """, row -> new State(row.getString(1), row.getString(2), row.getBoolean(3)), projectId, sessionId);
+            SELECT status, lease_id, close_after_turn, turn_command_id FROM board_sessions WHERE project_id = ? AND session_id = ?
+            """, row -> new State(row.getString(1), row.getString(2), row.getBoolean(3), row.getString(4)), projectId, sessionId);
         if (current == null) {
             throw KernelProblem.missing("Session");
         }
@@ -95,13 +103,65 @@ final class BoardSessions {
                 """, projectId, sessionId);
         }
         execute(connection, """
-            UPDATE board_sessions SET status = ?, worker = ?, lease_id = ?,
+            UPDATE board_sessions SET status = ?, worker = ?, lease_id = ?, turn_command_id = NULL,
                 close_after_turn = CASE WHEN ? = 'outcome_unknown' THEN close_after_turn ELSE 0 END
             WHERE project_id = ? AND session_id = ?
             """, status, RUNNING.equals(status) ? WORKER : null, lease, status, projectId, sessionId);
         var saved = new KernelBoard.WorkSession(sessionId, status, lease);
         appendEvent(connection, projectId, "session.state_changed", new KernelBoard.WorkSession(sessionId, status, null));
         return saved;
+    }
+
+    static KernelBoard.WorkSession begin(Connection connection, String projectId, String sessionId)
+        throws SQLException {
+        var current = state(connection, projectId, sessionId);
+        if (OUTCOME_UNKNOWN.equals(current.status())) {
+            throw KernelProblem.conflict("turn_outcome_unknown", "Previous turn outcome must be reconciled before resuming");
+        }
+        var session = session(connection, projectId, sessionId);
+        GraphPermissions.agent(graph(connection, projectId), session.agentId());
+        if (modelBusy(connection, projectId, session.agentId())) {
+            throw KernelProblem.conflict("agent_model_busy", "Agent model slot is occupied");
+        }
+        if (!sessionId.equals(nextReady(connection, projectId, session.agentId()))) {
+            throw KernelProblem.conflict("session_not_ready", "Session is not next in the ready queue");
+        }
+        return set(connection, projectId, sessionId, RUNNING);
+    }
+
+    static String attachTurn(Connection connection, String projectId, String sessionId, String lease, String command)
+        throws SQLException {
+        String activeLease = lease == null ? begin(connection, projectId, sessionId).leaseId() : lease;
+        var current = active(connection, projectId, sessionId, activeLease, null);
+        var session = session(connection, projectId, sessionId);
+        GraphPermissions.agent(graph(connection, projectId), session.agentId());
+        execute(connection, "UPDATE board_sessions SET turn_command_id = ? WHERE project_id = ? AND session_id = ?",
+            command, projectId, sessionId);
+        return current.leaseId();
+    }
+
+    static KernelBoard.WorkSession finish(Connection connection, String projectId, String sessionId,
+                                          String lease, String command, String next) throws SQLException {
+        var current = active(connection, projectId, sessionId, lease, command);
+        if (OUTCOME_UNKNOWN.equals(next)) {
+            return set(connection, projectId, sessionId, OUTCOME_UNKNOWN);
+        }
+        String prepared = GraphQuestions.consumeDeferred(connection, projectId, sessionId);
+        String resolved = prepared == null ? next : prepared;
+        boolean terminal = current.closeAfterTurn() || COMPLETED.equals(next);
+        return set(connection, projectId, sessionId, terminal ? COMPLETED : resolved);
+    }
+
+    static State active(Connection connection, String projectId, String sessionId, String lease, String command)
+        throws SQLException {
+        var current = state(connection, projectId, sessionId);
+        if (!RUNNING.equals(current.status()) || lease == null || !lease.equals(current.leaseId())) {
+            throw KernelProblem.conflict("stale_turn_lease", "Turn lease is no longer active");
+        }
+        if (!Objects.equals(current.turnCommandId(), command)) {
+            throw KernelProblem.conflict("turn_lease_owned", "The active lease belongs to another turn");
+        }
+        return current;
     }
 
     static void close(Connection connection, String projectId, String sessionId) throws SQLException {
@@ -115,5 +175,5 @@ final class BoardSessions {
         }
     }
 
-    record State(String status, String leaseId, boolean closeAfterTurn) {}
+    record State(String status, String leaseId, boolean closeAfterTurn, String turnCommandId) {}
 }

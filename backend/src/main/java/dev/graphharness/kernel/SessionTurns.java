@@ -13,7 +13,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 final class SessionTurns {
-    record Input(String commandId,String text) {}
+    record Input(String commandId, String text, String leaseId) {
+        Input(String commandId, String text) {
+            this(commandId, text, null);
+        }
+    }
     record Outcome(String state,String text,List<Trace> trace) {}
     private record Key(String project,String session,String command) {}
     private final KernelStore store;
@@ -50,7 +54,7 @@ final class SessionTurns {
                 outcome = new Outcome("unsupported_route",null,List.of());
             } else {
                 String runId = session.runId() == null ? UUID.randomUUID().toString() : session.runId();
-                var scope = new Scope(project,runId,session.agentId(),sessionId,null);
+                var scope = new Scope(project,runId,session.agentId(),sessionId,reservation.taskId());
                 var history = new ArrayList<Message>();
                 var run = session.runId() == null ? null : store.getRun(project,runId);
                 String goal = run == null ? input.text() : run.goal();
@@ -61,12 +65,12 @@ final class SessionTurns {
                 history.addAll(reservation.history());
                 var chosenRoute = json.treeToValue(route,Route.class);
                 var loop = new TurnLoop(request -> {
-                    checkRoute(scope,chosenRoute,"not_sent");
+                    checkRoute(scope, chosenRoute, key, reservation.leaseId(), "not_sent");
                     var reply = gateway.complete(request);
-                    checkRoute(scope,chosenRoute,"sent");
+                    checkRoute(scope, chosenRoute, key, reservation.leaseId(), "sent");
                     return reply;
                 });
-                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal,chosenRoute),
+                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation.leaseId()),
                         trace::add,cancelled::get,Instant.now().plusSeconds(90),8,1024);
                 delta = result.messages().subList(history.size(),result.messages().size());
                 outcome = new Outcome(result.state(),"completed".equals(result.state()) ? delta.getLast().text() : null,
@@ -77,7 +81,7 @@ final class SessionTurns {
         } finally {
             active.remove(key,cancelled);
         }
-        journal.finish(project,sessionId,input.commandId(),outcome,delta);
+        journal.finish(project,sessionId,input.commandId(),reservation.leaseId(),outcome,delta);
         return outcome;
     }
 
@@ -90,12 +94,14 @@ final class SessionTurns {
 
     List<Message> history(String project,String session) { return journal.history(project,session); }
 
-    private void checkRoute(Scope scope,Route expected,String dispatch) {
-        var agent = findAgent(store.snapshot(scope.projectId()).graph(),scope.agentId());
+    private KernelModels.Graph checkRoute(Scope scope, Route expected, Key key, String lease, String dispatch) {
+        var graph = journal.graphUnderLease(key.project(), key.session(), key.command(), lease);
+        var agent = findAgent(graph, scope.agentId());
         var current = agent == null ? null : agent.get("route");
-        if (current == null || !expected.equals(json.treeToValue(current,Route.class))) {
-            throw new GatewayFailure("permission_denied",dispatch,Telemetry.unknown());
+        if (current == null || !expected.equals(json.treeToValue(current, Route.class))) {
+            throw new GatewayFailure("permission_denied", dispatch, Telemetry.unknown());
         }
+        return graph;
     }
 
     private static JsonNode findAgent(KernelModels.Graph graph,String agentId) {
@@ -111,7 +117,15 @@ final class SessionTurns {
     private final class GraphTools implements Tools {
         private final String goal;
         private final Route route;
-        GraphTools(String goal,Route route) { this.goal = goal; this.route = route; }
+        private final Key key;
+        private final String lease;
+
+        GraphTools(String goal, Route route, Key key, String lease) {
+            this.goal = goal;
+            this.route = route;
+            this.key = key;
+            this.lease = lease;
+        }
 
         public List<Tool> allowed(Scope scope) {
             return allowed(store.snapshot(scope.projectId()).graph(),scope.agentId());
@@ -123,8 +137,7 @@ final class SessionTurns {
             return GRAPH_TOOLS.stream().filter(t -> names.contains(t.name())).toList();
         }
         public String executeAuthorized(Scope scope,Call call) {
-            checkRoute(scope,route,"sent");
-            var graph = store.snapshot(scope.projectId()).graph();
+            var graph = checkRoute(scope, route, key, lease, "sent");
             if (allowed(graph,scope.agentId()).stream().noneMatch(t -> t.name().equals(call.name()))) {
                 throw new SecurityException();
             }

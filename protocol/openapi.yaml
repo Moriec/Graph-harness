@@ -813,6 +813,28 @@ paths:
                 $ref: '#/components/schemas/KernelTransfer'
         default:
           $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/turns:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelSessionId'
+    post:
+      operationId: executeKernelSessionTurn
+      summary: Execute a model turn using the project scheduler slot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelSessionTurnInput'
+      responses:
+        '200':
+          description: The turn state and any text, or the saved result of an identical command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelSessionTurnResult'
+        default:
+          $ref: '#/components/responses/KernelProblem'
 components:
   securitySchemes:
     localToken:
@@ -899,6 +921,26 @@ components:
               code: { type: string }
               message: { type: string }
   schemas:
+    KernelSessionTurnInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [text]
+          properties:
+            text: { type: string, minLength: 1, maxLength: 32000 }
+            leaseId:
+              type: [string, 'null']
+              format: uuid
+              description: Optional lease previously issued to this session by work/begin.
+    KernelSessionTurnResult:
+      type: object
+      required: [state, text, trace]
+      properties:
+        state: { type: string }
+        text: { type: [string, 'null'] }
+        trace:
+          type: array
+          items: { type: object }
     KernelPeers:
       type: object
       required: [graphRevision, peers]
