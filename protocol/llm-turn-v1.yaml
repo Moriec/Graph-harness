@@ -1,0 +1,207 @@
+openapi: 3.1.0
+info:
+  title: Graph Harness — kernel-to-gateway turn
+  version: 1.0.0-proposal
+security:
+  - localToken: []
+paths:
+  /api/v1/llm/turns:
+    post:
+      operationId: completeTurn
+      summary: Complete one model call with a kernel-prepared conversation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnRequest' }
+      responses:
+        '200':
+          description: A complete assistant message, including any requested tools
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnReply' }
+        '401':
+          description: Missing or invalid local launch token (empty body)
+        '400': { $ref: '#/components/responses/TurnFailure' }
+        '403': { $ref: '#/components/responses/TurnFailure' }
+        '409': { $ref: '#/components/responses/TurnFailure' }
+        '422': { $ref: '#/components/responses/TurnFailure' }
+        '429': { $ref: '#/components/responses/TurnFailure' }
+        '502': { $ref: '#/components/responses/TurnFailure' }
+        '503': { $ref: '#/components/responses/TurnFailure' }
+        '504': { $ref: '#/components/responses/TurnFailure' }
+components:
+  responses:
+    TurnFailure:
+      description: Normalized gateway error, including known usage on failure
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TurnError' }
+  securitySchemes:
+    localToken: { type: http, scheme: bearer }
+  schemas:
+    Id: { type: string, minLength: 1 }
+    TokenCount: { type: [integer, 'null'], minimum: 0 }
+    BudgetPolicy:
+      description: Trusted policy registered in the local budget registry before calling completeTurn
+      type: object
+      additionalProperties: false
+      required: [projectId, runId, expectedVersion, tokenLimit, moneyLimit]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        runId: { type: [string, 'null'], minLength: 1, description: Null selects the whole project }
+        expectedVersion: { type: integer, minimum: 0, description: Zero for first registration }
+        tokenLimit: { type: [integer, 'null'], minimum: 0 }
+        moneyLimit:
+          oneOf:
+            - { type: 'null' }
+            - type: object
+              additionalProperties: false
+              required: [currency, amountMicros]
+              properties:
+                currency: { type: string, pattern: '^[A-Z]{3}$' }
+                amountMicros: { type: integer, minimum: 0 }
+    Scope:
+      type: object
+      additionalProperties: false
+      required: [projectId, runId, agentId, sessionId]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        runId: { $ref: '#/components/schemas/Id' }
+        agentId: { $ref: '#/components/schemas/Id' }
+        sessionId: { $ref: '#/components/schemas/Id' }
+        taskId: { $ref: '#/components/schemas/Id' }
+    Route:
+      type: object
+      additionalProperties: false
+      required: [connectionId, model]
+      properties:
+        connectionId: { $ref: '#/components/schemas/Id' }
+        model: { $ref: '#/components/schemas/Id' }
+        effort: { type: string, minLength: 1, description: Requested effort supported by this route }
+    ToolName: { type: string, pattern: '^[a-zA-Z_][a-zA-Z0-9_]{0,63}$' }
+    Tool:
+      type: object
+      additionalProperties: false
+      required: [name, description, inputSchema]
+      properties:
+        name: { $ref: '#/components/schemas/ToolName' }
+        description: { type: string }
+        inputSchema:
+          type: object
+          description: Self-contained JSON Schema 2020-12 for an arguments object
+          required: [type]
+          properties: { type: { const: object } }
+    ToolCall:
+      type: object
+      additionalProperties: false
+      required: [callId, name, arguments]
+      properties:
+        callId: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/ToolName' }
+        arguments: { type: object }
+    Assistant:
+      type: object
+      additionalProperties: false
+      required: [role, text, toolCalls]
+      properties:
+        role: { const: assistant }
+        text: { type: string }
+        toolCalls:
+          type: array
+          items: { $ref: '#/components/schemas/ToolCall' }
+        continuationRef:
+          type: string
+          minLength: 1
+          description: Opaque local reference to adapter-specific items of this assistant message
+      anyOf:
+        - properties: { text: { minLength: 1 } }
+        - properties: { toolCalls: { minItems: 1 } }
+    Message:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [role, text]
+          properties:
+            role: { enum: [system, user] }
+            text: { type: string, minLength: 1 }
+        - { $ref: '#/components/schemas/Assistant' }
+        - type: object
+          additionalProperties: false
+          required: [role, callId, status, content]
+          properties:
+            role: { const: tool }
+            callId: { $ref: '#/components/schemas/Id' }
+            status: { enum: [ok, error] }
+            content: { type: string, description: Filtered text or serialized JSON }
+    TurnRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, scope, route, messages, tools, maxOutputTokens, deadline]
+      properties:
+        requestId: { type: string, format: uuid }
+        scope: { $ref: '#/components/schemas/Scope' }
+        route: { $ref: '#/components/schemas/Route' }
+        messages:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Message' }
+        tools:
+          type: array
+          items: { $ref: '#/components/schemas/Tool' }
+        maxOutputTokens: { type: integer, minimum: 1 }
+        deadline: { type: string, format: date-time }
+    Usage:
+      type: object
+      additionalProperties: false
+      required: [inputTokens, cachedInputTokens, outputTokens]
+      properties:
+        inputTokens: { $ref: '#/components/schemas/TokenCount' }
+        cachedInputTokens: { $ref: '#/components/schemas/TokenCount' }
+        outputTokens: { $ref: '#/components/schemas/TokenCount' }
+    QuotaSnapshot:
+      type: object
+      additionalProperties: false
+      required: [scope, window, unit, remaining, observedAt]
+      properties:
+        scope: { type: string, minLength: 1, description: Provider quota bucket as reported for this connection }
+        window: { type: string, minLength: 1, description: Provider window identifier or duration }
+        unit: { enum: [requests, tokens, percent, credits] }
+        remaining: { type: number, minimum: 0 }
+        observedAt: { type: string, format: date-time }
+        resetsAt: { type: string, format: date-time }
+    Telemetry:
+      type: object
+      additionalProperties: false
+      required: [model, usage, quotas]
+      properties:
+        model: { type: [string, 'null'], minLength: 1, description: Actual model identifier when reported }
+        providerRequestId: { $ref: '#/components/schemas/Id' }
+        usage: { $ref: '#/components/schemas/Usage' }
+        quotas:
+          type: array
+          items: { $ref: '#/components/schemas/QuotaSnapshot' }
+    TurnReply:
+      type: object
+      additionalProperties: false
+      required: [requestId, message, telemetry]
+      properties:
+        requestId: { type: string, format: uuid }
+        message: { $ref: '#/components/schemas/Assistant' }
+        telemetry: { $ref: '#/components/schemas/Telemetry' }
+    TurnError:
+      type: object
+      additionalProperties: false
+      required: [requestId, code, message, dispatch, telemetry]
+      properties:
+        requestId: { type: [string, 'null'], format: uuid }
+        code:
+          enum: [invalid_request, unsupported_route, context_too_large, budget_exhausted,
+                 budget_policy_missing, budget_unverifiable,
+                 gateway_busy, rate_limited, auth_required, request_in_progress, id_conflict,
+                 cancelled, deadline_exceeded, upstream_unavailable, invalid_response,
+                 output_limit, continuation_unavailable, outcome_unknown, model_refusal]
+        message: { type: string, minLength: 1, description: Safe diagnostic for the operator }
+        dispatch: { enum: [not_sent, sent, unknown] }
+        retryAfterMs: { type: integer, minimum: 0 }
+        telemetry: { $ref: '#/components/schemas/Telemetry' }
