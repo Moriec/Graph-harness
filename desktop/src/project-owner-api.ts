@@ -55,3 +55,21 @@ export interface MemorySource {
   sessionId: string;
   message: { id: string; role: string; text: string };
 }
+
+export interface CalendarProposal {
+  id: string;
+  summary: string;
+  startsAt: string;
+  endsAt: string;
+  zone: string;
+  expiresAt: string;
+  state: 'waiting_for_owner';
+}
+
+export interface OwnerCalendarEvent {
+  id: string;
+  summary: string;
+  start: string;
+  end: string;
+  zone: string | null;
+}

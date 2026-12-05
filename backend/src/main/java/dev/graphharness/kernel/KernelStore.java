@@ -82,6 +82,7 @@ public final class KernelStore {
             var session = new Session(id(), null, agentId);
             var project = new Project(id(), PERSONAL, null, session.id());
             var agent = JSON.createObjectNode().put("id", agentId).put("name", "Assistant");
+            agent.putArray("permissions").add(PersonalTools.SCHEDULE);
             insertProject(connection, project, new Graph(1, agentId, List.of(agent), List.of()));
             insertSession(connection, project.id(), session);
             return project;

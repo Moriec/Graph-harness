@@ -86,15 +86,16 @@ final class OwnerCalendar {
     }
 
     CalendarEvent create(EventInput request) {
+        return create(request, () -> {});
+    }
+
+    CalendarEvent create(EventInput request, Runnable beforeWrite) {
         if (!Boolean.TRUE.equals(request.confirmed())) {
             throw KernelProblem.conflict("calendar_confirmation_required", "Confirm the exact calendar event before creating it");
         }
-        requireText(request.commandId(), "Calendar command ID is required");
-        requireText(request.summary(), "Calendar event title is required");
-        if (request.commandId().length() > 200 || request.summary().length() > 500) {
-            throw KernelProblem.invalid("Calendar command ID or title is too long");
-        }
-        var interval = window(request.startsAt(), request.endsAt(), request.zone());
+        var validated = validateEvent(request);
+        var interval = new Window(Instant.parse(validated.startsAt()), Instant.parse(validated.endsAt()),
+            ZoneId.of(validated.zone()));
         String id = digest("graph-harness-event\0" + calendarId + "\0" + request.commandId());
         String fingerprint = digest(JSON.writeValueAsString(List.of(request.summary(),
             interval.start().toString(), interval.end().toString(), interval.zone().getId())));
@@ -114,6 +115,7 @@ final class OwnerCalendar {
             "start", calendarDate(interval.start(), interval.zone()),
             "end", calendarDate(interval.end(), interval.zone()),
             "extendedProperties", Map.of("private", Map.of("harnessFingerprint", fingerprint))));
+        beforeWrite.run();
         var response = get("POST", path + "?sendUpdates=none", body);
         if (response.status() == 409) {
             var concurrent = find(path, id, fingerprint);
@@ -124,6 +126,22 @@ final class OwnerCalendar {
         }
         requireSuccess(response);
         return verify(response.body(), fingerprint);
+    }
+
+    static EventInput validateEvent(EventInput request) {
+        requireText(request.commandId(), "Calendar command ID is required");
+        requireText(request.summary(), "Calendar event title is required");
+        if (request.commandId().length() > 200 || request.summary().length() > 500) {
+            throw KernelProblem.invalid("Calendar command ID or title is too long");
+        }
+        var interval = window(request.startsAt(), request.endsAt(), request.zone());
+        return new EventInput(request.commandId(), request.summary(), interval.start().toString(),
+            interval.end().toString(), interval.zone().getId(), request.confirmed());
+    }
+
+    String configuredTarget() {
+        requireConfigured();
+        return digest(calendarId);
     }
 
     private CalendarEvent find(String path, String id, String fingerprint) {
@@ -177,7 +195,7 @@ final class OwnerCalendar {
 
     private void requireConfigured() {
         if (calendarId.isBlank()) {
-            throw new KernelProblem(HttpStatus.SERVICE_UNAVAILABLE, "calendar_not_configured", "Google Calendar is not configured");
+            throw new KernelProblem(HttpStatus.SERVICE_UNAVAILABLE, "calendar_not_configured", "Личный Google Calendar не настроен для службы.");
         }
     }
 
@@ -229,7 +247,7 @@ final class OwnerCalendar {
     }
 
     static KernelProblem unavailable() {
-        return new KernelProblem(HttpStatus.SERVICE_UNAVAILABLE, "calendar_unavailable", "Google Calendar is unavailable");
+        return new KernelProblem(HttpStatus.SERVICE_UNAVAILABLE, "calendar_unavailable", "Личный Google Calendar недоступен. Проверьте подключение службы.");
     }
 
     record WindowInput(String from, String until, String zone) {}

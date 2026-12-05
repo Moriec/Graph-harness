@@ -56,6 +56,13 @@ function persistViewport(projectId: string, value: Viewport) {
   }
 }
 
+const personalPermissions = [
+  { id: 'personal_schedule', label: 'Читать внешнее расписание' },
+  { id: 'personal_calendar_read', label: 'Читать личный календарь и передавать сведения модели' },
+  { id: 'personal_calendar_propose', label: 'Предлагать события для подтверждения' },
+  { id: 'personal_reminders', label: 'Ставить и отменять напоминания в Telegram' },
+] as const;
+
 export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, visible, activity, boardError, onGraph, onSession, onTask }: ProjectGraphProps) {
   const { graph, layout } = snapshot;
   const [selected, setSelected] = useState<string | null>(graph.entryAgentId);
@@ -194,8 +201,10 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
     }
     const instructions = String(form.get('instructions') ?? '');
     const selectedTools = form.getAll('permissions').map(String);
+    const shownTools = ['read_goal', 'list_peers'];
+    if (snapshot.project.kind === 'personal') shownTools.push(...personalPermissions.map(({ id }) => id));
     const permissions = [...new Set([...(existing?.permissions ?? []).filter((id) =>
-      id !== 'read_goal' && id !== 'list_peers'), ...selectedTools])];
+      !shownTools.includes(id)), ...selectedTools])];
     const updated = { ...existing, id: existing?.id ?? crypto.randomUUID(), name, instructions, permissions,
       route: connectionId && model ? { ...existing?.route, connectionId, model } : undefined,
     };
@@ -293,7 +302,9 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
         <SessionInspector key={agent.id} agent={agent} snapshot={snapshot} tasks={tasks} activity={activity} project={project}
           boardError={boardError} ready={ready && visible} onSession={onSession} onTask={onTask} />
         <details className="node-settings"><summary>Настройки вершины</summary>
-        <AgentForm key={agent.id} agent={agent} isEntry={graph.entryAgentId === agent.id} editable={editable} onSave={saveAgent} />
+        <AgentForm key={snapshot.project.kind === 'personal' ? agent.id + ':' + graph.revision : agent.id}
+          agent={agent} isEntry={graph.entryAgentId === agent.id}
+          personal={snapshot.project.kind === 'personal'} editable={editable} onSave={saveAgent} />
         {graph.links.some((link) => link.fromAgentId === agent.id || link.toAgentId === agent.id) && <h4>Связи</h4>}
         <ul>{graph.links.map((link, index) => {
           if (link.fromAgentId !== agent.id && link.toAgentId !== agent.id) return null;
@@ -314,8 +325,8 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
   </section>;
 }
 
-function AgentForm({ agent, isEntry, editable, onSave, onClose }: {
-  agent?: GraphAgent; isEntry?: boolean; editable: boolean;
+function AgentForm({ agent, isEntry, personal, editable, onSave, onClose }: {
+  agent?: GraphAgent; isEntry?: boolean; personal?: boolean; editable: boolean;
   onSave: (event: FormEvent<HTMLFormElement>, agent?: GraphAgent) => void; onClose?: () => void;
 }) {
   return <form className={agent ? 'graph-form' : 'surface graph-form'} onSubmit={(event) => onSave(event, agent)}>
@@ -327,6 +338,9 @@ function AgentForm({ agent, isEntry, editable, onSave, onClose }: {
       defaultChecked={agent?.permissions?.includes('read_goal')} /> Читать цель</label>
     <label className="checkbox"><input type="checkbox" name="permissions" value="list_peers"
       defaultChecked={agent?.permissions?.includes('list_peers')} /> Читать соседей</label>
+    {personal && personalPermissions.map(({ id, label }) => <label key={id} className="checkbox">
+      <input type="checkbox" name="permissions" value={id} defaultChecked={agent?.permissions?.includes(id)} /> {label}
+    </label>)}
     <label className="checkbox"><input type="checkbox" name="entry" defaultChecked={isEntry} disabled={isEntry} /> Входная вершина</label>
     <div className="project-toolbar">
       <button className="primary" type="submit" disabled={!editable}>{agent ? 'Сохранить' : 'Добавить вершину'}</button>

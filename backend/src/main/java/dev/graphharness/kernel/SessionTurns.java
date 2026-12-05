@@ -74,6 +74,7 @@ final class SessionTurns {
         if (reservation.prior() != null) return reservation.prior();
         var key = new Key(project,sessionId,input.commandId());
         var cancelled = new AtomicBoolean();
+        var privateCalendar = new AtomicBoolean();
         active.put(key,cancelled);
         Outcome outcome;
         var trace = new ArrayList<Trace>();
@@ -102,10 +103,18 @@ final class SessionTurns {
                 if (!system.isBlank()) history.add(new Message("system",system,null,null,null,null,null));
                 if (run != null) history.add(new Message("system","Goal: " + run.goal() + "\nCriteria: "
                         + String.join("\n",run.criteria()),null,null,null,null,null));
-                history.addAll(reservation.history());
+                int systemMessages = history.size();
+                var recorded = reservation.history();
+                history.addAll(recorded.all());
+                boolean personal = PersonalTools.isPersonalSession(snapshot.project(), sessionId);
                 var loop = new TurnLoop(request -> {
-                    var context = window.fit(request);
-                    if (context.request() != request) {
+                    var candidate = request;
+                    if (personal) {
+                        var graph = checkRoute(scope,chosenRoute,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
+                        candidate = forPersonalRoute(request, graph, recorded, systemMessages, privateCalendar);
+                    }
+                    var context = window.fit(candidate);
+                    if (context.request() != candidate) {
                         store.database().write(c -> {
                             KernelStore.appendEvent(c,project,"session.context_compacted",Map.of(
                                 "sessionId",sessionId,"requestId",request.requestId(),"originalMessages",request.messages().size(),
@@ -113,10 +122,16 @@ final class SessionTurns {
                             return null;
                         });
                     }
-                    checkRoute(scope,chosenRoute,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
+                    var beforeSend = checkRoute(scope,chosenRoute,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
+                    if (privateCalendar.get() && !calendarAllowed(beforeSend, scope.agentId())) {
+                        throw new GatewayFailure("permission_denied", "not_sent", Telemetry.unknown());
+                    }
                     var reply = gateway.complete(context.request());
-                    checkRoute(scope,chosenRoute,key,reservation.leaseId(),"sent", reply != null && reply.telemetry() != null
-                        ? reply.telemetry() : Telemetry.unknown());
+                    var telemetry = reply != null && reply.telemetry() != null ? reply.telemetry() : Telemetry.unknown();
+                    var latest = checkRoute(scope,chosenRoute,key,reservation.leaseId(),"sent", telemetry);
+                    if (privateCalendar.get() && !calendarAllowed(latest, scope.agentId())) {
+                        throw new GatewayFailure("permission_denied", "sent", telemetry);
+                    }
                     return reply;
                 });
                 var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation.leaseId()),
@@ -143,7 +158,7 @@ final class SessionTurns {
             }
             active.remove(key,cancelled);
         }
-        journal.finish(project,sessionId,input.commandId(),reservation.leaseId(),outcome,delta,observed,
+        journal.finish(project,sessionId,input.commandId(),reservation.leaseId(),outcome,delta,privateCalendar.get(),observed,
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         return outcome;
     }
@@ -173,6 +188,40 @@ final class SessionTurns {
             throw new GatewayFailure("permission_denied", dispatch, telemetry);
         }
         return graph;
+    }
+
+    private static Request forPersonalRoute(Request request, KernelModels.Graph graph, TurnJournal.History history,
+                                            int systemMessages, AtomicBoolean privateCalendar) {
+        var current = request.messages().subList(systemMessages + history.all().size(), request.messages().size());
+        boolean readThisTurn = current.stream().filter(message -> message.toolCalls() != null)
+            .flatMap(message -> message.toolCalls().stream())
+            .anyMatch(call -> List.of("calendar_events", "calendar_free_slot").contains(call.name()));
+        boolean granted = calendarAllowed(graph, request.scope().agentId());
+        if (!granted && (readThisTurn || privateCalendar.get())) {
+            privateCalendar.set(true);
+            throw new GatewayFailure("permission_denied", "not_sent", Telemetry.unknown());
+        }
+        if (granted && (history.hasPrivateCalendar() || readThisTurn)) {
+            privateCalendar.set(true);
+        }
+        var prior = granted ? history.all() : history.withoutCalendar();
+        if (prior.size() == history.all().size() && prior.stream().noneMatch(message -> message.continuationRef() != null)) {
+            return request;
+        }
+        var messages = new ArrayList<>(request.messages().subList(0, systemMessages));
+        // A personal turn has an ephemeral run scope. Only its own live refs are valid for that scope.
+        for (var message : prior) {
+            messages.add(message.continuationRef() == null ? message :
+                new Message(message.role(), message.text(), message.toolCalls(), null,
+                    message.callId(), message.status(), message.content()));
+        }
+        messages.addAll(current);
+        return new Request(request.requestId(), request.scope(), request.route(), List.copyOf(messages), request.tools(),
+            request.maxOutputTokens(), request.deadline());
+    }
+
+    private static boolean calendarAllowed(KernelModels.Graph graph, String agentId) {
+        return PersonalTools.hasGrant(findAgent(graph, agentId), PersonalTools.CALENDAR_READ);
     }
 
     private static JsonNode findAgent(KernelModels.Graph graph,String agentId) {

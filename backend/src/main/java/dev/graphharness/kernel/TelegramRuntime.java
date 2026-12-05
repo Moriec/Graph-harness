@@ -70,7 +70,8 @@ final class TelegramRuntime {
                 try {
                     for (var update : telegram.updates(channel.offset())) {
                         channel.receive(update, (project, command, text) -> {
-                            if (ScheduleLookup.handles(text)) {
+                            if ("/schedule".equalsIgnoreCase(text.strip())
+                                    || !useModel && ScheduleLookup.handles(text)) {
                                 return schedule.reply(project, command, text);
                             }
                             return useModel ? modelReply(port, project, command, text) : null;

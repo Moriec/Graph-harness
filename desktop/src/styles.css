@@ -447,6 +447,8 @@ main > .notice { margin-bottom: 12px; }
 .selected-task dl { display: grid; grid-template-columns: max-content auto; gap: 5px 12px; }
 .selected-task dd { margin: 0; overflow-wrap: anywhere; }
 .project-history[hidden] { display: none; }
+.calendar-proposal + .calendar-proposal { margin-block-start: 10px; }
+.calendar-proposal h4 { white-space: pre-wrap; overflow-wrap: anywhere; }
 .graph-agent small { display: block; color: var(--muted); font-weight: 400; }
 .acceptance-workspace { display: grid; gap: 10px; }
 .patch-diff { max-height: 260px; overflow: auto; font-family: var(--mono); white-space: pre; }

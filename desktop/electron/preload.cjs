@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('harness', {
   applyKernelPatch: (targetId, id, runId, body) => ipcRenderer.invoke('kernel:apply-patch', targetId, id, runId, body),
   executeKernelTurn: (targetId, id, sessionId, commandId, text) => ipcRenderer.invoke('kernel:execute-turn', targetId, id, sessionId, commandId, text),
   openKernelPersonal: (targetId) => ipcRenderer.invoke('kernel:personal', targetId),
+  getCalendarProposals: (targetId) => ipcRenderer.invoke('kernel:calendar-proposals', targetId),
+  confirmCalendarProposal: (targetId, id) => ipcRenderer.invoke('kernel:confirm-calendar-proposal', targetId, id),
   getSessionWork: (targetId, id, sessionId) => ipcRenderer.invoke('kernel:session-work', targetId, id, sessionId),
   getKernelBoard: (targetId, id) => ipcRenderer.invoke('kernel:board', targetId, id),
   saveKernelGraph: (targetId, id, graph) => ipcRenderer.invoke('kernel:save-graph', targetId, id, graph),

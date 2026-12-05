@@ -12,6 +12,7 @@ import type {
   ComparisonSide, KernelEvent, KernelGraph, KernelMessage, KernelProject, KernelSnapshot, KernelTask, ProjectApi,
 } from './project-api';
 import { ProjectAcceptance } from './project-acceptance';
+import { PersonalCalendarProposals } from './personal-calendar-proposals';
 import { ProjectBoard } from './project-board';
 import { emptyActivity, foldActivity } from './graph-activity';
 import { ProjectBudgets } from './project-budgets';
@@ -470,6 +471,8 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
             required maxLength={32000} /></label>
           <button type="submit" disabled={!ready || turnPending}>Отправить</button>
         </form>}
+        {project.kind === 'personal' && sessionId === project.personalSessionId && ready && page === 'history' &&
+          <PersonalCalendarProposals service={service} cursor={snapshot.cursor} turnRefresh={turnRefresh} />}
         {turnState && <p className="notice" role="status">{turnState}</p>}
         <details className="session-runs"><summary>Результат, расходы и события</summary>
         {selectedRun && <RunObservability key={`observability:${selectedRun}`} project={api} runId={selectedRun}

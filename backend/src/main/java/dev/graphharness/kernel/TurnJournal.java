@@ -38,7 +38,7 @@ final class TurnJournal {
                 CREATE TABLE IF NOT EXISTS session_turns (
                     project_id TEXT NOT NULL, session_id TEXT NOT NULL, agent_id TEXT NOT NULL, command_id TEXT NOT NULL,
                     prompt TEXT NOT NULL, worker TEXT NOT NULL, state TEXT NOT NULL, response TEXT,
-                    message_id TEXT, native_messages TEXT, board_lease TEXT,
+                    message_id TEXT, native_messages TEXT, board_lease TEXT, private_calendar_context INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY(project_id, command_id),
                     FOREIGN KEY(project_id, session_id) REFERENCES sessions(project_id, id)
                 )
@@ -55,6 +55,9 @@ final class TurnJournal {
             boolean legacy = !hasColumn(connection, "session_turns", "board_lease");
             if (legacy) {
                 execute(connection, "ALTER TABLE session_turns ADD COLUMN board_lease TEXT");
+            }
+            if (!hasColumn(connection, "session_turns", "private_calendar_context")) {
+                execute(connection, "ALTER TABLE session_turns ADD COLUMN private_calendar_context INTEGER NOT NULL DEFAULT 0");
             }
             // The board's partial unique index is the only slot constraint.
             execute(connection, "DROP INDEX IF EXISTS one_active_agent_turn");
@@ -99,7 +102,8 @@ final class TurnJournal {
         }
     }
 
-    record Reservation(SessionTurns.Outcome prior, List<TurnLoop.Message> history, String leaseId, String taskId) {}
+    record History(List<TurnLoop.Message> all, List<TurnLoop.Message> withoutCalendar, boolean hasPrivateCalendar) {}
+    record Reservation(SessionTurns.Outcome prior, History history, String leaseId, String taskId) {}
 
     Reservation begin(String project, String sessionId, SessionTurns.Input input) {
         initialize();
@@ -116,7 +120,7 @@ final class TurnJournal {
                         : JSON.readValue(response, SessionTurns.Outcome.class);
                 }, project, input.commandId());
             if (prior != null) {
-                return new Reservation(prior, List.of(), null, null);
+                return new Reservation(prior, null, null, null);
             }
 
             String lease = BoardSessions.attachTurn(connection, project, sessionId, input.leaseId(), input.commandId());
@@ -135,7 +139,7 @@ final class TurnJournal {
     }
 
     void finish(String project, String sessionId, String command, String lease, SessionTurns.Outcome outcome,
-                List<TurnLoop.Message> delta, TurnObservationStore.Correlation trace, long latencyMs) {
+                List<TurnLoop.Message> delta, boolean privateCalendar, TurnObservationStore.Correlation trace, long latencyMs) {
         store.database().write(connection -> {
             String next = BoardSessions.OUTCOME_UNKNOWN.equals(outcome.state()) ? BoardSessions.OUTCOME_UNKNOWN
                 : BoardSessions.READY;
@@ -158,10 +162,10 @@ final class TurnJournal {
             String text = outcome.text() == null ? outcome.state() : outcome.text();
             var message = insertMessage(connection, project, sessionId, "assistant", text);
             execute(connection, """
-                UPDATE session_turns SET response = ?, message_id = ?, native_messages = ?
+                UPDATE session_turns SET response = ?, message_id = ?, native_messages = ?, private_calendar_context = ?
                 WHERE project_id = ? AND session_id = ? AND command_id = ?
                 """, JSON.writeValueAsString(outcome), message.id(), JSON.writeValueAsString(delta),
-                project, sessionId, command);
+                privateCalendar ? 1 : 0, project, sessionId, command);
             TurnObservationStore.finish(connection, trace, outcome.state(), latencyMs);
             appendEvent(connection, project, "session.turn_finished", JSON.createObjectNode().put("sessionId", sessionId)
                 .put("commandId", command).set("outcome", JSON.valueToTree(outcome)));
@@ -196,30 +200,39 @@ final class TurnJournal {
 
     List<TurnLoop.Message> history(String project, String sessionId) {
         initialize();
-        return store.database().read(connection -> history(connection, project, sessionId));
+        return store.database().read(connection -> history(connection, project, sessionId).all());
     }
 
-    private static List<TurnLoop.Message> history(Connection connection, String project, String sessionId)
-        throws SQLException {
+    private static History history(Connection connection, String project, String sessionId) throws SQLException {
         session(connection, project, sessionId);
-        var history = new ArrayList<TurnLoop.Message>();
+        var all = new ArrayList<TurnLoop.Message>();
+        var withoutCalendar = new ArrayList<TurnLoop.Message>();
+        boolean hasPrivateCalendar = false;
         for (var batch : list(connection, """
-            SELECT m.content, t.native_messages FROM messages m LEFT JOIN session_turns t
+            SELECT m.content, t.native_messages, t.private_calendar_context FROM messages m LEFT JOIN session_turns t
             ON t.project_id = m.project_id AND t.session_id = m.session_id AND t.message_id = json_extract(m.content, '$.id')
             WHERE m.project_id = ? AND m.session_id = ? ORDER BY m.sequence
             """, row -> {
+                boolean includedCalendar = row.getBoolean(3);
                 if (row.getString(2) != null) {
                     var nativeMessages = JSON.readValue(row.getString(2), new TypeReference<List<TurnLoop.Message>>() {});
-                    if (!nativeMessages.isEmpty()) return nativeMessages;
+                    if (!nativeMessages.isEmpty()) return new Batch(nativeMessages, includedCalendar);
                 }
                 var message = JSON.readValue(row.getString(1), KernelModels.Message.class);
-                return List.of("user".equals(message.role()) ? TurnLoop.Message.user(message.text())
-                    : TurnLoop.Message.assistant(message.text(), List.of(), null));
+                return new Batch(List.of("user".equals(message.role()) ? TurnLoop.Message.user(message.text())
+                    : TurnLoop.Message.assistant(message.text(), List.of(), null)), includedCalendar);
             }, project, sessionId)) {
-            history.addAll(batch);
+            all.addAll(batch.messages());
+            if (batch.privateCalendar()) {
+                hasPrivateCalendar = true;
+            } else {
+                withoutCalendar.addAll(batch.messages());
+            }
         }
-        return List.copyOf(history);
+        return new History(List.copyOf(all), List.copyOf(withoutCalendar), hasPrivateCalendar);
     }
+
+    private record Batch(List<TurnLoop.Message> messages, boolean privateCalendar) {}
 
     private record Stranded(String projectId, String sessionId, String commandId, String leaseId) {}
     private record SessionKey(String projectId, String sessionId) {}

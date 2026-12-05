@@ -153,11 +153,11 @@ class TurnSchedulerTest {
         reopenedBoard.resume(project, first, "reconcile", true);
         var current = reopened.begin(project, first, input("current"));
         var result = new SessionTurns.Outcome("completed", "Result", List.of());
-        assertThatThrownBy(() -> old.finish(project, first, "lost", abandoned.leaseId(), result, List.of(), null, 0))
+        assertThatThrownBy(() -> old.finish(project, first, "lost", abandoned.leaseId(), result, List.of(), false, null, 0))
             .isInstanceOf(KernelProblem.class);
         assertThat(reopenedBoard.work(project, first).status()).isEqualTo("running");
         reopened.finish(project, first, "current", current.leaseId(), result,
-            List.of(TurnLoop.Message.assistant("Result", List.of(), null)), null, 0);
+            List.of(TurnLoop.Message.assistant("Result", List.of(), null)), false, null, 0);
         assertThat(reopenedBoard.work(project, first).status()).isEqualTo("ready");
         assertThat(store.messages(project, first).stream().filter(message -> "assistant".equals(message.role())))
             .singleElement().extracting(KernelModels.Message::text).isEqualTo("Result");

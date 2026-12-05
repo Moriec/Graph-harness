@@ -197,6 +197,8 @@ export function projectApi(api: Harness, targetId: number) {
     savePresetVersion: (id: string, body: PresetVersion) => api.saveKernelPresetVersion(targetId, id, body),
     open: (directory: string) => api.openKernelProject(targetId, directory),
     openPersonal: () => api.openKernelPersonal(targetId),
+    calendarProposals: () => api.getCalendarProposals(targetId),
+    confirmCalendarProposal: (id: string) => api.confirmCalendarProposal(targetId, id),
     forProject: (id: string) => ({
       readBudget: (runId: string | null) => api.getGatewayBudget(targetId, id, runId),
       saveBudget: (runId: string | null, policy: BudgetInput) => api.saveGatewayBudget(targetId, id, runId, policy),
