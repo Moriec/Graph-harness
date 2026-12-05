@@ -813,6 +813,171 @@ paths:
                 $ref: '#/components/schemas/KernelTransfer'
         default:
           $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/telegram:
+    get:
+      operationId: getTelegramBinding
+      summary: Read whether the owner is bound
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerTelegramStatus'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/telegram/bind:
+    post:
+      operationId: createTelegramBinding
+      summary: Generate a single-use owner binding secret
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerTelegramBinding'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/reminders:
+    get:
+      operationId: listOwnerReminders
+      summary: Read the owner's reminder state
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerReminderList'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+    post:
+      operationId: createOwnerReminder
+      summary: Schedule a Telegram reminder at local time
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerReminderInput'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerReminder'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/reminders/{reminderId}/cancel:
+    parameters:
+      - name: reminderId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: cancelOwnerReminder
+      summary: Cancel a reminder before sending
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelWorkCommand'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerReminder'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/calendar/external/next:
+    get:
+      operationId: getNextScheduleClass
+      summary: Read the next class from the external XLSX source
+      parameters:
+        - name: after
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerClassSlot'
+        '204':
+          description: No available item in the requested period
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/calendar/free:
+    post:
+      operationId: findOwnerCalendarSlot
+      summary: Find a free slot in the configured personal calendar
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerCalendarFree'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerCalendarSlot'
+        '204':
+          description: No available item in the requested period
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/calendar/events:
+    get:
+      operationId: listOwnerCalendarEvents
+      summary: Read the configured personal calendar
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: until
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: zone
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerCalendarEventList'
+        default:
+          $ref: '#/components/responses/KernelProblem'
+    post:
+      operationId: createConfirmedOwnerCalendarEvent
+      summary: Create the exact confirmed event in the personal calendar
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerCalendarEventInput'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerCalendarEvent'
+        default:
+          $ref: '#/components/responses/KernelProblem'
 components:
   securitySchemes:
     localToken:
@@ -899,6 +1064,87 @@ components:
               code: { type: string }
               message: { type: string }
   schemas:
+    OwnerTelegramStatus:
+      type: object
+      required: [bound]
+      properties:
+        bound: { type: boolean }
+    OwnerTelegramBinding:
+      type: object
+      required: [code, expiresAt]
+      properties:
+        code: { type: string }
+        expiresAt: { type: string, format: date-time }
+    OwnerReminderInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [text, localTime, zone]
+          properties:
+            text: { type: string, minLength: 1 }
+            localTime: { type: string, description: ISO local date and time without an offset }
+            zone: { type: string, description: IANA time zone ID }
+    OwnerReminder:
+      type: object
+      required: [id, text, localTime, zone, scheduledAt, channel, status]
+      properties:
+        id: { type: string, format: uuid }
+        text: { type: string }
+        localTime: { type: string }
+        zone: { type: string }
+        scheduledAt: { type: string, format: date-time }
+        channel: { const: telegram }
+        status: { enum: [scheduled, queued, delivered, cancelled, outcome_unknown] }
+    OwnerReminderList:
+      type: array
+      items:
+        $ref: '#/components/schemas/OwnerReminder'
+    OwnerClassSlot:
+      type: object
+      required: [text, startsAt, endsAt]
+      properties:
+        text: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+    OwnerCalendarFree:
+      type: object
+      required: [from, until, zone, durationMinutes]
+      properties:
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        zone: { type: string }
+        durationMinutes: { type: integer, minimum: 1, maximum: 720 }
+    OwnerCalendarSlot:
+      type: object
+      required: [startsAt, endsAt, zone]
+      properties:
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        zone: { type: string }
+    OwnerCalendarEventInput:
+      allOf:
+        - $ref: '#/components/schemas/KernelWorkCommand'
+        - type: object
+          required: [summary, startsAt, endsAt, zone, confirmed]
+          properties:
+            summary: { type: string, minLength: 1, maxLength: 500 }
+            startsAt: { type: string, format: date-time }
+            endsAt: { type: string, format: date-time }
+            zone: { type: string }
+            confirmed: { const: true }
+    OwnerCalendarEvent:
+      type: object
+      required: [id, summary, start, end, zone]
+      properties:
+        id: { type: string }
+        summary: { type: string }
+        start: { type: string, description: Provider date-time or all-day date }
+        end: { type: string, description: Provider date-time or exclusive all-day date }
+        zone: { type: [string, 'null'] }
+    OwnerCalendarEventList:
+      type: array
+      items:
+        $ref: '#/components/schemas/OwnerCalendarEvent'
     KernelPeers:
       type: object
       required: [graphRevision, peers]
