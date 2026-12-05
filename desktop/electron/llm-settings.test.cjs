@@ -178,7 +178,7 @@ test('does not write a Linux master key with the basic_text fallback', async (t)
   });
 
   assert.deepEqual(result.env, {});
-  assert.match(result.message, /до выхода/);
+  assert.match(result.message, /до остановки службы/);
   assert.deepEqual(await readdir(userDataPath), []);
 });
 
@@ -189,7 +189,7 @@ test('leaves an existing vault intact when its master key is missing', async (t)
   const result = await prepareLlmStorage({ safeStorage, userDataPath, platform: 'win32' });
 
   assert.deepEqual(result.env, {});
-  assert.match(result.message, /до выхода/);
+  assert.match(result.message, /до остановки службы/);
   assert.deepEqual(await readdir(userDataPath), ['llm-vault.json']);
   assert.equal(await readFile(join(userDataPath, 'llm-vault.json'), 'utf8'), 'encrypted-data');
 });
@@ -204,6 +204,6 @@ test('does not replace an existing corrupted master key', async (t) => {
   const result = await prepareLlmStorage({ safeStorage, userDataPath, platform: 'win32' });
 
   assert.deepEqual(result.env, {});
-  assert.match(result.message, /до выхода/);
+  assert.match(result.message, /до остановки службы/);
   assert.equal(await readFile(path, 'utf8'), 'corrupted-key');
 });

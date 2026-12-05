@@ -31,7 +31,7 @@ final class LlmStore {
     private static final int NONCE_BYTES = 12;
     private static final int TAG_BITS = 128;
     private static final String STORAGE_MESSAGE =
-        "Хранилище подключений недоступно. Настройки этой сессии действуют до закрытия Harness.";
+        "Хранилище подключений недоступно. Настройки этой сессии действуют до остановки службы.";
 
     private final JsonMapper json = JsonMapper.builder().build();
     private final SecureRandom random = new SecureRandom();

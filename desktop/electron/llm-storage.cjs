@@ -2,7 +2,7 @@ const { randomBytes } = require('node:crypto');
 const { lstat, mkdir, readFile, writeFile } = require('node:fs/promises');
 const { resolve } = require('node:path');
 
-const SESSION_NOTICE = 'Настройки LLM и подключения действуют до выхода из приложения.';
+const SESSION_NOTICE = 'Настройки LLM и подключения действуют до остановки службы.';
 
 function sessionOnly(reason) {
   return { env: {}, message: `${reason} ${SESSION_NOTICE}` };
