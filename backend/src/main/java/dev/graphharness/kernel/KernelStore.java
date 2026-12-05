@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -34,14 +35,20 @@ public final class KernelStore {
     private static final Set<String> MESSAGE_ROLES = Set.of("user", "assistant");
 
     private final KernelDatabase storage;
+    private final PresetReferenceAccess presetAccess;
 
     @Autowired
-    KernelStore(@Value("${HARNESS_KERNEL_DB_FILE:}") String filename) {
-        this(filename.isBlank() ? null : Path.of(filename));
+    KernelStore(@Value("${HARNESS_KERNEL_DB_FILE:}") String filename, ObjectProvider<PresetReferenceAccess> presetAccess) {
+        this(filename.isBlank() ? null : Path.of(filename), presetAccess.getIfAvailable(() -> (project, reference) -> false));
     }
 
     public KernelStore(Path filename) {
+        this(filename, (project, reference) -> false);
+    }
+
+    KernelStore(Path filename, PresetReferenceAccess presetAccess) {
         storage = filename == null ? null : new KernelDatabase(filename);
+        this.presetAccess = presetAccess;
     }
 
     public List<Project> listProjects() {
@@ -84,21 +91,150 @@ public final class KernelStore {
     public Graph saveGraph(String projectId, SaveGraph input) {
         return command(projectId, input.commandId(), "save_graph", input, Graph.class, (connection, project) -> {
             var current = graph(connection, projectId);
-            if (input.expectedRevision() == null || input.expectedRevision() < 0) {
-                throw KernelProblem.invalid("Expected graph revision is required");
-            }
-            if (current.revision() != input.expectedRevision()) {
-                throw KernelProblem.conflict("graph_revision_conflict", "Graph revision has changed");
-            }
-            var updated = validatedGraph(input, current.revision() + 1);
-            if (PERSONAL.equals(project.kind()) && (updated.agents().size() != 1
-                || !Objects.equals(updated.entryAgentId(), current.entryAgentId()) || !updated.links().isEmpty())) {
-                throw KernelProblem.invalid("Personal graph must retain its single entry agent");
-            }
-            insertGraph(connection, projectId, updated);
-            appendEvent(connection, projectId, "graph.saved", updated);
-            return updated;
+            checkRevision(current, input.expectedRevision());
+            var validated = validatedGraph(input, current.revision() + 1);
+            var rules = input.rules() == null ? current.rules() : input.rules();
+            var updated = new Graph(validated.revision(), validated.entryAgentId(), validated.agents(),
+                validated.links(), rules, current.sourcePreset());
+            return commitGraph(connection, project, current, updated);
         });
+    }
+
+    public List<PresetModels.Preset> listPresets() {
+        return database().read(PresetLibrary::listCurrent);
+    }
+
+    public PresetModels.Preset getPreset(String id, Long version) {
+        return database().read(connection -> PresetLibrary.get(connection, id, version));
+    }
+
+    public PresetModels.Preset createPreset(PresetModels.Create input) {
+        boolean replayable = input.commandId() != null;
+        if (replayable) {
+            checkCommandId(input.commandId());
+        }
+        String fingerprint = replayable ? fingerprint(input) : null;
+        return database().write(connection -> {
+            if (replayable) {
+                var recorded = PresetLibrary.replayCreate(connection, input.commandId(), fingerprint);
+                if (recorded != null) {
+                    return recorded;
+                }
+            }
+            var configuration = input.configuration();
+            if (input.sourcePreset() != null && (input.sourceProjectId() != null || configuration != null)
+                || input.sourceProjectId() != null && configuration != null) {
+                throw KernelProblem.invalid("Choose one preset source");
+            }
+            if (input.sourcePreset() != null) {
+                configuration = selectedPreset(connection, input.sourcePreset()).configuration();
+            }
+            if (input.sourceProjectId() != null) {
+                project(connection, input.sourceProjectId());
+                configuration = PresetLibrary.fromGraph(graph(connection, input.sourceProjectId()));
+            }
+            var preset = PresetLibrary.create(connection, input.name(),
+                configuration == null ? PresetLibrary.empty() : configuration);
+            validatePreset(preset);
+            if (replayable) {
+                PresetLibrary.recordCreate(connection, input.commandId(), fingerprint, preset);
+            }
+            return preset;
+        });
+    }
+
+    public PresetModels.Preset renamePreset(String id, String name) {
+        return database().write(connection -> PresetLibrary.rename(connection, id, name));
+    }
+
+    public PresetModels.Preset savePresetConfiguration(String id, PresetModels.SaveVersion input) {
+        return database().write(connection -> {
+            var preset = PresetLibrary.save(connection, id, input);
+            validatePreset(preset);
+            return preset;
+        });
+    }
+
+    public PresetModels.Preview previewPreset(String projectId, PresetModels.Selection selection) {
+        return database().read(connection -> {
+            var project = project(connection, projectId);
+            var current = graph(connection, projectId);
+            var next = graphFromPreset(selectedPreset(connection, selection), current.revision() + 1);
+            checkGraphShape(project, current, next);
+            return new PresetModels.Preview(current, next, unresolved(project, next));
+        });
+    }
+
+    public List<PresetModels.Reference> unresolvedPresetReferences(String projectId, String agentId) {
+        return database().read(connection -> {
+            var project = project(connection, projectId);
+            var graph = graph(connection, projectId);
+            return graph.sourcePreset() == null ? List.of() : unresolved(project, graph).stream()
+                .filter(reference -> reference.agentId().equals(agentId)).toList();
+        });
+    }
+
+    public Graph applyPreset(String projectId, PresetModels.Apply input) {
+        return command(projectId, input.commandId(), "apply_preset", input, Graph.class, (connection, project) -> {
+            if (!input.confirmed()) {
+                throw KernelProblem.invalid("Preset application requires confirmation");
+            }
+            var current = graph(connection, projectId);
+            checkRevision(current, input.expectedRevision());
+            var next = graphFromPreset(selectedPreset(connection, input.selection()), current.revision() + 1);
+            return commitGraph(connection, project, current, next);
+        });
+    }
+
+    private static void validatePreset(PresetModels.Preset preset) {
+        graphFromPreset(preset, 0);
+    }
+
+    private static PresetModels.Preset selectedPreset(Connection connection, PresetModels.Selection selection)
+            throws SQLException {
+        if (selection == null || selection.version() == null || selection.version() < 1) {
+            throw KernelProblem.invalid("An explicit preset version is required");
+        }
+        requireText(selection.presetId(), "Preset ID is required");
+        return PresetLibrary.get(connection, selection.presetId(), selection.version());
+    }
+
+    private static Graph graphFromPreset(PresetModels.Preset preset, long revision) {
+        var config = preset.configuration();
+        var input = new SaveGraph(null, null, config.entryAgentId(),
+            config.agents().stream().<JsonNode>map(JSON::valueToTree).toList(),
+            config.links().stream().<JsonNode>map(JSON::valueToTree).toList());
+        var graph = validatedGraph(input, revision);
+        return new Graph(revision, graph.entryAgentId(), graph.agents(), graph.links(), config.rules(),
+            new PresetModels.Selection(preset.id(), preset.version()));
+    }
+
+    private List<PresetModels.Reference> unresolved(Project project, Graph graph) {
+        return PresetLibrary.references(graph).stream().filter(reference -> !presetAccess.canUse(project, reference)).toList();
+    }
+
+    private static void checkRevision(Graph current, Long expected) {
+        if (expected == null || expected < 0) {
+            throw KernelProblem.invalid("Expected graph revision is required");
+        }
+        if (current.revision() != expected) {
+            throw KernelProblem.conflict("graph_revision_conflict", "Graph revision has changed");
+        }
+    }
+
+    private static Graph commitGraph(Connection connection, Project project, Graph current, Graph updated)
+            throws SQLException {
+        checkGraphShape(project, current, updated);
+        insertGraph(connection, project.id(), updated);
+        appendEvent(connection, project.id(), "graph.saved", updated);
+        return updated;
+    }
+
+    private static void checkGraphShape(Project project, Graph current, Graph updated) {
+        if (PERSONAL.equals(project.kind()) && (updated.agents().size() != 1
+            || !Objects.equals(updated.entryAgentId(), current.entryAgentId()) || !updated.links().isEmpty())) {
+            throw KernelProblem.invalid("Personal graph must retain its single entry agent");
+        }
     }
 
     public Run startRun(String projectId, StartRun input) {
@@ -138,10 +274,18 @@ public final class KernelStore {
             if (graph.revision() != checked.graph().revision()) {
                 throw KernelProblem.conflict("graph_revision_conflict", "Graph revision has changed");
             }
+            var preset = graph.sourcePreset();
+            PresetModels.AtStart presetAtStart = null;
+            if (preset != null) {
+                if (unresolved(project, graph).stream().anyMatch(reference -> reference.agentId().equals(graph.entryAgentId()))) {
+                    throw KernelProblem.conflict("preset_reference_unresolved", "Entry agent has unresolved preset references");
+                }
+                presetAtStart = new PresetModels.AtStart(preset, selectedPreset(connection, preset).name());
+            }
             String runId = id();
             var session = new Session(id(), runId, graph.entryAgentId());
             var run = new Run(runId, input.goal(), List.copyOf(criteria), base, graph.revision(), graph.entryAgentId(),
-                session.id());
+                session.id(), presetAtStart);
             execute(connection, "INSERT INTO runs (project_id, id, graph_revision, content) VALUES (?, ?, ?, ?)",
                 projectId, run.id(), run.graphRevision(), JSON.writeValueAsString(run));
             insertSession(connection, projectId, session);
@@ -268,11 +412,15 @@ public final class KernelStore {
     }
 
     private static CommandKey commandKey(String projectId, String commandId, String operation, Object input) {
+        checkCommandId(commandId);
+        return new CommandKey(projectId, commandId, operation, fingerprint(input));
+    }
+
+    private static void checkCommandId(String commandId) {
         requireText(commandId, "Command ID is required");
         if (commandId.length() > 200) {
             throw KernelProblem.invalid("Command ID is too long");
         }
-        return new CommandKey(projectId, commandId, operation, fingerprint(input));
     }
 
     private static <T> T replay(Connection connection, CommandKey key, Class<T> resultType) throws SQLException {

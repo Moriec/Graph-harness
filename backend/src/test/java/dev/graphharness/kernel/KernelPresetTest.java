@@ -1,0 +1,209 @@
+package dev.graphharness.kernel;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.sql.DriverManager;
+import java.util.HexFormat;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.json.JsonMapper;
+
+class KernelPresetTest {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    @TempDir Path temp;
+    private Path data;
+    private KernelStore store;
+
+    @BeforeEach
+    void openStore() {
+        data = temp.resolve("kernel.sqlite");
+        store = new KernelStore(data);
+    }
+
+    @Test
+    void builtinAndCustomPresetsKeepIdsNamesAndVersionHistoryAcrossRestart() {
+        var artel = store.getPreset("artel", 1L);
+        assertThat(artel.name()).isEqualTo("Артель");
+        assertThat(artel.configuration().agents()).hasSize(2);
+        assertThat(artel.configuration().agents().getFirst().taskLimit()).isEqualTo(1);
+        assertThat(artel.configuration().links().getFirst().permissions()).containsExactly("question", "handoff", "task");
+        var specialists = store.getPreset("specialists", 1L);
+        assertThat(specialists.name()).isEqualTo("Команда специалистов");
+        assertThat(specialists.configuration().entryAgentId()).isEqualTo("dispatcher");
+
+        var first = store.createPreset(new PresetModels.Create("Моя команда", new PresetModels.Selection(artel.id(), 1L), null, null));
+        var second = store.createPreset(new PresetModels.Create("Моя команда", null, null, null));
+        assertThat(first.id()).isNotEqualTo(second.id());
+        assertThat(first.configuration()).isEqualTo(artel.configuration());
+        assertThat(second.configuration().agents()).isEmpty();
+
+        store.renamePreset(artel.id(), "Коллеги");
+        store.renamePreset(first.id(), "Соседи");
+        var revised = store.savePresetConfiguration(first.id(), new PresetModels.SaveVersion(1L,
+            new PresetModels.Configuration(null, List.of(), List.of(), null)));
+        assertThat(revised.version()).isEqualTo(2);
+        assertThatThrownBy(() -> store.savePresetConfiguration(first.id(),
+            new PresetModels.SaveVersion(1L, artel.configuration()))).isInstanceOf(KernelProblem.class);
+
+        var reopened = new KernelStore(data);
+        assertThat(reopened.getPreset(artel.id(), 1L).name()).isEqualTo("Коллеги");
+        assertThat(reopened.getPreset(first.id(), 1L).name()).isEqualTo("Соседи");
+        assertThat(reopened.getPreset(first.id(), 1L).configuration()).isEqualTo(artel.configuration());
+        assertThat(reopened.getPreset(first.id(), 2L)).isEqualTo(revised);
+        assertThat(reopened.getPreset(second.id(), 1L)).isEqualTo(second);
+    }
+
+    @Test
+    void applyRequiresPreviewOfTheCurrentRevisionAndKeepsProjectsIndependent() throws Exception {
+        var first = project("first");
+        var second = project("second");
+        var team = store.createPreset(new PresetModels.Create("Одна команда",
+            new PresetModels.Selection("artel", 1L), null, null));
+        var selection = new PresetModels.Selection(team.id(), 1L);
+
+        var preview = store.previewPreset(first.id(), selection);
+        assertThat(preview.before().agents()).isEmpty();
+        assertThat(preview.after().agents()).hasSize(2);
+        assertThat(store.snapshot(first.id()).graph()).isEqualTo(preview.before());
+        assertThatThrownBy(() -> store.applyPreset(first.id(),
+            new PresetModels.Apply("reject", selection, 0L, false))).isInstanceOf(KernelProblem.class);
+        var firstApply = new PresetModels.Apply("apply", selection, 0L, true);
+        var applied = store.applyPreset(first.id(), firstApply);
+        assertThat(applied).isEqualTo(preview.after());
+        assertThat(store.applyPreset(first.id(), firstApply)).isEqualTo(applied);
+        assertThatThrownBy(() -> store.applyPreset(first.id(),
+            new PresetModels.Apply("stale", selection, 0L, true))).isInstanceOf(KernelProblem.class);
+        store.applyPreset(second.id(), new PresetModels.Apply("apply", selection, 0L, true));
+        var edited = store.saveGraph(first.id(), new KernelModels.SaveGraph("edit", 1L, "entry",
+            List.of(JSON.createObjectNode().put("id", "entry").put("name", "My agent")), List.of()));
+        assertThat(edited.sourcePreset()).isEqualTo(selection);
+        assertThat(edited.rules()).isEqualTo(applied.rules());
+        var afterEdit = store.startRun(first.id(), new KernelModels.StartRun("edited-run", "Goal", List.of(), null));
+        assertThat(afterEdit.presetAtStart().selection()).isEqualTo(selection);
+        assertThat(afterEdit.presetAtStart().name()).isEqualTo("Одна команда");
+        var saved = store.createPreset(new PresetModels.Create("Правка первого", null, first.id(), null));
+        assertThat(saved.configuration().agents()).hasSize(1);
+        store.savePresetConfiguration(team.id(), new PresetModels.SaveVersion(1L, saved.configuration()));
+
+        assertThat(store.snapshot(first.id()).graph().agents()).hasSize(1);
+        var secondGraph = store.snapshot(second.id()).graph();
+        assertThat(secondGraph.revision()).isEqualTo(1);
+        assertThat(secondGraph.sourcePreset()).isEqualTo(selection);
+        assertThat(secondGraph.agents()).hasSize(2);
+    }
+
+    @Test
+    void pinsRunLabelAtStart() throws Exception {
+        var project = project("repo");
+        store.applyPreset(project.id(), new PresetModels.Apply("apply",
+            new PresetModels.Selection("specialists", 1L), 0L, true));
+        var initial = store.startRun(project.id(), new KernelModels.StartRun("first", "First", List.of(), null));
+        store.renamePreset("specialists", "Команда после смены имени");
+        var subsequent = store.startRun(project.id(), new KernelModels.StartRun("second", "Second", List.of(), null));
+        var reopened = new KernelStore(data);
+
+        assertThat(reopened.getRun(project.id(), initial.id()).presetAtStart().name()).isEqualTo("Команда специалистов");
+        assertThat(subsequent.presetAtStart().name()).isEqualTo("Команда после смены имени");
+        assertThat(subsequent.presetAtStart().selection()).isEqualTo(initial.presetAtStart().selection());
+    }
+
+    @Test
+    void exportsOnlyPortableSettingsAndResolvesReferencesInTargetProject() throws Exception {
+        var source = project("source");
+        var allowed = project("allowed");
+        var denied = project("denied");
+        var graph = JSON.readTree("""
+            {
+              "id": "entry",
+              "name": "Coordinator",
+              "instructions": "Ask a colleague",
+              "route": {
+                "connectionId": "shared-connection", "model": "provider/model", "effort": "medium",
+                "apiKey": "do-not-export-nested"
+              },
+              "mcpRefs": ["calendar"],
+              "skillRefs": ["planner"],
+              "permissions": ["list_peers"],
+              "projectPath": "/path/to/source",
+              "sessionHistory": ["do-not-export"]
+            }
+            """);
+        store.saveGraph(source.id(), new KernelModels.SaveGraph("save", 0L, "entry", List.of(graph), List.of()));
+        var preset = store.createPreset(new PresetModels.Create("Portable", null, source.id(), null));
+        var exported = JSON.writeValueAsString(preset.configuration());
+        assertThat(exported).doesNotContain("apiKey", "do-not-export", "/path", "sessionHistory");
+        var agent = preset.configuration().agents().getFirst();
+        assertThat(agent.route().model()).isEqualTo("provider/model");
+        assertThat(agent.route().effort()).isEqualTo("medium");
+        assertThat(agent.permissions()).containsExactly("list_peers");
+        assertThat(agent.skillRefs()).containsExactly("planner");
+
+        var withAccess = new KernelStore(data, (project, reference) -> project.id().equals(allowed.id()));
+        var choice = new PresetModels.Selection(preset.id(), preset.version());
+        assertThat(withAccess.previewPreset(allowed.id(), choice).unresolved()).isEmpty();
+        assertThat(withAccess.previewPreset(denied.id(), choice).unresolved())
+            .extracting(PresetModels.Reference::key).containsExactly("shared-connection", "planner", "calendar");
+        withAccess.applyPreset(denied.id(), new PresetModels.Apply("apply", choice, 0L, true));
+        assertThatThrownBy(() -> withAccess.startRun(denied.id(), new KernelModels.StartRun("attempt", "Run", List.of(), null)))
+            .isInstanceOf(KernelProblem.class).hasMessage("Entry agent has unresolved preset references");
+        withAccess.applyPreset(allowed.id(), new PresetModels.Apply("apply", choice, 0L, true));
+        assertThat(withAccess.startRun(allowed.id(), new KernelModels.StartRun("attempt", "Run", List.of(), null))
+            .presetAtStart().selection()).isEqualTo(choice);
+    }
+
+    @Test
+    void migratesV1AndRetainsHistoricalCommandReplay() throws Exception {
+        var old = temp.resolve("old.sqlite");
+        var agent = JSON.createObjectNode().put("id", "entry").put("name", "Existing");
+        String v1Payload = """
+            {"commandId":"legacy","expectedRevision":0,"entryAgentId":"entry","agents":[{"id":"entry","name":"Existing"}],"links":[]}
+            """.strip();
+        String fingerprint = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+            .digest(v1Payload.getBytes(StandardCharsets.UTF_8)));
+        String v1Result = """
+            {"revision":1,"entryAgentId":"entry","agents":[{"id":"entry","name":"Existing"}],"links":[]}
+            """;
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + old);
+             var sql = connection.createStatement();
+             var schema = getClass().getResourceAsStream("/kernel/schema-v1.sql")) {
+            for (String statement : new String(schema.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+                if (!statement.isBlank()) {
+                    sql.execute(statement);
+                }
+            }
+            sql.execute("PRAGMA user_version=1");
+            KernelDatabase.execute(connection, "INSERT INTO projects (id, kind, directory, content) VALUES (?, ?, ?, ?)",
+                "old", "repository", temp.toString(),
+                JSON.writeValueAsString(new KernelModels.Project("old", "repository", temp.toString(), null)));
+            KernelDatabase.execute(connection, "INSERT INTO graphs (project_id, revision, content) VALUES (?, ?, ?)",
+                "old", 1, v1Result);
+            KernelDatabase.execute(connection, "INSERT INTO commands VALUES (?, ?, ?, ?, ?)",
+                "old", "legacy", "save_graph", fingerprint, v1Result);
+        }
+
+        var upgraded = new KernelStore(old);
+        assertThat(upgraded.listPresets()).extracting(PresetModels.Preset::id).containsExactlyInAnyOrder("artel", "specialists");
+        assertThat(upgraded.saveGraph("old", new KernelModels.SaveGraph("legacy", 0L, "entry", List.of(agent), List.of())))
+            .isEqualTo(upgraded.snapshot("old").graph());
+        assertThat(upgraded.snapshot("old").graph().revision()).isEqualTo(1);
+    }
+
+    private KernelModels.Project project(String name) throws Exception {
+        var repo = Files.createDirectory(temp.resolve(name));
+        var git = new ProcessBuilder("git", "-c", "init.templateDir=", "init", "--quiet", repo.toString())
+            .redirectErrorStream(true).start();
+        assertThat(git.waitFor()).isZero();
+        var commit = new ProcessBuilder("git", "-C", repo.toString(), "-c", "user.name=Tests", "-c",
+            "user.email=tests@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty",
+            "-m", "feat: fixture").redirectErrorStream(true).start();
+        assertThat(commit.waitFor()).isZero();
+        return store.openProject(repo.toString());
+    }
+}

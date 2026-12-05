@@ -168,6 +168,146 @@ paths:
           $ref: '#/components/responses/LlmReply'
         default:
           $ref: '#/components/responses/LlmProblem'
+  /api/v1/kernel/presets:
+    get:
+      operationId: listGraphPresets
+      summary: List presets with their latest configuration versions
+      responses:
+        '200':
+          description: Current preset library
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/GraphPreset' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    post:
+      operationId: createGraphPreset
+      summary: Create a preset from a configuration, another version, or a project's current graph
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                name: { type: string, minLength: 1, maxLength: 200 }
+                sourcePreset: { $ref: '#/components/schemas/GraphPresetSelection' }
+                sourceProjectId: { type: string }
+                configuration: { $ref: '#/components/schemas/GraphPresetConfiguration' }
+              description: >
+                Choose at most one source. Omitting all sources creates an empty graph.
+                Supply a workspace-wide command ID to safely retry this create operation.
+                A request without an ID always creates a separate preset.
+      responses:
+        '200': { $ref: '#/components/responses/GraphPreset' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/presets/{id}:
+    parameters:
+      - $ref: '#/components/parameters/GraphPresetId'
+    get:
+      operationId: getGraphPreset
+      summary: Read a particular configuration version, or the latest when version is omitted
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200': { $ref: '#/components/responses/GraphPreset' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    patch:
+      operationId: renameGraphPreset
+      summary: Change the library label
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/GraphPreset' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/presets/{id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/GraphPresetId'
+    post:
+      operationId: saveGraphPresetVersion
+      summary: Save a changed configuration as a new version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, configuration]
+              properties:
+                expectedVersion: { type: integer, minimum: 1 }
+                configuration: { $ref: '#/components/schemas/GraphPresetConfiguration' }
+      responses:
+        '200': { $ref: '#/components/responses/GraphPreset' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/preset-preview:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+    post:
+      operationId: previewGraphPresetApplication
+      summary: Compare the current graph with the requested preset version and see unresolved references
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GraphPresetSelection' }
+      responses:
+        '200':
+          description: Graphs before and after the proposed application
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [before, after, unresolved]
+                properties:
+                  before: { $ref: '#/components/schemas/KernelGraph' }
+                  after: { $ref: '#/components/schemas/KernelGraph' }
+                  unresolved:
+                    type: array
+                    items:
+                      type: object
+                      required: [agentId, type, key]
+                      properties:
+                        agentId: { type: string }
+                        type: { enum: [connection, skill, mcp] }
+                        key: { type: string }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/preset:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+    post:
+      operationId: applyGraphPreset
+      summary: Apply an explicitly confirmed version to the previewed graph revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandId, selection, expectedRevision, confirmed]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                selection: { $ref: '#/components/schemas/GraphPresetSelection' }
+                expectedRevision: { type: integer, minimum: 0 }
+                confirmed: { const: true }
+      responses:
+        '200':
+          description: New graph revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KernelGraph' }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/projects:
     get:
       operationId: listKernelProjects
@@ -443,6 +583,11 @@ components:
       type: http
       scheme: bearer
   parameters:
+    GraphPresetId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, minLength: 1 }
     KernelProjectId:
       name: projectId
       in: path
@@ -484,6 +629,11 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    GraphPreset:
+      description: Preset label and selected configuration version
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/GraphPreset' }
     KernelProblem:
       description: Invalid input, a resource outside the project, a command or graph revision conflict, or unavailable storage.
       content:
@@ -531,6 +681,73 @@ components:
         kind: { enum: [repository, personal] }
         directory: { type: [string, 'null'] }
         personalSessionId: { type: [string, 'null'], format: uuid }
+    GraphPreset:
+      type: object
+      required: [id, name, builtIn, version, configuration]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        builtIn: { type: boolean }
+        version: { type: integer, minimum: 1 }
+        configuration: { $ref: '#/components/schemas/GraphPresetConfiguration' }
+    GraphPresetSelection:
+      type: object
+      required: [presetId, version]
+      properties:
+        presetId: { type: string, minLength: 1 }
+        version: { type: integer, minimum: 1 }
+    GraphPresetConfiguration:
+      type: object
+      required: [agents, links]
+      properties:
+        entryAgentId: { type: [string, 'null'] }
+        agents:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, minLength: 1 }
+              name: { type: string, minLength: 1 }
+              description: { type: [string, 'null'] }
+              instructions: { type: [string, 'null'] }
+              route:
+                type: [object, 'null']
+                required: [connectionId, model]
+                properties:
+                  connectionId: { $ref: '#/components/schemas/GraphPresetLogicalId' }
+                  model: { type: string, minLength: 1 }
+                  effort: { type: [string, 'null'] }
+              skillRefs: { $ref: '#/components/schemas/GraphPresetLogicalIds' }
+              mcpRefs: { $ref: '#/components/schemas/GraphPresetLogicalIds' }
+              permissions: { $ref: '#/components/schemas/GraphPresetLogicalIds' }
+              taskLimit: { type: [integer, 'null'], minimum: 1 }
+        links:
+          type: array
+          items:
+            type: object
+            required: [fromAgentId, toAgentId]
+            properties:
+              fromAgentId: { type: string }
+              toAgentId: { type: string }
+              permissions: { $ref: '#/components/schemas/GraphPresetLogicalIds' }
+        rules: { $ref: '#/components/schemas/GraphPresetRules' }
+    GraphPresetRules:
+      type: [object, 'null']
+      properties:
+        maxParallelTasks: { type: [integer, 'null'], minimum: 1 }
+        maxRunTokens: { type: [integer, 'null'], minimum: 1 }
+        maxToolCalls: { type: [integer, 'null'], minimum: 1 }
+        taskOrder: { type: [string, 'null'] }
+        reviewCommands: { type: boolean }
+        votesToApprove: { type: [integer, 'null'], minimum: 1 }
+        requireNonAuthorApproval: { type: boolean }
+    GraphPresetLogicalId:
+      type: string
+      pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'
+    GraphPresetLogicalIds:
+      type: array
+      items: { $ref: '#/components/schemas/GraphPresetLogicalId' }
     KernelGraphFields:
       type: object
       required: [agents, links]
@@ -553,6 +770,7 @@ components:
             properties:
               fromAgentId: { type: string }
               toAgentId: { type: string }
+        rules: { $ref: '#/components/schemas/GraphPresetRules' }
     KernelGraphInput:
       allOf:
         - $ref: '#/components/schemas/KernelGraphFields'
@@ -569,6 +787,10 @@ components:
           required: [revision, entryAgentId]
           properties:
             revision: { type: integer, minimum: 0 }
+            sourcePreset:
+              anyOf:
+                - $ref: '#/components/schemas/GraphPresetSelection'
+                - type: 'null'
     KernelPositionFields:
       type: object
       required: [x, y]
@@ -620,6 +842,12 @@ components:
             graphRevision: { type: integer, minimum: 0 }
             responsibleAgentId: { type: string }
             entrySessionId: { type: string, format: uuid }
+            presetAtStart:
+              type: [object, 'null']
+              required: [selection, name]
+              properties:
+                selection: { $ref: '#/components/schemas/GraphPresetSelection' }
+                name: { type: string }
     KernelSessionInput:
       type: object
       required: [commandId, agentId]
