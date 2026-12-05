@@ -45,6 +45,70 @@ class ComparisonStoreTest {
     }
 
     @Test
+    void timesIndependentSessionStatesAcrossParallelWorkRestartAndStop() {
+        var pair = comparisons.start(project.id(), input);
+        var left = pair.left();
+        var right = pair.right();
+        String otherAgent = left.graph().agents().stream().map(a -> a.path("id").asString())
+            .filter(id -> !id.equals(left.graph().entryAgentId())).findFirst().orElseThrow();
+        kernel.database().write(c -> {
+            KernelStore.insertSession(c, project.id(), new KernelModels.Session("parallel", left.runId(), otherAgent));
+            BoardSessions.set(c, project.id(), left.entrySessionId(), "running", 100);
+            BoardSessions.set(c, project.id(), "parallel", "running", 120);
+            BoardSessions.set(c, project.id(), right.entrySessionId(), "waiting", 125);
+            BoardSessions.set(c, project.id(), left.entrySessionId(), "waiting", 150);
+            BoardSessions.set(c, project.id(), left.entrySessionId(), "waiting", 170);
+            BoardSessions.set(c, project.id(), "parallel", "completed", 180);
+            return null;
+        });
+        var fresh = new KernelStore(data);
+        var reporter = new ComparisonStore(fresh, new AcceptanceStore(fresh));
+        var active = reporter.report(project.id(), pair.id(), 200);
+        assertThat(active.left().workMs()).isEqualTo(110L);
+        assertThat(active.left().waitMs()).isEqualTo(50L);
+        assertThat(active.right().workMs()).isZero();
+        assertThat(active.right().waitMs()).isEqualTo(75L);
+        fresh.database().write(c -> {
+            BoardSessions.set(c, project.id(), left.entrySessionId(), "ready", 210);
+            BoardSessions.set(c, project.id(), left.entrySessionId(), "running", 250);
+            BoardSessions.stop(c, project.id(), right.runId(), 215);
+            BoardSessions.stop(c, project.id(), right.runId(), 260);
+            BoardSessions.set(c, project.id(), right.entrySessionId(), "completed", 280);
+            return null;
+        });
+        var result = reporter.report(project.id(), pair.id(), 300);
+        assertThat(result.left().workMs()).isEqualTo(160L);
+        assertThat(result.left().waitMs()).isEqualTo(60L);
+        assertThat(result.right().waitMs()).isEqualTo(90L);
+        // A restart cannot establish how long an abandoned model reservation actually ran.
+        fresh.database().write(c -> {
+            KernelDatabase.execute(c, "UPDATE board_sessions SET worker='previous-process' WHERE session_id=?", left.entrySessionId());
+            return null;
+        });
+        var restarted = new ComparisonStore(fresh, new AcceptanceStore(fresh)).report(project.id(), pair.id());
+        assertThat(restarted.left().workMs()).isNull();
+        assertThat(restarted.left().waitMs()).isEqualTo(60L);
+        assertThat(restarted.right().workMs()).isZero();
+        assertThat(restarted.right().waitMs()).isEqualTo(90L);
+    }
+
+    @Test
+    void historicalAttemptsWithoutRecordedStateTimesStayUnknown() {
+        var pair = comparisons.start(project.id(), input);
+        // Remove the baseline to reproduce an attempt created by a pre-timing kernel.
+        kernel.database().write(c -> {
+            KernelDatabase.execute(c, "DELETE FROM comparison_timing_runs WHERE project_id=? AND run_id=?",
+                project.id(), pair.left().runId());
+            return null;
+        });
+        var report = comparisons.report(project.id(), pair.id());
+        assertThat(report.left().workMs()).isNull();
+        assertThat(report.left().waitMs()).isNull();
+        assertThat(report.right().workMs()).isZero();
+        assertThat(report.right().waitMs()).isZero();
+    }
+
+    @Test
     void createsTwoIsolatedRunsFromTheSameInputsAndPreservesOrdinaryProjectGraph() throws Exception {
         var preview = comparisons.preview(project.id(), input);
         assertThat(preview.perSide()).isEqualTo(input.perSide());

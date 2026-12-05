@@ -47,6 +47,16 @@ function measured(value: number | null, measuredTurns: number, turns: number) {
   return value == null ? 'Нет данных' : `${format.format(value)} (${measuredTurns}/${turns} ходов)`;
 }
 
+function duration(milliseconds: number | null | undefined) {
+  if (milliseconds == null || !Number.isSafeInteger(milliseconds) || milliseconds < 0) return 'Нет данных';
+  if (milliseconds < 1000) return `${format.format(milliseconds)} мс`;
+  const seconds = Math.floor(milliseconds / 1000);
+  const minutes = Math.floor(seconds / 60);
+  if (minutes === 0) return `${format.format(seconds)} с`;
+  if (minutes < 60) return `${format.format(minutes)} мин ${seconds % 60} с`;
+  return `${format.format(Math.floor(minutes / 60))} ч ${minutes % 60} мин`;
+}
+
 function ComparisonSideReport({ title, result, side, criteria, currency, onOpenRun }: {
   title: string;
   result: ComparisonResult;
@@ -64,6 +74,8 @@ function ComparisonSideReport({ title, result, side, criteria, currency, onOpenR
   return <section className="surface graph-form" aria-label={title}>
     <h4>{title}</h4>
     <dl className="comparison-stats">
+      <dt>Работа сессий</dt><dd>{duration(result.workMs)}</dd>
+      <dt>Ожидание сессий</dt><dd>{duration(result.waitMs)}</dd>
       <dt>Ходы через шлюз</dt><dd>{format.format(usage.gatewayTurns)}</dd>
       <dt>Модели</dt><dd>{usage.models.length ? usage.models.join(', ') : 'Нет данных'}</dd>
       <dt>Входные токены</dt><dd>{measured(usage.inputTokens, usage.measuredInput, usage.gatewayTurns)}</dd>
@@ -259,6 +271,7 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
       {report?.left.budgetState === 'registration_required' && <button type="button" disabled={!ready || pending}
         onClick={registerBudget}>Сохранить бюджеты двух запусков</button>}
     </div>
+    {report && <p className="field-note">Время суммируется по сессиям. Две сессии, работающие одновременно одну минуту, дают две минуты работы.</p>}
     {report && <div className="comparison-columns">
       <ComparisonSideReport title={presetLabel(report.comparison.plan.left)} result={report.left} side={report.comparison.left}
         criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))}

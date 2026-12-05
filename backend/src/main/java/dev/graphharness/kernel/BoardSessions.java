@@ -69,6 +69,7 @@ final class BoardSessions {
                 VALUES (NEW.project_id, NEW.id, json_extract(NEW.content, '$.agentId'), 'ready');
             END
             """);
+        ComparisonTiming.initialize(connection);
         // The background service owns the data directory. A reservation from its previous process expired.
         for (String[] stranded : list(connection, """
             SELECT project_id, session_id FROM board_sessions WHERE status = 'running' AND worker IS DISTINCT FROM ?
@@ -90,7 +91,12 @@ final class BoardSessions {
     }
 
     static void stop(Connection connection, String projectId, String runId) throws SQLException {
+        stop(connection, projectId, runId, System.currentTimeMillis());
+    }
+
+    static void stop(Connection connection, String projectId, String runId, long now) throws SQLException {
         if (stopped(connection, projectId, runId)) return;
+        ComparisonTiming.stop(connection, projectId, runId, now);
         execute(connection, "INSERT INTO stopped_runs (project_id, run_id) VALUES (?, ?)", projectId, runId);
         for (String id : list(connection, """
             SELECT s.id FROM sessions s JOIN board_sessions b ON b.project_id = s.project_id AND b.session_id = s.id
@@ -143,6 +149,12 @@ final class BoardSessions {
         if (READY.equals(status) && stopped(connection, projectId, session(connection, projectId, sessionId).runId())) {
             status = WAITING;
         }
+        return set(connection, projectId, sessionId, status, System.currentTimeMillis());
+    }
+
+    static KernelBoard.WorkSession set(Connection connection, String projectId, String sessionId, String status, long now)
+        throws SQLException {
+        ComparisonTiming.transition(connection, projectId, sessionId, status, now);
         String lease = RUNNING.equals(status) ? UUID.randomUUID().toString() : null;
         if (READY.equals(status)) {
             execute(connection, """

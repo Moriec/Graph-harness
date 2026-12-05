@@ -19,6 +19,7 @@ public final class ComparisonModels {
     public record Usage(long gatewayTurns, long measuredInput, long measuredCachedInput, long measuredOutput,
                         Long inputTokens, Long cachedInputTokens, Long outputTokens, List<String> models) {}
     public record SideReport(String side, String runId, Long patchVersion, List<Observation> observations,
-                             String reviewState, AcceptanceModels.Application application, String budgetState, String turnState, Usage usage, Long costMicros) {}
+                             String reviewState, AcceptanceModels.Application application, String budgetState, String turnState, Usage usage, Long costMicros,
+                             Long workMs, Long waitMs) {}
     public record Report(Comparison comparison, SideReport left, SideReport right) {}
 }
