@@ -7,8 +7,9 @@ module.exports = {
     extraResource: [
       join(__dirname, '.bundle', 'harness-backend.jar'),
       join(__dirname, '.bundle', 'runtime'),
+      join(__dirname, '.bundle', 'llm-runtime'),
     ],
-    ignore: [/^\/\.bundle(\/|$)/, /^\/src(\/|$)/, /^\/scripts(\/|$)/],
+    ignore: [/^\/\.bundle(\/|$)/, /^\/src(\/|$)/, /^\/scripts(\/|$)/, /^\/litellm(\/|$)/],
   },
   makers: [
     {

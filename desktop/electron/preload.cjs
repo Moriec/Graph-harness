@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld('harness', {
   getBackendHealth: () => ipcRenderer.invoke('backend:health'),
   getLlmSettings: () => ipcRenderer.invoke('llm:settings'),
   addOpenAiConnection: (input) => ipcRenderer.invoke('llm:add-openai-connection', input),
+  addApiKeyConnection: (input) => ipcRenderer.invoke('llm:add-api-key-connection', input),
+  openChatGptDevicePage: () => ipcRenderer.invoke('llm:open-chatgpt-device-page'),
   removeLlmConnection: (id) => ipcRenderer.invoke('llm:remove-connection', id),
   startChatGptSignIn: () => ipcRenderer.invoke('llm:start-chatgpt-sign-in'),
   cancelChatGptSignIn: () => ipcRenderer.invoke('llm:cancel-chatgpt-sign-in'),

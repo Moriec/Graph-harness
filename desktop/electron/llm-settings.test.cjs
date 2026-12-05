@@ -43,7 +43,7 @@ test('settings use the private backend token and project the public fields', asy
   assert.deepEqual(await api.getLlmSettings(), {
     connections: [{ id: 'a', label: 'Work', kind: 'OPENAI_API_KEY', connected: true }],
     roles: [{ id: 'r', name: 'Review', connectionId: null, model: null }],
-    oauth: { status: 'IDLE', message: null },
+    oauth: { status: 'IDLE', message: null, verificationUrl: null, userCode: null },
     storagePersistent: false,
     storageMessage: 'Only stored for this session.',
   });
@@ -80,56 +80,58 @@ test('rejects path segments that could escape the intended endpoint', async (t) 
   assert.equal(requested, false);
 });
 
-test('opens the OpenAI authorization URL in main and resolves without returning it', async (t) => {
-  const url = 'https://auth.openai.com/api/accounts/authorize?state=example';
+test('device sign-in begins without opening a browser, which requires an explicit action', async (t) => {
+  const url = 'https://auth.openai.com/codex/device';
   const opened = [];
-  const api = await backend(t, (_request, response) => {
-    json(response, { authorizationUrl: url });
+  const api = await backend(t, (request, response) => {
+    if (request.method === 'POST') {
+      assert.equal(request.url, '/api/v1/llm/chatgpt/sign-in');
+      response.writeHead(204).end();
+      return;
+    }
+    json(response, { connections: [], roles: [], oauth: {
+      status: 'PENDING', message: null, verificationUrl: url, userCode: 'TEST-1234',
+      deviceAuthId: 'private',
+    } });
   }, async (target) => { opened.push(target); });
 
   assert.equal(await api.startChatGptSignIn(), undefined);
+  assert.deepEqual(opened, []);
+  assert.deepEqual((await api.getLlmSettings()).oauth, {
+    status: 'PENDING', message: null, verificationUrl: url, userCode: 'TEST-1234',
+  });
+  await api.openChatGptDevicePage();
   assert.deepEqual(opened, [url]);
 });
 
-test('cancels backend sign-in when the browser refuses to open', async (t) => {
-  const methods = [];
-  const api = await backend(t, (request, response) => {
-    methods.push(request.method);
-    if (request.method === 'DELETE') {
-      response.writeHead(204).end();
-    } else {
-      json(response, {
-        authorizationUrl: 'https://auth.openai.com/api/accounts/authorize?state=example',
-      });
-    }
-  }, async () => { throw new Error('private-url'); });
-
-  await assert.rejects(api.startChatGptSignIn(), { message: /браузер/ });
-  assert.deepEqual(methods, ['POST', 'DELETE']);
+test('does not expose device codes paired with a different verification address', async (t) => {
+  const api = await backend(t, (_request, response) => {
+    json(response, { connections: [], roles: [], oauth: {
+      status: 'PENDING', message: null, verificationUrl: 'https://auth.openai.com/codex/device?redirect=external',
+      userCode: 'TEST-1234',
+    } });
+  });
+  assert.deepEqual((await api.getLlmSettings()).oauth, {
+    status: 'PENDING', message: null, verificationUrl: null, userCode: null,
+  });
 });
 
-test('rejects authorization URLs from other origins, paths or embedded credentials', async (t) => {
-  let url;
-  const opened = [];
-  const api = await backend(t, (request, response) => {
-    if (request.method === 'DELETE') {
-      response.writeHead(204).end();
-    } else {
-      json(response, { authorizationUrl: url });
-    }
-  }, async (target) => { opened.push(target); });
+test('routes supported API keys to the provider endpoint and rejects unknown providers', async (t) => {
+  const requests = [];
+  const api = await backend(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    requests.push([request.method, request.url, JSON.parse(body)]);
+    json(response, { id: 'a', label: 'Work', kind: 'GEMINI_API_KEY', connected: true, apiKey: 'private' });
+  });
 
-  for (const candidate of [
-    'http://auth.openai.com/api/accounts/authorize',
-    'https://auth.openai.com.for-example.invalid/api/accounts/authorize',
-    'https://auth.openai.com/authorize',
-    'https://user@auth.openai.com/api/accounts/authorize',
-    'https://auth.openai.com:444/api/accounts/authorize',
-  ]) {
-    url = candidate;
-    await assert.rejects(api.startChatGptSignIn(), /адрес авторизации/);
-  }
-  assert.deepEqual(opened, []);
+  assert.deepEqual(await api.addApiKeyConnection({ provider: 'GEMINI', label: 'Work', apiKey: 'private', extra: 'ignored' }), {
+    id: 'a', label: 'Work', kind: 'GEMINI_API_KEY', connected: true,
+  });
+  await assert.rejects(api.addApiKeyConnection({ provider: 'UNKNOWN', label: 'Work', apiKey: 'private' }), /Проверьте/);
+  assert.deepEqual(requests, [['POST', '/api/v1/llm/connections/api-key', {
+    provider: 'GEMINI', label: 'Work', apiKey: 'private',
+  }]]);
 });
 
 async function temporaryDirectory(t) {
