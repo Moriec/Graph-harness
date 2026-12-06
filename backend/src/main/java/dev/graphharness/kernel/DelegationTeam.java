@@ -58,9 +58,17 @@ record DelegationTeam(String dispatcherId, String testerId, String dispatcherSes
     }
 
     static void requireDeveloper(JsonNode developer) {
-        if (!route(developer) || !granted(developer, "file_read") || !granted(developer, "file_edit")) {
+        if (!developerEligible(developer)) {
             throw KernelProblem.conflict("developer_unavailable", "Developer needs a model route, file_read and file_edit");
         }
+    }
+
+    static boolean developerEligible(JsonNode agent) {
+        return route(agent) && granted(agent, "file_read") && granted(agent, "file_edit");
+    }
+
+    static boolean testerEligible(JsonNode agent) {
+        return route(agent) && granted(agent, "review") && granted(agent, "file_read") && fileRoots(agent).contains(".");
     }
 
     static List<String> fileRoots(JsonNode agent) {
@@ -89,7 +97,7 @@ record DelegationTeam(String dispatcherId, String testerId, String dispatcherSes
         }
         var tester = GraphPermissions.agent(graph, testerId);
         // An arbitrary owner-supplied check can print any file from the checkout.
-        if (!route(tester) || !granted(tester, "review") || !granted(tester, "file_read") || !fileRoots(tester).contains(".")) {
+        if (!testerEligible(tester)) {
             throw KernelProblem.conflict("tester_unavailable", "Tester needs a model route, review and repository-wide file_read");
         }
         if (!GraphPermissions.allows(graph, dispatcherId, developerId, "handoff")
@@ -98,7 +106,7 @@ record DelegationTeam(String dispatcherId, String testerId, String dispatcherSes
         }
     }
 
-    private static boolean route(JsonNode agent) {
+    static boolean route(JsonNode agent) {
         return !agent.path("route").path("connectionId").asString("").isBlank()
             && !agent.path("route").path("model").asString("").isBlank();
     }

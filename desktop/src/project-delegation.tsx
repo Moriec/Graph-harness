@@ -36,6 +36,10 @@ const reasonLabel: Record<string, string> = {
   review_input_too_large: 'Патч или вывод команды слишком велик для полной проверки тестировщиком.',
   review_diff_encoding: 'Тестировщик не смог прочитать патч как текст.',
   acceptance_version_conflict: 'Версия патча или критериев изменилась во время проверки.',
+  graph_plan_input_too_large: 'Для выбора команды получилось слишком много возможных пар. Уточните связи передачи поручений в графе.',
+  no_eligible_team: 'В графе нет доступной команды. Проверьте права агентов, их модели и направленные связи для передачи поручений.',
+  invalid_graph_plan: 'Диспетчер не подготовил допустимый план с участниками, заданием и критериями проверки.',
+  team_selection_denied: 'Граф не разрешает работу выбранной команды. Проверьте связи и права участников.',
   team_invalid: 'Для работы нужны три разные вершины графа.',
   dispatcher_not_entry: 'Диспетчер должен быть входным агентом графа и запуска.',
   dispatcher_unavailable: 'У диспетчера отсутствует подключение или модель.',
@@ -109,16 +113,19 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
     </header>
     {error && <p className="notice error" role="alert">{error}</p>}
     {data && data.state !== 'idle' && <>
-      <p role="status"><strong>{stateLabel[data.state]}</strong>
+      <p role="status"><strong>{data.state === 'dispatching' && !data.agentId
+        ? 'Диспетчер выбирает участников и формулирует критерии' : stateLabel[data.state]}</strong>
         {!data.team && data.agentId && ' · ' + agentName(data.agentId)}{data.attempt > 0 && ` · Попытка ${data.attempt} из 2`}</p>
       {data.team && <div><h4>Участники</h4><ol>{[
         ['Диспетчер', data.team.dispatcherId, data.team.dispatcherSessionId],
         ['Разработчик', data.agentId, data.sessionId],
         ['Тестировщик', data.team.testerId, data.team.testerSessionId],
-      ].map(([role, agent, session]) => <li key={role}>{role} · {agent && (session && onSession
+      ].map(([role, agent, session]) => agent && <li key={role}>{role} · {session && onSession
         ? <button type="button" className="link-button" aria-label={`Открыть разговор: ${role}, ${agentName(agent)}`}
-          onClick={() => onSession(session)}>{agentName(agent)}</button> : agentName(agent))}</li>)}</ol></div>}
-      {expected && <p><strong>Ожидаемый результат</strong> · {expected}</p>}
+          onClick={() => onSession(session)}>{agentName(agent)}</button> : agentName(agent)}</li>)}</ol></div>}
+      {data.criteria?.length ? <div><h4>Критерии проверки</h4>
+        <ul className="delegation-prose">{data.criteria.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      </div> : !data.criteria && expected && <p><strong>Ожидаемый результат</strong> · {expected}</p>}
       {data.reason && <p className="notice">{reasonLabel[data.reason] ?? data.reason}
         {data.reason === 'tester_revise' && data.attempt === 2 && ' Исчерпаны обе попытки разработки.'}</p>}
       {data.team?.handoff && <><h4>Задание диспетчера</h4><p className="delegation-prose">{data.team.handoff}</p></>}
@@ -128,7 +135,7 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
       </details>}
       {data.checkScript && <><h4>Команда проверки
         {data.checkSource === 'owner' && ' · владелец'}
-        {data.checkSource === 'tester' && team && ` · ${agentName(team.testerId)}`}
+        {data.checkSource === 'tester' && team?.testerId && ` · ${agentName(team.testerId)}`}
       </h4><pre className="patch-diff">{data.checkScript}</pre></>}
       {data.exitCode != null && !currentReview?.report && <p>Код выхода проверки: <strong>{data.exitCode}</strong></p>}
       {data.output && !currentReview?.report && <><h4>Вывод проверки</h4><pre className="patch-diff">{data.output}</pre></>}
@@ -138,7 +145,7 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
           <strong>Патч {item.patchVersion} · критерии {item.criteriaVersion}</strong>
           <p>{item.verdict} · {verdictLabel[item.verdict] ?? item.verdict}</p>
           <p className="delegation-prose">{item.review}</p>
-          {item.feedbackDelivered && data.agentId && <p>Замечания переданы · {agentName(team.testerId)} → {agentName(data.agentId)}</p>}
+          {item.feedbackDelivered && team.testerId && data.agentId && <p>Замечания переданы · {agentName(team.testerId)} → {agentName(data.agentId)}</p>}
           {(patch || report) && <details>
             <summary>Патч и проверка</summary>
             {patch && <><h5>Изменения</h5><pre className="patch-diff">{patch.diff}</pre></>}

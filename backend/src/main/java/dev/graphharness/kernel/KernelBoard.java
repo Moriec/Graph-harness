@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
@@ -104,9 +105,7 @@ final class KernelBoard {
         if (!dependenciesComplete(connection, projectId, taskId)) {
             throw KernelProblem.conflict("task_dependencies_incomplete", "Task dependencies are incomplete");
         }
-        var capacity = agent.path("taskLimit");
-        int limit = capacity.isIntegralNumber() ? Math.max(0, capacity.asInt()) : 1;
-        if (occupied(connection, projectId, agentId) >= limit) {
+        if (!hasTaskCapacity(connection, projectId, agent)) {
             throw KernelProblem.conflict("task_capacity_exhausted", "Agent task capacity is exhausted");
         }
         var nextSession = new Session(id(), current.runId(), agentId);
@@ -174,9 +173,7 @@ final class KernelBoard {
             if (ready != null) {
                 return new WorkOffer("session", ready, null);
             }
-            var capacity = agent.path("taskLimit");
-            int limit = capacity.isIntegralNumber() ? Math.max(0, capacity.asInt()) : 1;
-            if (occupied(connection, projectId, agentId) >= limit) {
+            if (!hasTaskCapacity(connection, projectId, agent)) {
                 return new WorkOffer("idle", null, null);
             }
             var candidates = list(connection, """
@@ -352,6 +349,12 @@ final class KernelBoard {
             throw KernelProblem.conflict("task_wrong_session", "Task belongs to another session");
         }
         return task;
+    }
+
+    static boolean hasTaskCapacity(Connection connection, String projectId, JsonNode agent) throws SQLException {
+        var capacity = agent.path("taskLimit");
+        int limit = capacity.isIntegralNumber() ? Math.max(0, capacity.asInt()) : 1;
+        return limit > 0 && occupied(connection, projectId, agent.path("id").asString()) < limit;
     }
 
     private static long occupied(Connection connection, String projectId, String agentId) throws SQLException {

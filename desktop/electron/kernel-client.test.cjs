@@ -56,12 +56,14 @@ test('starts a supervised run with explicit criteria and reads its result withou
   await client.startDelegation(projectId, 'run', input);
   await client.delegation(projectId, 'run');
   await client.startDelegation(projectId, 'solo', solo);
+  await client.startGraphDelegation(projectId, 'graph', { commandId });
   const runs = `/api/v1/kernel/projects/${projectId}/runs`;
   assert.deepEqual(calls, [
     ['POST', runs, { commandId, goal: 'Fix heading', criteria: ['Heading is correct'] }],
     ['POST', runs + '/run/delegation/team', input],
     ['GET', runs + '/run/delegation', null],
     ['POST', runs + '/solo/delegation', solo],
+    ['POST', runs + '/graph/delegation/graph', { commandId }],
   ]);
 });
 
@@ -74,7 +76,9 @@ test('asks to update an older service without starting a single agent on its leg
   });
   const team = { commandId: 'start', dispatcherId: 'entry', agentId: 'dev', testerId: 'qa', checkScript: 'sh test.sh' };
   await assert.rejects(client.startDelegation(projectId, 'run', team), /[Оо]бновите службу/);
-  assert.deepEqual(calls, [`/api/v1/kernel/projects/${projectId}/runs/run/delegation/team`]);
+  await assert.rejects(client.startGraphDelegation(projectId, 'run', { commandId: 'start' }), /[Оо]бновите службу/);
+  const base = `/api/v1/kernel/projects/${projectId}/runs/run/delegation`;
+  assert.deepEqual(calls, [base + '/team', base + '/graph']);
 });
 
 test('creates a personal conversation and scopes its calendar reads and confirmations to the new session', async (t) => {

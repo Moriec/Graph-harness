@@ -5,6 +5,8 @@ import { errorMessage } from './llm';
 import { canDevelop, delegationTeam, singleDevelopers } from './delegation-api';
 import { BudgetForm } from './project-budgets';
 
+type Mode = 'graph' | 'team' | 'single' | 'publish';
+
 interface Props {
   api: ProjectResource;
   snapshot: KernelSnapshot;
@@ -19,12 +21,13 @@ interface Props {
 export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, onPublished, onStarted }: Props) {
   const [developerId, setDeveloperId] = useState('');
   const [testerId, setTesterId] = useState('');
-  const team = useMemo(() => delegationTeam(snapshot.graph, developerId, testerId), [snapshot.graph, developerId, testerId]);
-  const [mode, setMode] = useState<'team' | 'single' | 'publish'>(team.preferred ? 'team' : 'single');
+  const [mode, setMode] = useState<Mode>('graph');
   const delegated = mode !== 'publish';
-  const developers = mode === 'team' ? team.developers : singleDevelopers(snapshot.graph.agents);
-  const developer = mode === 'team' ? team.developer : developers.find(agent => agent.id === developerId) ?? developers[0];
-  const configured = mode === 'team' ? !team.problems.length : developer && canDevelop(developer);
+  const team = useMemo(() => mode === 'team' ? delegationTeam(snapshot.graph, developerId, testerId) : null,
+    [mode, snapshot.graph, developerId, testerId]);
+  const developers = team?.developers ?? (mode === 'single' ? singleDevelopers(snapshot.graph.agents) : []);
+  const developer = team ? team.developer : developers.find(agent => agent.id === developerId) ?? developers[0];
+  const configured = mode === 'graph' || (team ? !team.problems.length : developer && canDevelop(developer));
   const [checkScript, setCheckScript] = useState('');
   const [tokens, setTokens] = useState('');
   const [needsProjectBudget, setNeedsProjectBudget] = useState(false);
@@ -46,14 +49,14 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
     event.preventDefault();
     const goal = title.trim(),
       result = expected.trim();
-    if (!ready || pendingRef.current || !goal || !result) return;
+    if (!ready || pendingRef.current || !goal || (mode !== 'graph' && !result)) return;
     pendingRef.current = true;
     setPending(true);
     setError('');
     try {
       if (delegated) {
         const script = checkScript.trim();
-        if (!developer || !configured) throw Error('Настройте участников поручения.');
+        if (!configured || !snapshot.graph.entryAgentId) throw Error('Настройте участников поручения.');
         if (mode === 'single' && !script) throw Error('Укажите команду проверки.');
         const tokenLimit = tokens ? Number(tokens) : null;
         if (tokenLimit !== null && (!/^\d+$/.test(tokens) || !Number.isSafeInteger(tokenLimit) || tokenLimit < 1))
@@ -62,17 +65,21 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
           setNeedsProjectBudget(true);
           return;
         }
-        const options = mode === 'team'
-          ? { dispatcherId: team.dispatcher!.id, testerId: team.tester!.id, ...(script && { checkScript: script }) }
-          : { checkScript: script };
-        const key = JSON.stringify([goal, result, developer.id, options, tokenLimit]);
+        const manual = script ? { checkScript: script } : {};
+        const explicit = team
+          ? { agentId: developer!.id, dispatcherId: team.dispatcher!.id, testerId: team.tester!.id, ...manual }
+          : mode === 'single' ? { agentId: developer!.id, checkScript: script } : null;
+        const criteria = mode === 'graph' ? [] : [result];
+        const key = JSON.stringify([mode, goal, criteria, explicit ?? manual, tokenLimit]);
         if (delegation.current?.key !== key)
           delegation.current = { key, createId: crypto.randomUUID(), startId: crypto.randomUUID() };
         const { createId, startId } = delegation.current;
-        const run = await api.startRun(createId, goal, [result]);
+        const run = await api.startRun(createId, goal, criteria);
         if (!await api.readBudget(run.id))
           await api.saveBudget(run.id, { expectedVersion: 0, tokenLimit, moneyLimit: null });
-        const started = await api.startDelegation(run.id, { commandId: startId, agentId: developer.id, ...options });
+        const started = explicit
+          ? await api.startDelegation(run.id, { commandId: startId, ...explicit })
+          : await api.startGraphDelegation(run.id, { commandId: startId, ...manual });
         onStarted(run, started.sessionId);
         return;
       }
@@ -123,32 +130,16 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
       ) : (
         <form className="graph-form" onSubmit={submit}>
           <fieldset disabled={pending || !ready}>
-            <label>Действие
-              <select value={mode} onChange={event => {
-                setMode(event.target.value as 'team' | 'single' | 'publish');
-                setError('');
-              }}>
-                {(mode === 'team' || snapshot.graph.agents.length >= 3) && <option value="team">Поручить команде графа</option>}
-                <option value="single">Поручить одному исполнителю с проверкой</option>
-                <option value="publish">Только опубликовать на доске</option>
-              </select>
-            </label>
             <label>
-              {delegated ? 'Цель работы' : 'Название'}
-              <input
-                name="goal"
-                required
-                maxLength={1000}
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-              />
+              {mode === 'graph' ? 'Задача для графа' : delegated ? 'Цель работы' : 'Название'}
+              <textarea name="goal" required maxLength={1000} value={title} onChange={event => setTitle(event.target.value)} />
             </label>
-            <label>
+            {mode !== 'graph' && <label>
               Ожидаемый результат
               <textarea name="expected" required value={expected} onChange={(event) => setExpected(event.target.value)} />
-            </label>
-            {delegated ? <>
-              {mode === 'team' && <p><strong>Диспетчер</strong> · {team.dispatcher?.name ?? 'Входной агент не выбран'}</p>}
+            </label>}
+            {(mode === 'team' || mode === 'single') && <>
+              {team && <p><strong>Диспетчер</strong> · {team.dispatcher?.name ?? 'Входной агент не выбран'}</p>}
               <label>{mode === 'team' ? 'Разработчик' : 'Исполнитель'}
                 <select name="developer" required value={developer?.id ?? ''} onChange={event => {
                   setDeveloperId(event.target.value);
@@ -158,7 +149,7 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
                   {developers.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </select>
               </label>
-              {mode === 'team' && <>
+              {team && <>
                 <label>Тестировщик
                   <select name="tester" required value={team.tester?.id ?? ''} onChange={event => setTesterId(event.target.value)}>
                     {!team.tester && <option value="">Выберите третью вершину</option>}
@@ -179,46 +170,58 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
                 <p className="field-note">Команда выполняется в контейнере без сети. Рабочая копия доступна для чтения,
                   временные файлы можно писать в /tmp. При ненулевом коде выхода у разработчика есть одна попытка доработки.</p>
               </>}
-              <details>
-                <summary>Дополнительно</summary>
-                {mode === 'team' && commandField}
-                <label>Лимит токенов запуска
-                  <input name="runTokens" inputMode="numeric" pattern="[0-9]+" placeholder="Бюджет проекта"
-                    value={tokens} onChange={event => setTokens(event.target.value)} />
+            </>}
+            {mode === 'publish' && <>
+              {created ? (
+                <p className="field-note">Работа над целью создана. Осталось опубликовать поручение.</p>
+              ) : (
+                <label>
+                  К какому разговору относится поручение?
+                  <select value={author} onChange={(event) => setAuthor(event.target.value)}>
+                    {snapshot.graph.entryAgentId && (
+                      <option value="">Начать новый разговор · {agentName(snapshot.graph.entryAgentId)}</option>
+                    )}
+                    {sessions.map((session) => (
+                      <option key={session.id} value={session.id}>
+                        {snapshot.runs.find((run) => run.id === session.runId)?.goal} ·{' '}
+                        {agentName(session.agentId)} · {session.id.slice(0, 8)}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                <small>Оставьте поле пустым, чтобы использовать общий бюджет проекта.</small>
-              </details>
-            </> : <>
-            {created ? (
-              <p className="field-note">Работа над целью создана. Осталось опубликовать поручение.</p>
-            ) : (
+              )}
               <label>
-                К какому разговору относится поручение?
-                <select value={author} onChange={(event) => setAuthor(event.target.value)}>
-                  {snapshot.graph.entryAgentId && (
-                    <option value="">Начать новый разговор · {agentName(snapshot.graph.entryAgentId)}</option>
-                  )}
-                  {sessions.map((session) => (
-                    <option key={session.id} value={session.id}>
-                      {snapshot.runs.find((run) => run.id === session.runId)?.goal} ·{' '}
-                      {agentName(session.agentId)} · {session.id.slice(0, 8)}
+                Кому поручить?
+                <select value={target} onChange={(event) => setTarget(event.target.value)}>
+                  <option value="">Без назначения</option>
+                  {snapshot.graph.agents.map((agent) => (
+                    <option key={agent.id} value={agent.id}>
+                      {agent.name}
                     </option>
                   ))}
                 </select>
               </label>
-            )}
-            <label>
-              Кому поручить?
-              <select value={target} onChange={(event) => setTarget(event.target.value)}>
-                <option value="">Без назначения</option>
-                {snapshot.graph.agents.map((agent) => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.name}
-                  </option>
-                ))}
-              </select>
-            </label>
             </>}
+            <details>
+              <summary>Дополнительно</summary>
+              <label>Действие
+                <select name="mode" value={mode} onChange={event => {
+                  setMode(event.target.value as Mode);
+                  setError('');
+                }}>
+                  <option value="graph">Поручить графу</option>
+                  {(mode === 'team' || snapshot.graph.agents.length >= 3) && <option value="team">Выбрать участников команды</option>}
+                  <option value="single">Поручить одному исполнителю с проверкой</option>
+                  <option value="publish">Только опубликовать на доске</option>
+                </select>
+              </label>
+              {(mode === 'graph' || mode === 'team') && commandField}
+              {delegated && <label>Лимит токенов запуска
+                <input name="runTokens" inputMode="numeric" pattern="[0-9]+" placeholder="Бюджет проекта"
+                  value={tokens} onChange={event => setTokens(event.target.value)} />
+                <small>Оставьте поле пустым, чтобы использовать общий бюджет проекта.</small>
+              </label>}
+            </details>
             <div className="actions">
               <button className="primary" type="submit" disabled={delegated && (!configured || !snapshot.graph.entryAgentId || needsProjectBudget)}>
                 {delegated ? pending ? 'Запуск…' : 'Поручить и начать' : pending

@@ -20,7 +20,7 @@
     { id: 'unrouted', name: 'Без маршрута', permissions: ['file_edit', 'file_read'] },
   ];
   const snapshot = { graph: { agents, entryAgentId: 'plain' }, runs: [], sessions: [] };
-  const starts = [], runs = [], budgets = [], published = [];
+  const graphStarts = [], starts = [], runs = [], budgets = [], published = [];
   let projectBudget = null, runBudget = null, opened, current;
   const api = {
     readBudget: async id => id ? runBudget : projectBudget,
@@ -38,6 +38,7 @@
       if (starts.length === 1) throw Error('Связь прервана');
       return { sessionId: 'executor' };
     },
+    startGraphDelegation: async (id, body) => { graphStarts.push({ id, ...body }); return { sessionId: null }; },
     delegation: async id => { check(id === 'run', 'Wrong run read'); return current; },
     acceptance: async () => ({
       patches: [{ version: 1, diff: '-old\n+fixed' }, { version: 2, diff: 'other patch' }],
@@ -60,10 +61,23 @@
   }
   const click = selector => act(async () => query(selector).click());
   const submit = () => click('.new-work form button[type=submit]');
+  const setMode = async value => {
+    const control = query('[name=mode]');
+    const advanced = control.closest('details');
+    if (!advanced.open) await click('.new-work details summary');
+    await act(async () => { control.value = value; control.dispatchEvent(new Event('change', { bubbles: true })); });
+    await click('.new-work details summary');
+  };
   try {
     const formProps = { api, snapshot, ready: true, onStarted: (run, session) => { opened = { run, session }; },
       onPublished: () => {} };
     await render(NewWork, formProps);
+    const form = query('.new-work form');
+    const visibleFields = [...form.querySelectorAll('input, textarea, select')].filter(el => el.checkVisibility());
+    check(visibleFields.length === 1 && visibleFields[0].matches('textarea[name=goal]') &&
+      visibleFields[0].labels[0].textContent.includes('Задача для графа'), 'New work must open with just the graph task');
+    check(form.querySelector('button[type=submit]').innerText === 'Поручить и начать', 'Wrong primary graph action');
+    await setMode('single');
     check(query('[name=developer]').options.length === 1 && query('[name=developer]').value === 'dev', 'Wrong agent filter');
     await type('goal', 'Исправить файл');
     await type('expected', 'Проверка проходит');
@@ -115,8 +129,10 @@
     checkResult();
     check(starts.length === 2, 'Read-only refresh launched more work');
     await render(NewWork, formProps);
-    await act(async () => { const mode = query('select'); mode.value = 'publish'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
+    await setMode('publish');
     await type('goal', 'Только карточка');
+    await submit();
+    check(!published.length && !query('[name=expected]').checkValidity(), 'Published without expected result');
     await type('expected', 'Опубликована');
     await submit();
     check(published.length === 1 && starts.length === 2, 'Publish-only mode launched a delegation');
@@ -129,7 +145,25 @@
     const teamForm = graph => render(NewWork, { ...formProps, snapshot: { ...snapshot, graph } });
     runBudget = null; // A new run has no saved policy yet.
     await teamForm(teamGraph);
-    check(query('select').value === 'team' && query('[name=developer]').value === 'dev' &&
+    await type('goal', '  Исправить поиск  ');
+    await submit();
+    check(graphStarts.length === 1 && Object.keys(graphStarts[0]).sort().join() === 'commandId,id' &&
+      runs.at(-1).goal === 'Исправить поиск' && runs.at(-1).criteria.length === 0 && !opened.session,
+      'Graph must send only task and request identity; service chooses criteria and participants');
+    const graphBudget = budgets.at(-1);
+    check(graphBudget.policy.tokenLimit === null && graphBudget.policy.moneyLimit === null, 'Graph introduced its own cap');
+    await click('.new-work details summary');
+    await type('checkScript', '  bash custom-test.sh  ');
+    await type('runTokens', '57000');
+    runBudget = null;
+    await submit();
+    check(graphStarts[1]?.checkScript === 'bash custom-test.sh' && budgets.at(-1).policy.tokenLimit === 57000,
+      'Graph lost advanced check or cap');
+    await type('checkScript', '');
+    await type('runTokens', '');
+    runBudget = null;
+    await setMode('team');
+    check(query('[name=mode]').value === 'team' && query('[name=developer]').value === 'dev' &&
       query('[name=tester]').value === 'tester', 'Expected a default graph team');
     await type('goal', 'Изменить split.sh');
     await type('expected', 'Результаты разделены');
@@ -144,8 +178,8 @@
     await submit();
     check(starts[2]?.dispatcherId === 'plain' && starts[2]?.agentId === 'dev' && starts[2]?.testerId === 'tester',
       'Start did not include the selected three agents');
-    check(budgets.length === 3 && budgets[2].id === 'run' && budgets[2].policy.tokenLimit === null &&
-      budgets[2].policy.moneyLimit === null, 'Default run introduced its own cap');
+    check(budgets.length === 5 && budgets[4].id === 'run' && budgets[4].policy.tokenLimit === null &&
+      budgets[4].policy.moneyLimit === null, 'Default run introduced its own cap');
     check(!('checkScript' in starts[2]), 'Automatic check sent an empty command');
     await click('.new-work details summary');
     await type('checkScript', '  bash test.sh  ');
@@ -163,6 +197,22 @@
     for (const role of ['Диспетчер', 'Разработчик', 'Тестировщик']) await click('button[aria-label^="Открыть разговор: ' + role + '"]');
     check(visited.join(',') === 's-front,executor,s-tester', 'Role conversations point to wrong sessions');
     const refreshStatus = () => click('[aria-label="Ход поручения"] header button');
+    const completedTeam = current;
+    current = { ...completedTeam, state: 'dispatching', agentId: null, criteria: [], team: {
+      dispatcherId: 'plain', dispatcherSessionId: 's-front', testerId: null } };
+    await refreshStatus();
+    const status = () => query('[aria-label="Ход поручения"]');
+    check(query('[role=status]').textContent.includes('выбирает участников') && status().querySelectorAll('li').length === 1,
+      'Selection must only show the actual dispatcher');
+    current = { ...completedTeam, criteria: ['Поиск находит запись', 'Пустой запрос принят'] };
+    await refreshStatus();
+    check(current.criteria.every(item => status().textContent.includes(item)), 'Missing service-derived criteria');
+    current = { ...current, state: 'failed', reason: 'no_eligible_team' };
+    await refreshStatus();
+    check(query('.notice').textContent.includes('связ') && !query('.notice').textContent.includes('no_eligible_team'),
+      'Unusable graph needs an actionable explanation');
+    current = completedTeam;
+    await refreshStatus();
     const history = () => query('[aria-label="История ревью"]');
     check(!history(), 'A legacy verdict was presented as a versioned review history');
     const legacy = current;

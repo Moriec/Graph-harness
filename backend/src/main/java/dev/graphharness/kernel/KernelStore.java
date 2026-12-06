@@ -623,11 +623,11 @@ public final class KernelStore {
     }
 
     boolean canUsePresetReferences(String projectId, Graph graph, String agentId) {
-        return database().read(connection -> {
-            var project = project(connection, projectId);
-            return unresolvedPresetReferences(project, graph, agentId).isEmpty()
-                && canUseTemplateReferences(connection, project, graph, agentId);
-        });
+        return database().read(c -> canUsePresetReferences(c, project(c, projectId), graph, agentId));
+    }
+
+    boolean canUsePresetReferences(Connection c, Project project, Graph graph, String agentId) throws SQLException {
+        return unresolvedPresetReferences(project, graph, agentId).isEmpty() && canUseTemplateReferences(c, project, graph, agentId);
     }
 
     private boolean canUseTemplateReferences(Connection connection, Project project, Graph graph, String agentId)

@@ -3,7 +3,7 @@ import { agentTemplatesApi } from './agent-template-api';
 import type { AgentTemplateAdd, AgentTemplateSelection } from './agent-template-api';
 import type { BudgetInput, Harness } from './llm';
 import type { DocumentEdit } from './project-document-api';
-import type { DelegationInput } from './delegation-api';
+import type { DelegationInput, GraphDelegationInput } from './delegation-api';
 import type { MemoryFilter } from './project-owner-api';
 
 export interface KernelProject {
@@ -251,6 +251,7 @@ export function projectApi(api: Harness, targetId: number) {
       messages: (sessionId: string) => api.getKernelMessages(targetId, id, sessionId),
       startRun: (commandId: string, goal: string, criteria?: string[]) => api.startKernelRun(targetId, id, commandId, goal, criteria),
       startDelegation: (runId: string, input: DelegationInput) => api.startDelegation(targetId, id, runId, input),
+      startGraphDelegation: (runId: string, input: GraphDelegationInput) => api.startGraphDelegation(targetId, id, runId, input),
       delegation: (runId: string) => api.getDelegation(targetId, id, runId),
       documents: () => api.getProjectDocuments(targetId, id),
       document: (skill: string | null) => api.getProjectDocument(targetId, id, skill),

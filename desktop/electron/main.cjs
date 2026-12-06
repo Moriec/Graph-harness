@@ -123,6 +123,7 @@ function registerHandlers(router) {
     'kernel:messages': 'messages',
     'kernel:changes': 'changes',
     'kernel:start-run': 'startRun',
+    'kernel:start-graph-delegation': 'startGraphDelegation',
     'kernel:start-delegation': 'startDelegation',
     'kernel:delegation': 'delegation',
     'kernel:acceptance': 'acceptance',
