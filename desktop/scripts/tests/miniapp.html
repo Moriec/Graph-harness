@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mobile work overview test</title>
+<iframe title="Telegram Mini App" src="/miniapp/" style="width:390px;height:844px;border:0"></iframe>
+<output id="result">Running</output>
+<script>
+(async () => {
+  const frame = document.querySelector('iframe');
+  const doc = () => frame.contentDocument;
+  const text = () => doc().body.innerText;
+  const until = async predicate => {
+    for (let i = 0; i < 250; i++) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw Error('Timed out: ' + text().slice(0, 250));
+  };
+  const button = name => Array.from(doc().querySelectorAll('button')).find(b => !b.hidden && b.textContent.includes(name));
+  const tasks = () => Array.from(doc().querySelectorAll('button')).filter(b => b.textContent.includes('Вычитать главу'));
+  const check = (v, reason) => { if (!v) throw Error(reason); };
+  try {
+    await until(() => tasks().length === 2);
+    check(text().indexOf('Требуют решения') < text().indexOf('Активные поручения'), 'section order');
+    check(text().includes('Разрешение на команду') && text().includes('Выпустить издание'), 'decision detail');
+    check(!button('Найти иллюстрации') || button('Найти иллюстрации').disabled, 'unavailable conversation');
+    check(doc().documentElement.scrollWidth <= 390, 'overview overflows 390px mobile viewport');
+    tasks()[1].click();
+    await until(() => text().includes('Издание Б'));
+    check(text().includes('<img src=x onerror=alert(1)>') && !doc().querySelector('img'), 'render as text');
+    check(doc().documentElement.scrollWidth <= 390, 'conversation overflows mobile viewport');
+    frame.contentWindow.fixtureBack();
+    await until(() => tasks().length === 2);
+    tasks()[0].click();
+    await until(() => text().includes('недоступен'));
+    button('Назад').click();
+    await until(() => tasks().length === 2);
+    button('Обновить').click();
+    await until(() => button('Повторить'));
+    button('Повторить').click();
+    await until(() => text().includes('Активных поручений пока нет'));
+    button('Обновить').click();
+    await until(() => text().includes('Telegram') && !button('Обновить'));
+    check(!text().includes('Издание Б') && !text().includes('Вычитать главу'), 'revoked view');
+    document.querySelector('#result').textContent = 'PASS';
+  } catch (e) { document.querySelector('#result').textContent = 'FAIL ' + e.message; }
+})();
+</script>

@@ -164,6 +164,42 @@ class OwnerChannelTest {
     }
 
     @Test
+    void replacementRetiresQueuedRepliesAndLaterCompletionsButKeepsTheTaskAndConversation() throws Exception {
+        channel.configureBot(123456, "PreviousBot", new byte[]{1}, false);
+        bind();
+        String project = repository("replacement");
+        channel.receive(message(11, 100, 101, "/project " + project + " First task"));
+        var task = board.snapshot(project).tasks().getFirst();
+        var confirmation = channel.reserveDelivery();
+        channel.sent(confirmation.id(), 90);
+        var assigned = board.claim(project, task.id(), "take", "entry");
+        channel.receive(message(12, 100, 101, "Question"), (p, cmd, input) -> "Old private response");
+
+        channel.replaceBot(123456, 789012, "NewBot", new byte[]{2});
+        assertThat(channel.reserveDelivery()).isNull();
+        channel.receive(message(10, 100, 101, "/bind " + channel.newBinding().code()));
+        channel.sent(channel.reserveDelivery().id(), 42);
+        channel.receive(new OwnerChannel.Incoming(11, 100, 101, 90L, "New conversation", true));
+        assertThat(channel.reserveDelivery().text()).contains("личной сессии");
+        assertThat(store.messages(project, assigned.sessionId())).extracting(KernelModels.Message::text)
+            .doesNotContain("New conversation");
+        board.complete(project, task.id(), "finish", assigned.sessionId(), "Result from the previous bot");
+        channel.publishCompletedTransfers();
+        assertThat(channel.reserveDelivery()).isNull();
+        assertThat(board.snapshot(project).tasks().getFirst().status()).isEqualTo("completed");
+    }
+
+    @Test
+    void freshUnboundBotCannotConsumeAnOutstandingCodeFromThePreviousBot() {
+        channel.configureBot(123456, "PreviousBot", new byte[]{1}, false);
+        var old = channel.newBinding().code();
+        channel.replaceBot(123456, 789012, "NewBot", new byte[]{2});
+        channel.receive(message(10, 100, 101, "/bind " + old));
+        assertThat(channel.owner()).isNull();
+        assertThat(channel.reserveDelivery()).isNull();
+    }
+
+    @Test
     void knownReplyIsRoutedByTelegramMessageIdAndTransferDeliversSameTaskResult() throws Exception {
         String first = repository("first");
         String second = repository("second");

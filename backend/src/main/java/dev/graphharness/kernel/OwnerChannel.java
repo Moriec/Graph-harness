@@ -87,6 +87,40 @@ final class OwnerChannel {
         });
     }
 
+    void replaceBot(long expectedBot, long newBot, String username, byte[] sealedToken) {
+        initialize();
+        store.database().write(c -> {
+            var current = one(c, "SELECT id FROM telegram_bot WHERE slot=1", row -> row.getLong(1));
+            if (current == null || current != expectedBot || current == newBot) {
+                throw KernelProblem.conflict("telegram_replacement_stale", "Подключённый бот изменился. Проверьте нового бота ещё раз.");
+            }
+            if (TurnJournal.hasActiveTelegramTurn(c)) {
+                throw KernelProblem.conflict("telegram_replacement_busy", "Дождитесь ответа на последнее сообщение в Telegram.");
+            }
+            // Old forwards, task notifications and replies reference message IDs that are local to the old bot.
+            for (var reminder : list(c, "SELECT reminder_id FROM telegram_outbox WHERE state='sending' AND reminder_id IS NOT NULL",
+                    row -> row.getString(1))) {
+                setReminderState(c, reminder, "outcome_unknown");
+            }
+            execute(c, "UPDATE telegram_outbox SET state='retired', telegram_message_id=NULL, delivery_worker=NULL WHERE state!='retired'");
+            if (KernelRouting.hasTable(c, "project_transfers")) {
+                execute(c, """
+                    INSERT OR IGNORE INTO telegram_outbox(source_key,chat_id,text,state)
+                    SELECT 'task:' || task_id, 0, '', 'retired' FROM project_transfers
+                    """);
+            }
+            for (var reminder : list(c, "SELECT id FROM owner_reminders WHERE status IN ('queued','scheduled')",
+                    row -> row.getString(1))) {
+                setReminderState(c, reminder, "cancelled");
+            }
+            execute(c, "DELETE FROM telegram_owner");
+            execute(c, "DELETE FROM telegram_receipts");
+            execute(c, "UPDATE telegram_bot SET id=?,username=?,sealed_token=?,generation=generation+1 WHERE slot=1",
+                newBot, username, sealedToken);
+            return null;
+        });
+    }
+
     Binding newBinding() {
         initialize();
         byte[] secret = new byte[18];
@@ -127,13 +161,17 @@ final class OwnerChannel {
 
     void receive(Incoming incoming, PersonalReply personalReply) {
         initialize();
-        if (store.database().read(connection -> received(connection, incoming.updateId()))) {
-            return;
-        }
+        String updateKey = store.database().read(c -> {
+            if (received(c, incoming.updateId())) return null;
+            var generation = one(c, "SELECT generation FROM telegram_bot WHERE slot=1", row -> row.getLong(1));
+            String id = Long.toString(incoming.updateId());
+            return generation == null || generation == 0 ? id : id + ":" + generation;
+        });
+        if (updateKey == null) return;
         long now = clock.millis();
         if (!incoming.privateChat() || incoming.chatId() == 0 || incoming.userId() == 0
             || incoming.text() == null || incoming.text().isBlank()) {
-            record(incoming, null, now);
+            record(incoming, updateKey, null, now);
             return;
         }
 
@@ -149,9 +187,9 @@ final class OwnerChannel {
                 if (challenge != null && challenge.digest() != null && now < challenge.expiresAt()
                     && text.startsWith("/bind ") && MessageDigest.isEqual(challenge.digest(), digest(text.substring(6).strip()))) {
                     execute(connection, """
-                        UPDATE telegram_owner SET chat_id = ?, user_id = ?, bind_hash = NULL, bind_expires = NULL WHERE slot = 1
-                        """, incoming.chatId(), incoming.userId());
-                    enqueue(connection, "tg:" + incoming.updateId(), incoming.chatId(),
+                        UPDATE telegram_owner SET chat_id = ?, user_id = ?, bound_at = ?, bind_hash = NULL, bind_expires = NULL WHERE slot = 1
+                        """, incoming.chatId(), incoming.userId(), now);
+                    enqueue(connection, "tg:" + updateKey, incoming.chatId(),
                         new Notice("Привязка подтверждена. Команда /projects покажет доступные проекты, /help — действия с поручением.", null), null);
                 }
                 record(connection, incoming.updateId(), now);
@@ -160,24 +198,24 @@ final class OwnerChannel {
             return;
         }
         if (owner.chatId() != incoming.chatId() || owner.userId() != incoming.userId()) {
-            record(incoming, null, now);
+            record(incoming, updateKey, null, now);
             return;
         }
         Notice notice;
         try {
-            notice = process(incoming, personalReply);
+            notice = process(incoming, updateKey, personalReply);
         } catch (KernelProblem problem) {
             if (problem.status.is5xxServerError()) {
                 throw problem;
             }
             notice = new Notice(problem.getMessage(), null);
         }
-        record(incoming, notice, now);
+        record(incoming, updateKey, notice, now);
     }
 
-    private Notice process(Incoming incoming, PersonalReply personalReply) {
+    private Notice process(Incoming incoming, String updateKey, PersonalReply personalReply) {
         String text = incoming.text().strip();
-        String command = "telegram:" + incoming.updateId();
+        String command = "telegram:" + updateKey;
         var personal = store.openPersonal();
         if (text.startsWith("/bind ")) {
             return new Notice("Владелец уже привязан.", null);
@@ -252,7 +290,7 @@ final class OwnerChannel {
             execute(connection, """
                 INSERT OR IGNORE INTO telegram_outbox(source_key,chat_id,text,state,source_project_id,source_session_id)
                 VALUES (?,?,'','processing',?,?)
-                """, "tg:" + incoming.updateId(), incoming.chatId(), personal.id(), personal.personalSessionId());
+                """, "tg:" + updateKey, incoming.chatId(), personal.id(), personal.personalSessionId());
             return true;
         });
         if (!active) return null;
@@ -577,14 +615,14 @@ final class OwnerChannel {
         }
     }
 
-    private void record(Incoming incoming, Notice notice, long now) {
+    private void record(Incoming incoming, String updateKey, Notice notice, long now) {
         store.database().write(connection -> {
             if (received(connection, incoming.updateId())) return null;
             record(connection, incoming.updateId(), now);
             if (notice != null) {
                 execute(connection, "UPDATE telegram_outbox SET text=?,state='pending' WHERE source_key=? AND state='processing'",
-                    notice.text(), "tg:" + incoming.updateId());
-                enqueue(connection, "tg:" + incoming.updateId(), incoming.chatId(), notice, null);
+                    notice.text(), "tg:" + updateKey);
+                enqueue(connection, "tg:" + updateKey, incoming.chatId(), notice, null);
             }
             return null;
         });
@@ -727,6 +765,12 @@ final class OwnerChannel {
                     text TEXT NOT NULL, task_id TEXT, reminder_id TEXT, state TEXT NOT NULL, telegram_message_id INTEGER
                 )
                 """);
+            if (!KernelDatabase.hasColumn(connection, "telegram_bot", "generation")) {
+                execute(connection, "ALTER TABLE telegram_bot ADD COLUMN generation INTEGER NOT NULL DEFAULT 0");
+            }
+            if (!KernelDatabase.hasColumn(connection, "telegram_owner", "bound_at")) {
+                execute(connection, "ALTER TABLE telegram_owner ADD COLUMN bound_at INTEGER");
+            }
             migrateConversationOutbox(connection);
             execute(connection, """
                 CREATE INDEX IF NOT EXISTS telegram_reply_route ON telegram_outbox(chat_id, telegram_message_id)

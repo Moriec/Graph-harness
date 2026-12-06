@@ -93,12 +93,17 @@ export interface TelegramStatus {
   managedExternally: boolean;
 }
 
+export interface TelegramReplacement { confirmationId: string; botUsername: string }
+
 export interface TelegramBinding { code: string; expiresAt: string }
 
 export interface Harness {
   getTelegramStatus(targetId: number): Promise<TelegramStatus>;
   configureTelegram(targetId: number, token: string): Promise<TelegramStatus>;
   configureTelegramFile(targetId: number): Promise<TelegramStatus | null>;
+  previewTelegramReplacement(targetId: number, token: string): Promise<TelegramReplacement>;
+  previewTelegramReplacementFile(targetId: number): Promise<TelegramReplacement | null>;
+  confirmTelegramReplacement(targetId: number, confirmationId: string): Promise<TelegramStatus>;
   createTelegramBinding(targetId: number): Promise<TelegramBinding>;
   listProjectMcpServers(targetId: number, project: string): Promise<McpServer[]>;
   registerProjectMcpServer(targetId: number, project: string, server: McpServer): Promise<McpTool[]>;

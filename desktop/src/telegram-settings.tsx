@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage } from './llm';
-import type { Harness, ServiceTarget, TelegramBinding, TelegramStatus } from './llm';
+import type { Harness, ServiceTarget, TelegramBinding, TelegramReplacement, TelegramStatus } from './llm';
 
 export function TelegramSettings({ api, target }: { api: Harness; target: ServiceTarget }) {
   const [status, setStatus] = useState<TelegramStatus | null>(null);
@@ -9,6 +9,8 @@ export function TelegramSettings({ api, target }: { api: Harness; target: Servic
   const [copied, setCopied] = useState(false);
   const [readError, setReadError] = useState('');
   const [actionError, setActionError] = useState('');
+  const [replacing, setReplacing] = useState(false);
+  const [replacement, setReplacement] = useState<TelegramReplacement | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const mounted = useRef(false);
@@ -53,7 +55,7 @@ export function TelegramSettings({ api, target }: { api: Harness; target: Servic
     return () => window.clearTimeout(timer);
   }, [binding]);
 
-  async function submit(source: 'typed' | 'file' | 'bind') {
+  async function submit(source: 'typed' | 'file' | 'bind' | 'confirm') {
     if (busy) return;
     action.current++;
     setBusy(true);
@@ -62,11 +64,24 @@ export function TelegramSettings({ api, target }: { api: Harness; target: Servic
       if (source !== 'bind') {
         const credential = source === 'typed' ? input.current?.value ?? '' : '';
         if (source === 'typed' && input.current) input.current.value = '';
-        const next = source === 'file'
-          ? await api.configureTelegramFile(target.id)
-          : await api.configureTelegram(target.id, credential);
+        if (replacing && source !== 'confirm') {
+          const preview = source === 'file' ? await api.previewTelegramReplacementFile(target.id)
+            : await api.previewTelegramReplacement(target.id, credential);
+          if (mounted.current && preview) setReplacement(preview);
+          return;
+        }
+        let next: TelegramStatus | null;
+        if (source === 'confirm') {
+          if (!replacement) return;
+          next = await api.confirmTelegramReplacement(target.id, replacement.confirmationId);
+        } else {
+          next = source === 'file' ? await api.configureTelegramFile(target.id)
+            : await api.configureTelegram(target.id, credential);
+        }
         if (!mounted.current || !next) return;
         if (input.current) input.current.value = '';
+        setReplacing(false);
+        setReplacement(null);
         setStatus(next);
         setReadError('');
         setBinding(null);
@@ -85,7 +100,14 @@ export function TelegramSettings({ api, target }: { api: Harness; target: Servic
     }
   }
 
-  const existingBot = status?.configured || status?.bound;
+  function cancelReplacement() {
+    if (input.current) input.current.value = '';
+    setReplacing(false);
+    setReplacement(null);
+    setActionError('');
+  }
+
+  const existingBot = status?.configured || status?.bound || !!status?.botUsername;
   return <>
     <header className="page-heading"><h1>Telegram</h1>
       <p>Токен получит служба «{target.label}»{target.address && <> через туннель <code>{target.address}</code></>}.</p>
@@ -121,16 +143,32 @@ export function TelegramSettings({ api, target }: { api: Harness; target: Servic
             </button>
           </>}
         </section>
-        {!status.managedExternally && <form className="surface service-form" onSubmit={event => {
+        {existingBot && !status.managedExternally && !replacing && <div>
+          <button type="button" disabled={busy || !!readError} onClick={() => {
+            if (input.current) input.current.value = '';
+            setActionError('');
+            setReplacing(true);
+          }}>Сменить бота</button>
+        </div>}
+        {replacement && <section className="surface service-form">
+          <h2>Подключить @{replacement.botUsername}?</h2>
+          <p>Прежний чат потеряет доступ. Запланированные для него напоминания будут отменены. История останется в профиле, а для нового чата понадобится код привязки.</p>
+          <div className="actions">
+            <button type="button" className="primary" disabled={busy} onClick={() => void submit('confirm')}>Подтвердить смену</button>
+            <button type="button" disabled={busy} onClick={cancelReplacement}>Отмена</button>
+          </div>
+        </section>}
+        {!replacement && !status.managedExternally && <form className="surface service-form" onSubmit={event => {
           event.preventDefault();
           void submit('typed');
         }}>
-          <h2>{existingBot ? 'Обновить токен' : 'Подключить бота'}</h2>
-          <label htmlFor="telegram-token">{existingBot ? 'Новый токен того же бота' : 'Токен бота от BotFather'}</label>
+          <h2>{replacing ? 'Новый бот' : existingBot ? 'Обновить токен' : 'Подключить бота'}</h2>
+          <label htmlFor="telegram-token">{replacing ? 'Токен нового бота от BotFather' : existingBot ? 'Новый токен того же бота' : 'Токен бота от BotFather'}</label>
           <input ref={input} id="telegram-token" type="password" autoComplete="off" spellCheck={false} required maxLength={512} disabled={busy} />
           <div className="actions">
-            <button className="primary" type="submit" disabled={busy || !!readError}>Сохранить токен</button>
+            <button className="primary" type="submit" disabled={busy || !!readError}>{replacing ? 'Проверить бота' : 'Сохранить токен'}</button>
             <button type="button" disabled={busy || !!readError} onClick={() => void submit('file')}>Выбрать файл с токеном</button>
+            {replacing && <button type="button" disabled={busy} onClick={cancelReplacement}>Отмена</button>}
           </div>
         </form>}
       </>}

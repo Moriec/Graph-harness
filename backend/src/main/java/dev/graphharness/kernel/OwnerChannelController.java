@@ -47,6 +47,18 @@ final class OwnerChannelController {
         return telegram.configure(input.token());
     }
 
+    @PostMapping("/telegram/replacement")
+    TelegramRuntime.Replacement preview(@RequestBody TelegramToken input) {
+        return telegram.previewReplacement(input.token());
+    }
+
+    @PostMapping("/telegram/replacement/confirm")
+    TelegramRuntime.Status replace(@RequestBody ReplacementConfirmation input) {
+        return telegram.confirmReplacement(input.confirmationId());
+    }
+
+    record ReplacementConfirmation(String confirmationId) {}
+
     @GetMapping("/reminders")
     List<OwnerChannel.Reminder> reminders() {
         return channel.reminders();

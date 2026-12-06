@@ -460,6 +460,108 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OwnerTelegramStatus' }
         default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/personal/telegram/replacement:
+    post:
+      operationId: previewTelegramBotReplacement
+      summary: Verify the new bot and issue a short-lived confirmation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, format: password, writeOnly: true }
+      responses:
+        '200':
+          description: The verified candidate bot
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [confirmationId, botUsername]
+                properties:
+                  confirmationId: { type: string }
+                  botUsername: { type: string }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/personal/telegram/replacement/confirm:
+    post:
+      operationId: confirmTelegramBotReplacement
+      summary: Switch to the verified bot and invalidate its predecessor's owner binding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmationId]
+              properties:
+                confirmationId: { type: string }
+      responses:
+        '200':
+          description: Updated Telegram status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerTelegramStatus' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /miniapp/overview:
+    post:
+      operationId: telegramMiniAppOverview
+      security: []
+      summary: Read decisions and active work for the owner authenticated by Telegram initData
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [initData]
+              properties:
+                initData: { type: string, writeOnly: true, description: Signed launch data from Telegram }
+      responses:
+        '200':
+          description: Pending decisions and active tasks in registered projects
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [decisions, tasks, truncated]
+                properties:
+                  decisions: { type: array, items: { type: object, required: [projectId, projectName, title, goal] } }
+                  tasks: { type: array, items: { type: object, required: [projectId, projectName, taskId, title, status, canOpen] } }
+                  truncated: { type: boolean }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /miniapp/conversation:
+    post:
+      operationId: telegramMiniAppConversation
+      security: []
+      summary: Read the conversation corresponding to the selected task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [initData, projectId, taskId]
+              properties:
+                initData: { type: string, writeOnly: true }
+                projectId: { type: string }
+                taskId: { type: string }
+      responses:
+        '200':
+          description: Messages in the project's task conversation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectName, title, messages, truncated]
+                properties:
+                  projectName: { type: string }
+                  title: { type: string }
+                  messages: { type: array, items: { type: object, required: [role, text] } }
+                  truncated: { type: boolean }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/personal/telegram/bind:
     post:
       operationId: createTelegramBinding

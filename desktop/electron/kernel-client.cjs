@@ -37,7 +37,10 @@ function memoryPath(id, sessionId) {
 
 // Upstream errors may echo submitted credentials. Only local messages cross Telegram IPC.
 const telegramErrors = new Map([
-  ['telegram_bot_mismatch', 'К этому профилю подключён другой бот. Укажите токен прежнего бота.'],
+  ['telegram_bot_mismatch', 'К этому профилю подключён другой бот. Для другого аккаунта выберите «Сменить бота».'],
+  ['telegram_replacement_stale', 'Проверка устарела. Нажмите «Отмена» и заново выберите нового бота.'],
+  ['telegram_replacement_invalid', 'Для смены нужен токен другого бота. Токен текущего можно обновить отдельно.'],
+  ['telegram_replacement_busy', 'Бот обрабатывает сообщение. Повторите подтверждение через несколько секунд.'],
   ['telegram_legacy_binding', 'Запустите службу с прежним файлом токена, чтобы подтвердить бота для существующей привязки.'],
   ['telegram_busy', 'Telegram обслуживает другой экземпляр службы. Настройте бота в нём или остановите этот экземпляр.'],
   ['telegram_managed_externally', 'Токен задан в настройках запуска службы. Измените его в указанном там файле.'],
@@ -78,12 +81,12 @@ function createKernelClient({ endpoint, token }) {
     return value;
   }
 
-  async function telegramStatus(method, body) {
+  async function telegramStatus(method, body, path = '/personal/telegram') {
     let value;
     try {
-      value = await request(method, '/personal/telegram', body, 25_000);
+      value = await request(method, path, body, 25_000);
     } catch (error) {
-      const fallback = method === 'PUT' ? 'Не удалось подключить бота. Проверьте токен и доступ службы к Telegram.'
+      const fallback = method !== 'GET' ? 'Не удалось подключить бота. Проверьте токен и доступ службы к Telegram.'
         : 'Не удалось получить состояние Telegram.';
       throw Error(telegramErrors.get(error.code) ?? fallback);
     }
@@ -208,6 +211,21 @@ function createKernelClient({ endpoint, token }) {
         throw Error('Укажите токен Telegram от BotFather.');
       }
       return telegramStatus('PUT', { token: token.trim() });
+    },
+    async previewTelegramReplacement(token) {
+      if (typeof token !== 'string' || token.length > 512 || !/^\d+:[A-Za-z0-9_-]+$/.test(token.trim())) {
+        throw Error('Укажите токен Telegram от BotFather.');
+      }
+      try {
+        const { confirmationId, botUsername } = await request('POST', '/personal/telegram/replacement', { token: token.trim() }, 25_000);
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(confirmationId ?? '') || !/^[A-Za-z0-9_]{1,32}$/.test(botUsername ?? '')) throw Error();
+        return { confirmationId, botUsername };
+      } catch (error) {
+        throw Error(telegramErrors.get(error.code) ?? 'Не удалось проверить нового бота. Проверьте токен и соединение.');
+      }
+    },
+    confirmTelegramReplacement(confirmationId) {
+      return telegramStatus('POST', { confirmationId }, '/personal/telegram/replacement/confirm');
     },
     async createTelegramBinding() {
       try {

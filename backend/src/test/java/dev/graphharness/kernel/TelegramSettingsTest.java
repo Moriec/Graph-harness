@@ -196,6 +196,97 @@ class TelegramSettingsTest {
     }
 
     @Test
+    void replacementRequiresNewConfirmationAndFreshBindingAndIsolatesOverlappingUpdates() throws Exception {
+        try (var app = start()) {
+            assertThat(configure(app, TOKEN).statusCode()).isEqualTo(200);
+            var channel = app.getBean(OwnerChannel.class);
+            var store = app.getBean(KernelStore.class);
+            var firstCode = channel.newBinding().code();
+            channel.receive(new OwnerChannel.Incoming(10, 100, 100, null, "/bind " + firstCode, true));
+            channel.receive(new OwnerChannel.Incoming(11, 100, 100, null, "Old message", true));
+            var previousReminder = channel.remind(new OwnerChannel.NewReminder("old-reminder", "Old reminder",
+                "2099-12-01T10:00", "UTC"));
+            var project = store.openPersonal();
+            assertThat(preview(app, "789012:wrong").statusCode()).isEqualTo(400);
+            assertThat(preview(app, TOKEN).statusCode()).isEqualTo(409);
+            var first = preview(app, OTHER);
+            assertThat(first.statusCode()).isEqualTo(200);
+            var preview = preview(app, OTHER);
+            var result = JSON.readTree(preview.body());
+            assertThat(result.path("botUsername").asString()).isEqualTo("OtherFixtureBot");
+            assertThat(preview.body()).doesNotContain(OTHER);
+            assertThat(otherPolls.get()).isZero();
+            assertThat(confirm(app, JSON.readTree(first.body()).path("confirmationId").asString()).statusCode()).isEqualTo(409);
+            assertThat(channel.owner()).isEqualTo(new OwnerChannel.Owner(100, 100));
+            var id = result.path("confirmationId").asString();
+            var changed = confirm(app, id);
+            assertThat(changed.statusCode()).isEqualTo(200);
+            assertThat(JSON.readTree(changed.body()).path("bound").asBoolean()).isFalse();
+            assertThat(confirm(app, id).statusCode()).isEqualTo(409);
+            assertThat(channel.offset()).isZero();
+            assertThat(channel.reserveDelivery()).isNull();
+            assertThat(channel.reminders()).filteredOn(r -> r.id().equals(previousReminder.id()))
+                .extracting(OwnerChannel.Reminder::status).containsExactly("cancelled");
+            channel.receive(new OwnerChannel.Incoming(9, 100, 100, null, "/bind " + firstCode, true));
+            assertThat(channel.owner()).isNull();
+            var code = channel.newBinding().code();
+            channel.receive(new OwnerChannel.Incoming(10, 200, 200, null, "/bind " + code, true));
+            channel.receive(new OwnerChannel.Incoming(11, 200, 200, null, "New message", true));
+            channel.receive(new OwnerChannel.Incoming(12, 100, 100, null, "Old chat must be ignored", true));
+            assertThat(store.messages(project.id(), project.personalSessionId())).extracting(KernelModels.Message::text)
+                .containsExactly("Old message", "New message");
+        }
+        try (var restarted = start()) {
+            var channel = restarted.getBean(OwnerChannel.class);
+            assertThat(channel.bot().id()).isEqualTo(789012L);
+            assertThat(channel.owner()).isEqualTo(new OwnerChannel.Owner(200, 200));
+        }
+    }
+
+    @Test
+    void replacementRemainsAvailableWhenTheSavedBotHasARevokedToken() throws Exception {
+        try (var app = start()) {
+            assertThat(configure(app, TOKEN).statusCode()).isEqualTo(200);
+        }
+        refuseDelivery.set(true);
+        try (var app = start()) {
+            var status = JSON.readTree(request(app, "GET", "", null).body());
+            assertThat(status.path("configured").asBoolean()).isFalse();
+            assertThat(status.path("botUsername").asString()).isEqualTo("FixtureBot");
+            refuseDelivery.set(false);
+            assertThat(preview(app, OTHER).statusCode()).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void refusesToSwitchDuringAnInFlightSendAndRetainsConfirmationForRetry() throws Exception {
+        try (var app = start()) {
+            assertThat(configure(app, TOKEN).statusCode()).isEqualTo(200);
+            var id = JSON.readTree(preview(app, OTHER).body()).path("confirmationId").asString();
+            var channel = app.getBean(OwnerChannel.class);
+            var latch = new CountDownLatch(1);
+            pendingSend.set(latch);
+            try {
+                channel.receive(new OwnerChannel.Incoming(10, 100, 100, null, "/bind " + channel.newBinding().code(), true));
+                org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> sends.get() > 0);
+                assertThat(confirm(app, id).body()).contains("telegram_replacement_busy");
+                assertThat(otherPolls.get()).isZero();
+                assertThat(channel.owner()).isEqualTo(new OwnerChannel.Owner(100, 100));
+            } finally { latch.countDown(); }
+            org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> sent.get() != null);
+            assertThat(confirm(app, id).statusCode()).isEqualTo(200);
+        }
+    }
+
+    private HttpResponse<String> preview(ConfigurableApplicationContext app, String token) throws Exception {
+        return request(app, "POST", "/replacement", JSON.writeValueAsString(java.util.Map.of("token", token)));
+    }
+
+    private HttpResponse<String> confirm(ConfigurableApplicationContext app, String id) throws Exception {
+        return request(app, "POST", "/replacement/confirm", JSON.writeValueAsString(java.util.Map.of("confirmationId", id)));
+    }
+
+    @Test
     void retainsHostManagedSettingsAndRejectsLegacyRebindingToAnUnknownBot() throws Exception {
         try (var app = start()) {
             var channel = app.getBean(OwnerChannel.class);
