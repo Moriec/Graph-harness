@@ -1,3 +1,4 @@
+import { PresetGraphPreview } from './preset-graph-preview';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage } from './llm';
@@ -43,6 +44,7 @@ function graphSettings(graph: KernelGraph) {
 export function ProjectPresets({ service, project, projectId, ready, onApplied }: Props) {
   const [presets, setPresets] = useState<KernelPreset[]>([]);
   const [selectedId, setSelectedId] = useState('');
+  const [loadedGraph, setLoadedGraph] = useState<PresetConfiguration>();
   const [loadedVersion, setLoadedVersion] = useState(0);
   const [versionInput, setVersionInput] = useState('');
   const [name, setName] = useState('');
@@ -69,6 +71,7 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied }
 
   function load(preset: KernelPreset) {
     setSelectedId(preset.id);
+    setLoadedGraph(preset.configuration);
     setLoadedVersion(preset.version);
     setVersionInput(String(preset.version));
     setName(preset.name);
@@ -172,15 +175,6 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied }
 
   return <section className="graph-form" aria-label="Библиотека пресетов">
     <h3>Библиотека пресетов</h3>
-    <form className="surface graph-form" onSubmit={create}>
-      <label>Имя нового пресета <input required maxLength={200} value={newName} onChange={(event) => setNewName(event.target.value)} /></label>
-      <label>Основа <select value={source} onChange={(event) => setSource(event.target.value as Source)}>
-        <option value="empty">Пустой граф</option>
-        <option value="copy" disabled={!selected}>Открытая версия пресета</option>
-        <option value="project">Текущий граф проекта</option>
-      </select></label>
-      <div><button type="submit" disabled={!ready || pending || (source === 'copy' && !selected)}>Создать пресет</button></div>
-    </form>
     <label>Пресет из библиотеки <select value={selectedId} disabled={pending} onChange={(event) => {
       const choice = presets.find((preset) => preset.id === event.target.value);
       if (choice) load(choice);
@@ -191,35 +185,16 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied }
     }}>
       <option value="">Выберите пресет</option>
       {presets.map((preset) => <option key={preset.id} value={preset.id}>
-        {preset.name} · версия {preset.version} · {preset.id.slice(0, 8)}
+        {preset.name} · версия {preset.version}
       </option>)}
     </select></label>
     {selected && <>
-      <form className="graph-form" onSubmit={rename}>
-        <label>Имя пресета <input value={name} onChange={(event) => setName(event.target.value)} required maxLength={200} /></label>
-        <div><button type="submit" disabled={!ready || pending || name.trim() === selected.name}>Сохранить имя</button></div>
-      </form>
-      <form className="graph-form" onSubmit={readVersion}>
-        <label>Номер версии <input type="number" min={1} max={selected.version} required value={versionInput}
-          onChange={(event) => setVersionInput(event.target.value)} /></label>
-        <div><button type="submit" disabled={!ready || pending}>Открыть версию</button></div>
-      </form>
-      <form className="graph-form" onSubmit={saveVersion}>
-        <label>Конфигурация графа JSON · версия {loadedVersion}
-          <textarea className="preset-config-editor" rows={12} value={draft} required spellCheck={false}
-            onChange={(event) => setDraft(event.target.value)} />
-        </label>
-        <div><button type="submit" disabled={!ready || pending}>Сохранить новой версией</button></div>
-      </form>
+      {loadedGraph && <PresetGraphPreview graph={preview?.after ?? loadedGraph} />}
       <div>
         <button type="button" disabled={!ready || pending} onClick={loadPreview}>Предпросмотр применения версии {loadedVersion}</button>
       </div>
       {preview && <section className="surface graph-form" aria-label="Изменения графа">
         <p>Вершины {preview.before.agents.length} → {preview.after.agents.length}, связи {preview.before.links.length} → {preview.after.links.length}</p>
-        <div className="comparison-columns">
-          <div><h4>До</h4><ul>{preview.before.agents.map((agent) => <li key={agent.id}>{agent.name}</li>)}</ul></div>
-          <div><h4>После</h4><ul>{preview.after.agents.map((agent) => <li key={agent.id}>{agent.name}</li>)}</ul></div>
-        </div>
         <details>
           <summary>Настройки графа до и после</summary>
           <div className="comparison-columns">
@@ -233,7 +208,36 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied }
         <div><button type="button" className="primary" disabled={!ready || pending || !!preview.unresolved.length}
           onClick={apply}>Применить к проекту</button></div>
       </section>}
+      <details><summary>Настроить версию пресета</summary>
+        <form className="graph-form" onSubmit={rename}>
+          <label>Имя пресета <input value={name} onChange={(event) => setName(event.target.value)} required maxLength={200} /></label>
+          <div><button type="submit" disabled={!ready || pending || name.trim() === selected.name}>Сохранить имя</button></div>
+        </form>
+        <form className="graph-form" onSubmit={readVersion}>
+          <label>Номер версии <input type="number" min={1} max={selected.version} required value={versionInput}
+            onChange={(event) => setVersionInput(event.target.value)} /></label>
+          <div><button type="submit" disabled={!ready || pending}>Открыть версию</button></div>
+        </form>
+        <form className="graph-form" onSubmit={saveVersion}>
+          <label>Конфигурация графа JSON · версия {loadedVersion}
+            <textarea className="preset-config-editor" rows={12} value={draft} required spellCheck={false}
+              onChange={(event) => setDraft(event.target.value)} />
+          </label>
+          <div><button type="submit" disabled={!ready || pending}>Сохранить новой версией</button></div>
+        </form>
+      </details>
     </>}
+    <details><summary>Создать пресет</summary>
+      <form className="surface graph-form" onSubmit={create}>
+        <label>Имя нового пресета <input required maxLength={200} value={newName} onChange={(event) => setNewName(event.target.value)} /></label>
+        <label>Основа <select value={source} onChange={(event) => setSource(event.target.value as Source)}>
+          <option value="empty">Пустой граф</option>
+          <option value="copy" disabled={!selected}>Открытая версия пресета</option>
+          <option value="project">Текущий граф проекта</option>
+        </select></label>
+        <div><button type="submit" disabled={!ready || pending || (source === 'copy' && !selected)}>Создать пресет</button></div>
+      </form>
+    </details>
     {error && <p className="notice error" role="alert">{error}</p>}
     {status && <p className="notice" role="status">{status}</p>}
   </section>;

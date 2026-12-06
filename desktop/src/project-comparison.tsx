@@ -71,29 +71,33 @@ function ComparisonSideReport({ title, result, side, criteria, currency, onOpenR
     ? new Intl.NumberFormat('ru-RU', { style: 'currency', currency, currencyDisplay: 'code', maximumFractionDigits: 6 })
       .format(costMicros / 1_000_000)
     : 'Неизвестна';
-  return <section className="surface graph-form" aria-label={title}>
+  return <section className="surface graph-form comparison-result" aria-label={title}>
     <h4>{title}</h4>
-    <dl className="comparison-stats">
-      <dt>Работа сессий</dt><dd>{duration(result.workMs)}</dd>
-      <dt>Ожидание сессий</dt><dd>{duration(result.waitMs)}</dd>
-      {result.turnTiming && <><dt>Измеренные ходы</dt><dd>{duration(result.turnTiming.durationMs)} ({result.turnTiming.measuredTurns}/{result.turnTiming.tracedTurns} в трассе)</dd></>}
-      <dt>Ходы через шлюз</dt><dd>{format.format(usage.gatewayTurns)}</dd>
-      <dt>Модели</dt><dd>{usage.models.length ? usage.models.join(', ') : 'Нет данных'}</dd>
-      <dt>Входные токены</dt><dd>{measured(usage.inputTokens, usage.measuredInput, usage.gatewayTurns)}</dd>
-      <dt>Из кэша</dt><dd>{measured(usage.cachedInputTokens, usage.measuredCachedInput, usage.gatewayTurns)}</dd>
-      <dt>Выходные токены</dt><dd>{measured(usage.outputTokens, usage.measuredOutput, usage.gatewayTurns)}</dd>
-      <dt>Стоимость</dt><dd>{cost}</dd>
-      <dt>Бюджет</dt><dd>{result.budgetState === 'registered' ? 'Подтверждён' : 'Ожидает подтверждения шлюзом'}</dd>
-      {result.turnState && <><dt>Последний ход</dt><dd>{label(result.turnState)}</dd></>}
-      <dt>Голосование</dt><dd>{label(result.reviewState)}</dd>
-      {result.application && <><dt>Применение</dt><dd>{label(result.application.state)}</dd></>}
-    </dl>
+    <p><strong>{result.observations.filter(item => item.status === 'passed').length} из {Object.keys(criteria).length}</strong> условий пройдено</p>
+    <p>Стоимость · {cost}</p>
     <ul className="comparison-observations">{result.observations.map((observation) => <li key={observation.criterionId}>
       <strong>{criteria[observation.criterionId] ?? observation.criterionId}</strong>
       <p>{label(observation.status)}</p>
       {observation.observation && <p>{observation.observation}</p>}
       {observation.artifactRef && <p className="field-note">Отчёт {observation.artifactRef}</p>}
     </li>)}</ul>
+    <details><summary>Подробные метрики</summary>
+      <dl className="comparison-stats">
+        <dt>Работа сессий</dt><dd>{duration(result.workMs)}</dd>
+        <dt>Ожидание сессий</dt><dd>{duration(result.waitMs)}</dd>
+        {result.turnTiming && <><dt>Измеренные ходы</dt><dd>{duration(result.turnTiming.durationMs)} ({result.turnTiming.measuredTurns}/{result.turnTiming.tracedTurns} в трассе)</dd></>}
+        <dt>Ходы через шлюз</dt><dd>{format.format(usage.gatewayTurns)}</dd>
+        <dt>Модели</dt><dd>{usage.models.length ? usage.models.join(', ') : 'Нет данных'}</dd>
+        <dt>Входные токены</dt><dd>{measured(usage.inputTokens, usage.measuredInput, usage.gatewayTurns)}</dd>
+        <dt>Из кэша</dt><dd>{measured(usage.cachedInputTokens, usage.measuredCachedInput, usage.gatewayTurns)}</dd>
+        <dt>Выходные токены</dt><dd>{measured(usage.outputTokens, usage.measuredOutput, usage.gatewayTurns)}</dd>
+        <dt>Бюджет</dt><dd>{result.budgetState === 'registered' ? 'Подтверждён' : 'Ожидает подтверждения шлюзом'}</dd>
+        {result.turnState && <><dt>Последний ход</dt><dd>{label(result.turnState)}</dd></>}
+        <dt>Голосование</dt><dd>{label(result.reviewState)}</dd>
+        {result.application && <><dt>Применение</dt><dd>{label(result.application.state)}</dd></>}
+      </dl>
+      <p className="field-note">Время работы суммируется по сессиям.</p>
+    </details>
     <div><button type="button" onClick={() => onOpenRun(side)}>Разговор этой команды</button></div>
   </section>;
 }
@@ -211,10 +215,13 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
 
   return <section className="graph-form" aria-label="Сравнение пресетов">
     <h3>Сравнение пресетов</h3>
-    <form className="surface graph-form" onSubmit={showPreview} onChange={() => { setPreview(undefined); setError(''); }}>
+    <form className="surface graph-form" onInvalidCapture={event => {
+      const details = (event.target as HTMLElement).closest('details');
+      if (details) details.open = true;
+    }} onSubmit={showPreview} onChange={() => { setPreview(undefined); setError(''); }}>
       <fieldset className="comparison-fieldset graph-form" disabled={!ready || pending}>
-        <legend>Двойная отправка формы</legend>
-        <p className="field-note">Форма использует стенд gh16-form-v1. Каждое обязательное условие проверяется в Chromium.</p>
+        <legend>Две команды, одна задача</legend>
+        <p className="field-note">Обе команды получат одинаковые условия. На учебном стенде Chromium проверяет форму отправки.</p>
         <div className="comparison-columns">
           <div className="graph-form">
             <label>Первый пресет <select aria-label="Первый пресет" required value={leftId} onChange={(event) => {
@@ -223,10 +230,8 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
               setLeftVersion(String(next?.version ?? 1));
             }}>
               <option value="">Выберите пресет</option>
-              {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name} · {preset.id.slice(0, 8)}</option>)}
+              {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
             </select></label>
-            <label>Версия первого пресета <input type="number" min={1} max={left?.version} required value={leftVersion}
-              onChange={(event) => setLeftVersion(event.target.value)} /></label>
           </div>
           <div className="graph-form">
             <label>Второй пресет <select aria-label="Второй пресет" required value={rightId} onChange={(event) => {
@@ -235,34 +240,41 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
               setRightVersion(String(next?.version ?? 1));
             }}>
               <option value="">Выберите пресет</option>
-              {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name} · {preset.id.slice(0, 8)}</option>)}
+              {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
             </select></label>
-            <label>Версия второго пресета <input type="number" min={1} max={right?.version} required value={rightVersion}
-              onChange={(event) => setRightVersion(event.target.value)} /></label>
           </div>
         </div>
         <label>Цель <input value={goal} onChange={(event) => setGoal(event.target.value)} required maxLength={1000} /></label>
-        <label>Git-коммит <input value={base} placeholder="Полный хеш коммита" onChange={(event) => setBase(event.target.value)}
-          pattern="[0-9a-fA-F]{40}|[0-9a-fA-F]{64}" required /></label>
         <label>Обязательные условия, по одному на строку
           <textarea value={conditions} onChange={(event) => setConditions(event.target.value)} required rows={3} />
         </label>
-        <label>Общий исходный контекст
-          <textarea value={materials} onChange={(event) => setMaterials(event.target.value)} rows={2} />
-        </label>
-        <label>Лимит токенов на попытку <input type="number" min={1} required value={tokens}
-          onChange={(event) => setTokens(event.target.value)} /></label>
+        <details open={suggestedBase ? undefined : true}>
+          <summary>Настройки сравнения</summary>
+          <div className="graph-form">
+            <label>Git-коммит <input value={base} placeholder="Полный хеш коммита" onChange={(event) => setBase(event.target.value)}
+              pattern="[0-9a-fA-F]{40}|[0-9a-fA-F]{64}" required /></label>
+            <label>Версия первого пресета <input type="number" min={1} max={left?.version} required value={leftVersion}
+              onChange={(event) => setLeftVersion(event.target.value)} /></label>
+            <label>Версия второго пресета <input type="number" min={1} max={right?.version} required value={rightVersion}
+              onChange={(event) => setRightVersion(event.target.value)} /></label>
+            <label>Общий исходный контекст
+              <textarea value={materials} onChange={(event) => setMaterials(event.target.value)} rows={2} />
+            </label>
+            <label>Лимит токенов на попытку <input type="number" min={1} required value={tokens}
+              onChange={(event) => setTokens(event.target.value)} /></label>
+          </div>
+        </details>
         <div><button type="submit">Предпросмотр сравнения</button></div>
       </fieldset>
     </form>
     {preview && <section className="surface graph-form" aria-label="План сравнения">
       <h4>План сравнения</h4>
       <p>{presetLabel(preview.plan.left)} · {presetLabel(preview.plan.right)}</p>
-      <p>Git-коммит <code>{preview.plan.scenario.base}</code></p>
+      <p>{preview.plan.scenario.goal}</p>
       <p>{format.format(preview.plan.perSide.tokens ?? 0)} токенов на сторону, {format.format(preview.plan.total.tokens ?? 0)} суммарно</p>
       <div><button type="button" className="primary" disabled={!ready || pending} onClick={start}>Создать два запуска</button></div>
     </section>}
-    <div className="project-toolbar">
+    {saved.length > 0 && <div className="project-toolbar">
       <label>Сохранённое сравнение <select value={selected} disabled={!ready || pending}
         onChange={(event) => readReport(event.target.value)}>
         <option value="">Выберите сравнение</option>
@@ -271,8 +283,7 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
       <button type="button" disabled={!ready || pending || !selected} onClick={() => readReport(selected)}>Обновить отчёт</button>
       {report?.left.budgetState === 'registration_required' && <button type="button" disabled={!ready || pending}
         onClick={registerBudget}>Сохранить бюджеты двух запусков</button>}
-    </div>
-    {report && <p className="field-note">Время суммируется по сессиям. Две сессии, работающие одновременно одну минуту, дают две минуты работы.</p>}
+    </div>}
     {report && <div className="comparison-columns">
       <ComparisonSideReport title={presetLabel(report.comparison.plan.left)} result={report.left} side={report.comparison.left}
         criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))}

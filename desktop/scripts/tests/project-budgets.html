@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Project budget form regression</title>
+<link rel="stylesheet" href="../../src/styles.css">
+<div id="root"></div><output id="result" hidden>Running</output>
+<script type="module">
+  import { act, createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { ProjectBudgets } from '../../src/project-budgets.tsx';
+
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const query = selector => document.querySelector(selector);
+  function check(condition, message) { if (!condition) throw Error(message); }
+  async function type(input, value) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  try {
+    let saved;
+    const project = {
+      readBudget: async () => saved ? { policy: saved.policy, remaining: { money: saved.policy.moneyLimit.amountMicros } } : null,
+      saveBudget: async (runId, policy) => { saved = { runId, policy }; },
+    };
+    const root = createRoot(query('#root'));
+    await act(async () => root.render(createElement(ProjectBudgets, { project, ready: true, runs: [] })));
+    const amount = query('input[inputmode=decimal]');
+    const hint = document.getElementById(amount.getAttribute('aria-describedby'));
+    check(hint?.checkVisibility() && /2\.50/.test(hint.innerText) && /шести/.test(hint.innerText), 'Amount guidance is missing or hidden');
+    check(!query('input[maxlength="3"]'), 'Currency should appear when an amount is entered');
+    await type(amount, '2.50');
+    const currency = query('input[maxlength="3"]');
+    check(currency?.required && currency.labels[0].innerText.includes('USD'), 'Currency example or required flag missing');
+    await type(currency, 'usd');
+    await act(async () => query('button[type=submit]').click());
+    check(saved?.runId === null && saved.policy.tokenLimit === null, 'Unexpected scope or token limit');
+    check(saved.policy.moneyLimit.currency === 'USD' && saved.policy.moneyLimit.amountMicros === 2500000, 'Wrong unit or currency');
+    check(query('[role=status]')?.innerText.includes('сохранён'), 'Save confirmation missing');
+    query('#result').textContent = 'PASS';
+  } catch (error) {
+    query('#result').textContent = 'FAIL: ' + error.message;
+    throw error;
+  }
+</script>

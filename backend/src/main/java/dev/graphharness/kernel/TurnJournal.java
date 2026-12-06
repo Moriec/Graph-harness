@@ -188,6 +188,12 @@ final class TurnJournal {
         });
     }
 
+    static boolean hasActiveTurn(Connection c, String projectId, String sessionId) throws SQLException {
+        return KernelRouting.hasTable(c, "session_turns") && one(c, """
+            SELECT 1 FROM session_turns WHERE project_id=? AND session_id=? AND state='running' AND worker=?
+            """, r -> true, projectId, sessionId, WORKER) != null;
+    }
+
     static List<SessionTurns.Outcome> outcomes(Connection connection, String projectId, String runId) throws SQLException {
         boolean initialized = one(connection, "SELECT 1 FROM sqlite_schema WHERE name = 'session_turns' AND type = 'table'",
             row -> row.getInt(1)) != null;

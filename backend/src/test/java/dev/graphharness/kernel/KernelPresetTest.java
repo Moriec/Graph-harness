@@ -163,6 +163,23 @@ class KernelPresetTest {
     }
 
     @Test
+    void practicalTeamsCanBePreviewedAndAppliedAndKeepEditsOnRestart() throws Exception {
+        for (String id : List.of("quick-fix", "diagnosis", "documentation")) {
+            var preset = store.getPreset(id, 1L);
+            var project = project(id);
+            var selection = new PresetModels.Selection(id, 1L);
+            var preview = store.previewPreset(project.id(), selection);
+            assertThat(preview.unresolved()).isEmpty();
+            assertThat(preset.configuration().agents()).allMatch(agent -> !agent.instructions().isBlank());
+            assertThat(preview.after().links()).isNotEmpty();
+            assertThat(store.applyPreset(project.id(), new PresetModels.Apply("apply", selection,
+                preview.before().revision(), true))).isEqualTo(preview.after());
+        }
+        store.renamePreset("quick-fix", "Моя команда");
+        assertThat(new KernelStore(data).getPreset("quick-fix", 1L).name()).isEqualTo("Моя команда");
+    }
+
+    @Test
     void migratesV1AndRetainsHistoricalCommandReplay() throws Exception {
         var old = temp.resolve("old.sqlite");
         var agent = JSON.createObjectNode().put("id", "entry").put("name", "Existing");
@@ -193,7 +210,8 @@ class KernelPresetTest {
         }
 
         var upgraded = new KernelStore(old);
-        assertThat(upgraded.listPresets()).extracting(PresetModels.Preset::id).containsExactlyInAnyOrder("artel", "specialists");
+        assertThat(upgraded.listPresets()).extracting(PresetModels.Preset::id).containsExactlyInAnyOrder(
+            "artel", "specialists", "quick-fix", "diagnosis", "documentation");
         assertThat(upgraded.saveGraph("old", new KernelModels.SaveGraph("legacy", 0L, "entry", List.of(agent), List.of())))
             .isEqualTo(upgraded.snapshot("old").graph());
         assertThat(upgraded.snapshot("old").graph().revision()).isEqualTo(1);

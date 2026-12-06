@@ -18,7 +18,7 @@ import { emptyActivity, foldActivity } from './graph-activity';
 import { ProjectBudgets } from './project-budgets';
 import { ProjectGraph } from './project-graph';
 import { ProjectCommandReview } from './project-command-review';
-import { ProjectMemory } from './project-memory';
+import { ConversationMessages, DeleteConversation } from './project-memory';
 import { ProjectDocuments } from './project-documents';
 import { ProjectMcp } from './project-mcp';
 import { ProjectPresetSelector } from './project-preset-selector';
@@ -144,7 +144,7 @@ export function Projects({ api, target, ready, navigation, onShow }: ProjectsPro
   </>;
 }
 
-type ProjectPage = 'overview' | 'new' | 'decision' | 'graph' | 'board' | 'history' | 'presets' | 'comparisons' | 'commands' | 'memory' | 'budgets' | 'documents' | 'mcp';
+type ProjectPage = 'overview' | 'new' | 'decision' | 'graph' | 'board' | 'history' | 'presets' | 'comparisons' | 'commands' | 'budgets' | 'documents' | 'mcp';
 
 function ProjectDetails({ service, project, ready, viewportKey }: {
   service: ProjectApi; project: KernelProject; ready: boolean; viewportKey: string;
@@ -162,6 +162,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
   const projectBody = useRef<HTMLElement>(null);
   const [events, setEvents] = useState<KernelEvent[]>([]);
   const [selectedSession, setSelectedSession] = useState('');
+  const [deletingSession, setDeletingSession] = useState('');
   const [selectedRun, setSelectedRun] = useState('');
   const [comparisonGraphs, setComparisonGraphs] = useState<Record<string, KernelGraph>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -187,11 +188,13 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
   const createPersonalCommand = useRef<string | null>(null);
   const creatingPersonal = useRef(false);
   const pendingCommand = useRef<{ id: string; goal: string } | null>(null);
-  const sessionId = selectedSession || project.personalSessionId || snapshot?.sessions[0]?.id;
+  const canonicalSession = snapshot?.project.personalSessionId ?? project.personalSessionId;
+  const selectionExists = project.kind === 'repository' || snapshot?.sessions.some(item => item.id === selectedSession);
+  const sessionId = (selectionExists && selectedSession) || canonicalSession || snapshot?.sessions[0]?.id;
   visibleSession.current = sessionId;
   const session = snapshot?.sessions.find((entry) => entry.id === sessionId);
   const personalChoices = project.kind === 'personal' && snapshot
-    ? personalChatChoices(snapshot.sessions, project.personalSessionId, chatTitles) : [];
+    ? personalChatChoices(snapshot.sessions, canonicalSession, chatTitles) : [];
   const personalChoice = personalChoices.find(choice => choice.id === sessionId);
   const prompt = sessionId ? drafts[sessionId] ?? '' : '';
   const shownHistory = history?.sessionId === sessionId ? history : undefined;
@@ -345,6 +348,18 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
     setPage('history'); requestAnimationFrame(()=>projectBody.current?.querySelector<HTMLElement>('.conversation-heading h2')?.focus());
   }
 
+  function onConversationDeleted(deleted: string, canonical: string) {
+    setDeletingSession('');
+    turnCommands.current.delete(deleted);
+    setDrafts(current => { const next = { ...current }; delete next[deleted]; return next; });
+    setChatTitles(current => { const next = { ...current }; delete next[deleted]; return next; });
+    setSnapshot(current => current && {
+      ...current, project: { ...current.project, personalSessionId: canonical },
+      sessions: current.sessions.filter(item => item.id !== deleted),
+    });
+    openSession(canonical);
+  }
+
   async function createPersonalChat() {
     if (!ready || creatingPersonal.current) return;
     creatingPersonal.current = true;
@@ -445,7 +460,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         <button aria-pressed={page==='graph'} onClick={()=>returnAgent?returnToGraph():setPage('graph')}>Граф</button>
         {project.kind==='repository' && <button aria-pressed={page==='board'} onClick={()=>{setReturnAgent('');setPage('board');}}>Доска</button>}
         <details className="workspace-tools"><summary>Инструменты</summary><div>{([
-          ...(project.kind === 'repository' ? [['history','Разговоры и запуски']] : []),['memory','Память'],['budgets','Бюджет'],['mcp','Серверы MCP'],...(project.kind==='repository' ? [['documents','Навыки и инструкции'],['presets','Пресеты'],['comparisons','Сравнение'],['commands','Команды']] : []),
+          ...(project.kind === 'repository' ? [['history','Разговоры и запуски']] : []),['budgets','Бюджет'],['mcp','Серверы MCP'],...(project.kind==='repository' ? [['documents','Навыки и инструкции'],['presets','Пресеты'],['comparisons','Сравнение'],['commands','Команды']] : []),
         ] as [ProjectPage,string][]).map(([id,label])=><button key={id} onClick={event=>{event.currentTarget.closest('details')!.open=false;setOverviewTask(undefined);setWorkOrigin('');setPage(id);}}>{label}</button>)}</div></details>
       </nav>
       {project.kind==='repository' && <div hidden={page!=='overview'}><WorkOverview activePage={page==='overview'} project={api} snapshot={snapshot} tasks={tasks} boardLoaded={boardLoaded} boardError={boardError} activity={activity} syncError={readError} ready={ready}
@@ -514,9 +529,6 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
       {page === 'budgets' && <ProjectBudgets project={api} ready={ready} runs={snapshot.runs} />}
       {page === 'documents' && project.kind === 'repository' && <ProjectDocuments key={project.id} project={api} ready={ready} />}
       {page === 'mcp' && <ProjectMcp key={project.id} project={api} ready={ready} />}
-      {page === 'memory' && (sessionId
-        ? <ProjectMemory key={sessionId} project={api} sessionId={sessionId} ready={ready} />
-        : <p className="field-note">Откройте разговор в проекте для поиска по памяти.</p>)}
       <div hidden={page !== 'history'} className="project-history">
         {workOrigin && <button className="link-button" onClick={backToOverview}>← К обзору</button>}
         {project.kind === 'personal' && <label className="session-select">Личные разговоры
@@ -525,7 +537,20 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
             {personalChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           </select>
         </label>}
-        <div className="conversation-heading"><h2 tabIndex={-1}>{overviewTask?.title ?? personalChoice?.label ?? snapshot.runs.find(run => run.id === session?.runId)?.goal ?? 'Разговор'}</h2>
+        <div className="conversation-heading"><div className="conversation-title"><h2 tabIndex={-1}>{overviewTask?.title ?? personalChoice?.label ?? snapshot.runs.find(run => run.id === session?.runId)?.goal ?? 'Разговор'}</h2>
+          {personalChoice && <details className="workspace-tools chat-menu" key={personalChoice.id}>
+            <summary aria-label="Действия с разговором" title="Действия с разговором">⋯</summary>
+            <div><button type="button" disabled={!ready || pending || turnPending} onClick={event => {
+              event.currentTarget.closest('details')!.open = false;
+              setDeletingSession(personalChoice.id);
+            }}>Удалить разговор…</button></div>
+          </details>}</div>
+          {personalChoice && deletingSession === personalChoice.id && page === 'history' && ready &&
+            <DeleteConversation key={personalChoice.id} project={api} sessionId={personalChoice.id} ready={ready}
+              title={personalChoice.label} onCancel={() => {
+                setDeletingSession('');
+                projectBody.current?.querySelector<HTMLElement>('.chat-menu summary')?.focus();
+              }} onDeleted={onConversationDeleted} />}
           {selectedAgent && <p>{selectedAgent.name}{overviewTask && !overviewTask.sessionId && ' · Автор поручения'}</p>}</div>
         {(project.kind === 'repository' || snapshot.runs.length > 0) && <details className="session-runs"><summary>Разговоры по целям проекта</summary>
         <ul>{snapshot.runs.map((run) => <li key={run.id}>
@@ -538,7 +563,8 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         </details>}<h3>Сообщения</h3>
 
         {shownHistory?.error && <p className="notice error" role="alert">{shownHistory.error}</p>}
-        <ul className="conversation-messages">{shownHistory?.messages.map(message=><li key={message.id}><strong>{{user:'Вы',assistant:selectedAgent?.name ?? 'Агент',tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong><p>{message.text}</p></li>)}</ul>
+        {sessionId && <ConversationMessages key={`messages:${sessionId}`} project={api} sessionId={sessionId} ready={ready && page === 'history'}
+          cursor={snapshot.cursor} turnRefresh={turnRefresh} messages={shownHistory?.messages ?? []} agentName={selectedAgent?.name ?? 'Агент'} />}
         {sessionId && (!selectedAgent?.route?.connectionId || !selectedAgent.route.model) && <p className="notice">Выберите подключение и модель, чтобы написать этому агенту. <button onClick={()=>{
             setPage('graph');
             requestAnimationFrame(()=>{

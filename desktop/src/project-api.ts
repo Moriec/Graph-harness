@@ -232,6 +232,10 @@ export function projectApi(api: Harness, targetId: number) {
       decideCommand: (ticket: string, approve: boolean) => api.decideCommand(targetId, id, ticket, approve),
       memoryProposals: (sessionId: string) => api.getMemoryProposals(targetId, id, sessionId),
       confirmMemoryProposal: (sessionId: string, proposalId: string) => api.confirmMemoryProposal(targetId, id, sessionId, proposalId),
+      skipMemoryProposal: (sessionId: string, proposalId: string) => api.skipMemoryProposal(targetId, id, sessionId, proposalId),
+      savedConversationMemory: (sessionId: string) => api.getSavedConversationMemory(targetId, id, sessionId),
+      deletePersonalSession: (sessionId: string, commandId: string, forgetMemoryIds: string[]) =>
+        api.deletePersonalSession(targetId, id, sessionId, commandId, forgetMemoryIds),
       searchMemory: (sessionId: string, filter: MemoryFilter) => api.searchMemory(targetId, id, sessionId, filter),
       memorySource: (sessionId: string, findingId: string) => api.getMemorySource(targetId, id, sessionId, findingId),
       usage: (runId: string) => api.getUsageSummary(targetId, { projectId: id, runId }),

@@ -52,8 +52,9 @@ export interface MemoryHit {
     kind: string;
     text: string;
     taskId: string | null;
-    sourceSessionId: string;
-    sourceMessageId: string;
+    sourceSessionId: string | null;
+    sourceMessageId: string | null;
+    sourceUrl: string | null;
     confirmedAt: string;
   };
   score: number | null;

@@ -29,6 +29,7 @@
     }),
     getKernelChanges: async () => ({ page: { events: [], nextCursor: 'personal:1' } }),
     getSessionWork: async (_target, _project, sessionId) => ({ sessionId, status: 'ready' }),
+    getMemoryProposals: async () => [],
     getCalendarProposals: async (_target, sessionId) => { calendars.push(sessionId); return []; },
     createKernelPersonalSession: async (_target, projectId, commandId) => {
       check(projectId === project.id, 'Wrong project for the personal conversation');

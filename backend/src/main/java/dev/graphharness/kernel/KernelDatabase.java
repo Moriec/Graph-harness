@@ -49,6 +49,7 @@ final class KernelDatabase {
                 if (current < 5) {
                     migrate(connection, 5);
                 }
+                PresetLibrary.installPracticalTeams(connection);
                 return null;
             });
         } catch (IOException | SQLException exception) {

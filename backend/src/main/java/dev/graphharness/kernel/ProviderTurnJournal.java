@@ -5,6 +5,8 @@ import static dev.graphharness.turn.TurnLoop.*;
 
 import java.nio.charset.StandardCharsets;
 import java.security.*;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.*;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.SerializationFeature;
@@ -83,6 +85,33 @@ public final class ProviderTurnJournal {
             message.continuationRef(),digest(new Continuation(request.scope(),request.route(),message))));
         if (vendor == null) throw failure("continuation_unavailable","not_sent");
         return vendor;
+    }
+
+    /** Keep request keys and accounting while dropping reply and continuation text for this conversation. */
+    static void forgetConversation(Connection c, String projectId, String sessionId) throws SQLException {
+        if (!KernelRouting.hasTable(c, "provider_turns")) return;
+        execute(c, "CREATE TEMP TABLE forgotten_requests(id TEXT PRIMARY KEY)");
+        if (KernelRouting.hasTable(c, "gateway_calls")) {
+            execute(c, """
+                INSERT OR IGNORE INTO forgotten_requests
+                SELECT request_id FROM gateway_calls WHERE project_id=? AND json_extract(content,'$.invocation.sessionId')=?
+                """, projectId, sessionId);
+        }
+        if (KernelRouting.hasTable(c, "session_turns")) {
+            execute(c, """
+                INSERT OR IGNORE INTO forgotten_requests
+                SELECT json_extract(t.value,'$.requestId') FROM session_turns s, json_each(s.response,'$.trace') t
+                WHERE s.project_id=? AND s.session_id=?
+                """, projectId, sessionId);
+        }
+        if (KernelRouting.hasTable(c, "provider_continuations")) {
+            execute(c, """
+                DELETE FROM provider_continuations WHERE ref IN (
+                    SELECT json_extract(reply,'$.message.continuationRef') FROM provider_turns
+                    WHERE id IN (SELECT id FROM forgotten_requests))
+                """);
+        }
+        execute(c, "UPDATE provider_turns SET reply=NULL WHERE id IN (SELECT id FROM forgotten_requests)");
     }
 
     private static GatewayFailure failure(String code,String dispatch) {

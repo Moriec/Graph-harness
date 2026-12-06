@@ -30,14 +30,16 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 final class KernelController {
     private final KernelStore store;
     private final KernelEventStream streams;
+    private final MemoryStore memory;
 
     private final Path projectsRoot;
 
-    KernelController(KernelStore store, KernelEventStream streams,
+    KernelController(KernelStore store, KernelEventStream streams, MemoryStore memory,
                      @Value("${HARNESS_PROJECTS_DIR:${user.home}/Graph Harness/Projects}") Path projectsRoot) {
         this.projectsRoot = projectsRoot;
         this.store = store;
         this.streams = streams;
+        this.memory = memory;
     }
 
     @GetMapping("/projects")
@@ -112,6 +114,12 @@ final class KernelController {
     @ResponseStatus(HttpStatus.CREATED)
     Session openPersonalSession(@PathVariable String projectId, @RequestBody OpenPersonalSession request) {
         return store.openPersonalSession(projectId, request);
+    }
+
+    @PostMapping("/projects/{projectId}/sessions/{sessionId}/delete")
+    PersonalConversations.Deleted deletePersonalSession(@PathVariable String projectId, @PathVariable String sessionId,
+                                                        @RequestBody PersonalConversations.Delete request) {
+        return memory.deleteConversation(projectId, sessionId, request);
     }
 
     @PostMapping("/projects/{projectId}/runs/{runId}/sessions")

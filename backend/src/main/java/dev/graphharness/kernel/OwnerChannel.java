@@ -246,7 +246,8 @@ final class OwnerChannel {
                 String session = linked.sessionId() == null ? store.getRun(project, run).entrySessionId() : linked.sessionId();
                 var hit = memory.search(project, session, parts[3], null, null, 1).stream().findFirst()
                     .orElseThrow(() -> KernelProblem.missing("Находка"));
-                yield hit.finding().text() + "\nИсточник " + hit.finding().sourceUrl();
+                var finding = hit.finding();
+                yield finding.sourceUrl() == null ? finding.text() : finding.text() + "\nИсточник " + finding.sourceUrl();
             }
             case "/review" -> {
                 var state = acceptance.snapshot(project, run);

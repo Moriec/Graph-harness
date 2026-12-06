@@ -104,6 +104,43 @@ class KernelEndpointTest {
     }
 
     @Test
+    void deletesOnlyAnAuthenticatedPersonalConversationAndSupportsInlineSkip() throws Exception {
+        var personal = request("POST", "/personal", null, 200);
+        String project = projectPath(personal.path("id").asString());
+        String chat = request("POST", project + "/personal-sessions", """
+            {"commandId":"delete-endpoint-chat"}
+            """, 201).path("id").asString();
+        String route = project + "/sessions/" + chat;
+        String message = request("POST", route + "/messages", """
+            {"commandId":"delete-endpoint-message","role":"user","text":"a note"}
+            """, 201).path("id").asString();
+        String proposal = request("POST", route + "/memory/proposals", """
+            {"commandId":"delete-endpoint-proposal","messageId":"%s","kind":"finding","text":"a note"}
+            """.formatted(message), 200).path("id").asString();
+        var delete = """
+            {"commandId":"delete-endpoint","forgetMemoryIds":[]}
+            """;
+        var unauthorized = HttpRequest.newBuilder(uri(route + "/delete")).header("Content-Type","application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(delete)).build();
+        assertThat(client.send(unauthorized, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        request("POST", route + "/memory/proposals/" + proposal + "/skip", null, 204);
+        assertThat(request("GET", route + "/memory/proposals", null, 200).size()).isZero();
+        assertThat(request("GET", route + "/memory/saved", null, 200).size()).isZero();
+        var result = request("POST", route + "/delete", delete, 200);
+        assertThat(result.path("deletedSessionId").asString()).isEqualTo(chat);
+        assertThat(result.path("personalSessionId")).isEqualTo(personal.path("personalSessionId"));
+        request("GET", route + "/messages", null, 404);
+        var repository = open("guard-delete");
+        saveGraph(repository);
+        var run = request("POST", projectPath(repository) + "/runs", """
+            {"commandId":"protected-run","goal":"keep this","criteria":[]}
+            """, 201);
+        var runRoute = projectPath(repository) + "/sessions/" + run.path("entrySessionId").asString();
+        request("POST", runRoute + "/delete", delete, 404);
+        request("GET", runRoute + "/messages", null, 200);
+    }
+
+    @Test
     void registersOwnerBudgetsForPersonalProjectsAndExactRepositoryRuns() throws Exception {
         String budget = "/gateway-usage/budget";
         String personal = request("POST", "/personal", null, 200).path("id").stringValue();

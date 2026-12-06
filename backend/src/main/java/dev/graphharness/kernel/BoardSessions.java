@@ -107,6 +107,12 @@ final class BoardSessions {
         appendEvent(connection, projectId, "run.stopped", java.util.Map.of("runId", runId));
     }
 
+    static boolean hasActiveLease(Connection c, String projectId, String sessionId) throws SQLException {
+        return KernelRouting.hasTable(c, "board_sessions") && one(c, """
+            SELECT 1 FROM board_sessions WHERE project_id=? AND session_id=? AND status='running' AND worker=?
+            """, r -> true, projectId, sessionId, WORKER) != null;
+    }
+
     static boolean modelBusy(Connection connection, String projectId, String agentId) throws SQLException {
         return one(connection, """
             SELECT 1 FROM board_sessions WHERE project_id = ? AND agent_id = ? AND status = 'running'

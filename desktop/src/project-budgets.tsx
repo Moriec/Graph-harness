@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage } from './llm';
 import type { BudgetView } from './llm';
@@ -20,6 +20,7 @@ export function ProjectBudgets({ project, ready, runs }: {
 }
 
 function BudgetForm({ project, runId, ready }: { project: ProjectResource; runId: string | null; ready: boolean }) {
+  const moneyHint = useId();
   const [view, setView] = useState<BudgetView | null>();
   const [tokens, setTokens] = useState('');
   const [currency, setCurrency] = useState('');
@@ -88,13 +89,14 @@ function BudgetForm({ project, runId, ready }: { project: ProjectResource; runId
     </label>
     <fieldset className="comparison-fieldset graph-form" disabled={unlimited || !ready || view === undefined || pending}>
       <label>Лимит токенов <input inputMode="numeric" value={tokens} onChange={(event) => setTokens(event.target.value)} /></label>
-      <label>Лимит расходов <input inputMode="decimal" value={money} onChange={(event) => setMoney(event.target.value)} /></label>
+      <label>Лимит расходов <input inputMode="decimal" placeholder="Например, 2.50" aria-describedby={moneyHint}
+        value={money} onChange={(event) => setMoney(event.target.value)} /></label>
+      <p className="field-note" id={moneyHint}>Введите сумму в валюте тарифа, например 10 или 2.50. Можно указать до шести цифр после точки. Оставьте поле пустым, если ограничиваете только токены.</p>
       {money && <label>Валюта лимита расходов
         <input required maxLength={3} placeholder="Например, USD" value={currency}
           onChange={(event) => setCurrency(event.target.value.toUpperCase())} />
         <span className="field-note">Введите код валюты тарифа модели, например USD для долларов США.</span>
       </label>}
-      {!money && <p className="field-note">Чтобы ограничить только токены, оставьте лимит расходов пустым.</p>}
     </fieldset>
     <div className="project-toolbar">
       <button type="submit" disabled={!ready || pending || view === undefined}>Сохранить бюджет</button>
