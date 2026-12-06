@@ -38,25 +38,25 @@ export function SessionInspector({ agent, snapshot, tasks, activity, boardError,
   const related = id ? sessionTasks(id, tasks) : [];
   const name = (agentId: string) => snapshot.graph.agents.find(a => a.id === agentId)?.name ?? agentId;
   return <div className="session-inspection">
-    <div className="inspector-eyebrow">Инспектор вершины</div>
+    <div className="inspector-eyebrow">Агент проекта</div>
     <h3>{agent.name}</h3>
-    {!session ? <p className="inspector-note">У вершины пока нет сессий.</p> : <>
+    {!session ? <p className="inspector-note">У этого агента пока нет разговоров. Назначьте ему поручение в обзоре работ.</p> : <>
       <div className="session-heading">
-        <h4>Сессия</h4>
+        <h4>Разговор</h4>
         <span className={`state-label state-${status ?? 'unknown'}`}>{status && sessionLabels[status] || 'Нет данных'}</span>
       </div>
       {sessions.length === 1 ? <div className="session-identity">
         <code title={session.id}>{session.id.slice(0, 8)}</code>
-        <span>{snapshot.runs.find(r => r.id === session.runId)?.goal ?? 'Личная сессия'}</span>
+        <span>{snapshot.runs.find(r => r.id === session.runId)?.goal ?? 'Личный разговор'}</span>
       </div> : <label className="session-select">
-        <span className="sr-only">Сессия вершины</span>
+        <span className="sr-only">Разговор агента</span>
         <select value={session.id} onChange={(event) => setPicked(event.target.value)}>
           {sessions.map(item => <option key={item.id} value={item.id}>
-            {snapshot.runs.find(r => r.id === item.runId)?.goal ?? 'Личная сессия'} · {item.id.slice(0, 8)}
+            {snapshot.runs.find(r => r.id === item.runId)?.goal ?? 'Личный разговор'} · {item.id.slice(0, 8)}
           </option>)}
         </select>
       </label>}
-      {(!ready || readError) && <p className="inspector-note" role="status">Свежие сведения о сессии недоступны.</p>}
+      {(!ready || readError) && <p className="inspector-note" role="status">Не удалось обновить состояние разговора.</p>}
       {status === 'waiting' && <div className="wait-cause">
         <strong>{question?.status === 'blocked' ? 'Ответ заблокирован' : 'Причина ожидания'}</strong>
         <p>{question ? (question.status === 'blocked' ? 'Вопрос заблокирован' : 'Ждёт ответа') + ' · ' + name(question.targetAgentId)
@@ -69,12 +69,12 @@ export function SessionInspector({ agent, snapshot, tasks, activity, boardError,
       {boardError && <p className="inspector-note">{boardError}</p>}
       {related.length > 0 ? <ul className="inspector-tasks">{related.map(task => <li key={task.id}>
         <button type="button" onClick={() => onTask(task.id, agent.id)}>
-          <span className="task-meta">{task.sessionId === id ? 'Исполняет' : 'Поставила сессия'} · {taskLabels[task.status]}</span>
+          <span className="task-meta">{task.sessionId === id ? 'Исполняет' : 'Поставил поручение'} · {taskLabels[task.status]}</span>
           <strong>{task.title}<span aria-hidden="true">↗</span></strong>
           {task.transferToAgentId && <small>Передача · {name(task.transferToAgentId)}</small>}
         </button>
-      </li>)}</ul> : !boardError && <p className="inspector-note">У сессии нет связанных поручений на доске.</p>}
-      <button className="link-button session-history-link" type="button" onClick={() => onSession(session.id)}>Открыть историю сессии →</button>
+      </li>)}</ul> : !boardError && <p className="inspector-note">В этом разговоре пока нет поручений на доске.</p>}
+      <button className="link-button session-history-link" type="button" onClick={() => onSession(session.id)}>Открыть разговор →</button>
     </>}
   </div>;
 }

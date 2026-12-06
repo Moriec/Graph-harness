@@ -1067,6 +1067,31 @@ paths:
           description: Missing or invalid launch token
         default:
           $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/create:
+    post:
+      operationId: createKernelProject
+      summary: Create a named repository in the selected service's projects directory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, commandId]
+              properties:
+                name: {type: string, maxLength: 80}
+                commandId: {type: string, format: uuid}
+      responses:
+        '200':
+          description: The initialized project, including a retry of the same request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelProject'
+        '409':
+          description: The selected name is already in use
+        default:
+          $ref: '#/components/responses/KernelProblem'
   /api/v1/kernel/personal:
     post:
       operationId: openPersonalSpace

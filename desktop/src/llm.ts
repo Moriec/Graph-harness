@@ -113,6 +113,8 @@ export interface Harness {
   previewKernelPreset(targetId: number, id: string, selection: PresetSelection): Promise<PresetPreview>;
   applyKernelPreset(targetId: number, id: string, body: PresetApplication): Promise<KernelGraph>;
   listKernelProjects(targetId: number): Promise<KernelProject[]>;
+  chooseKernelFolder(targetId: number): Promise<KernelProject | null>;
+  createKernelProject(targetId: number, name: string, commandId: string): Promise<KernelProject>;
   openKernelProject(targetId: number, directory: string): Promise<KernelProject>;
   getKernelSnapshot(targetId: number, id: string): Promise<KernelSnapshot>;
   getKernelChanges(targetId: number, id: string, cursor: string): Promise<KernelChanges>;

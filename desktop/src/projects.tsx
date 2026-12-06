@@ -47,6 +47,8 @@ export function Projects({ api, target, ready, navigation, onShow }: ProjectsPro
   const preference='graph-harness:project:'+JSON.stringify([target.mode,target.address]);
   const [visited, setVisited] = useState<string[]>([]);
   const [directory, setDirectory] = useState('');
+  const [newName, setNewName] = useState('');
+  const createRequest = useRef<{ name: string; id: string } | null>(null);
   const [opening, setOpening] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -77,13 +79,17 @@ export function Projects({ api, target, ready, navigation, onShow }: ProjectsPro
     setOpening(false);
   }
 
-  async function open(load: () => Promise<KernelProject>) {
+  async function open(load: () => Promise<KernelProject | null>) {
     if (!ready || pending) return;
     setPending(true);
     try {
+      setError('');
       const opened = await load();
+      if (!opened) return;
       setProjects((current) => current.some(({ id }) => id === opened.id) ? current : [...current, opened]);
       select(opened);
+      setNewName('');
+      createRequest.current = null;
       setError('');
     } catch (failure) {
       setError(errorMessage(failure, 'Не удалось открыть пространство.'));
@@ -94,17 +100,35 @@ export function Projects({ api, target, ready, navigation, onShow }: ProjectsPro
 
   const projectList=<><ul className="project-list">{projects.map(item=><li key={item.id}>
     <button type="button" aria-pressed={showing===item.id} title={item.directory ?? ''} onClick={()=>select(item)}>{projectName(item)}</button>
-  </li>)}</ul><button className="link-button open-project" onClick={()=>{onShow();setOpening(true);}}>Открыть проект</button></>;
+  </li>)}</ul><button className="link-button open-project" onClick={()=>{onShow();setOpening(true);}}>Добавить проект</button></>;
   return <>
     {navigation ? createPortal(projectList,navigation) : projectList}
-    {(!showing || opening) && <section className="surface project-opening"><h1>{opening || !projects.length ? 'Открыть проект' : 'Выберите проект'}</h1>
+    {(!showing || opening) && <section className="surface project-opening"><h1>{opening || !projects.length ? 'Добавить проект' : 'Выберите проект'}</h1>
       {!ready && <p className="notice" role="status">Проверяем связь со службой. Доступность указана в боковой панели.</p>}
       {ready && !loaded && !error && <p role="status">Загрузка проектов…</p>}
       {loaded && !opening && projects.length>1 && <p>Выберите рабочий проект в боковой панели.</p>}
-      {(opening || loaded && !projects.length) && <form className="graph-form" onSubmit={event=>{event.preventDefault();void open(()=>service.open(directory.trim()));}}>
-        <label>Путь к репозиторию на хосте «{target.label}»<input value={directory} onChange={event=>setDirectory(event.target.value)} required /></label>
-        <div className="actions"><button className="primary" disabled={!ready || pending}>Открыть репозиторий</button><button type="button" disabled={!ready || pending} onClick={()=>void open(service.openPersonal)}>Личное пространство</button>{showing && <button type="button" onClick={()=>setOpening(false)}>Отмена</button>}</div>
-      </form>}
+      {(opening || loaded && !projects.length) && <div className="graph-form">
+        <form className="graph-form" onSubmit={event => {
+          event.preventDefault();
+          const name = newName.trim();
+          if (!name) return;
+          if (createRequest.current?.name !== name) createRequest.current = { name, id: crypto.randomUUID() };
+          const id = createRequest.current.id;
+          void open(() => service.create(name, id));
+        }}>
+          <label>Название нового проекта<input required maxLength={80} value={newName} onChange={event => setNewName(event.target.value)} /></label>
+          <div><button className="primary" disabled={!ready || pending || !newName.trim()}>Создать проект</button></div>
+          <small>Папка и Git-репозиторий будут созданы на хосте «{target.label}».</small>
+        </form>
+        {target.mode === 'local'
+          ? <div><button disabled={!ready || pending} onClick={() => void open(service.chooseFolder)}>Открыть папку проекта…</button></div>
+          : <form className="graph-form" onSubmit={event => {event.preventDefault(); void open(() => service.open(directory.trim()));}}>
+              <label>Путь к папке Git на сервере «{target.label}»<input value={directory} onChange={event => setDirectory(event.target.value)} required /></label>
+              <div><button disabled={!ready || pending}>Открыть папку на сервере</button></div>
+            </form>}
+        <div className="actions"><button disabled={!ready || pending} onClick={() => void open(service.openPersonal)}>Личный разговор</button>
+          {showing && <button disabled={pending} onClick={() => setOpening(false)}>Отмена</button>}</div>
+      </div>}
     </section>}
     {error && <p className="notice error" role="alert">{error}</p>}
     {projects.filter(({ id }) => visited.includes(id)).map((item) => (
@@ -243,7 +267,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
     let active = true;
     void api.messages(sessionId).then(
       (history) => { if (active) { setMessages(history); setHistoryError(''); } },
-      (failure: unknown) => { if (active) setHistoryError(errorMessage(failure, 'Не удалось прочитать историю сессии.')); },
+      (failure: unknown) => { if (active) setHistoryError(errorMessage(failure, 'Не удалось прочитать историю разговора.')); },
     );
     return () => { active = false; };
   }, [api, ready, sessionId, events, turnRefresh]);
@@ -391,14 +415,14 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         {decision.type==='command' ? <ProjectCommandReview key={decision.ticket.id} ticketId={decision.ticket.id} project={api} ready={ready} active agentName={agentName} /> :
           <ProjectAcceptance key={decision.patch.roundId} requestedRoundId={decision.patch.roundId} project={api} runId={decision.patch.runId} ready={ready} eventCursor={events.at(-1)?.cursor ?? ''} agentName={agentName} />}
       </section>}
-      <div className="project-options" hidden={page!=='graph' && page!=='history'}>
-        <details className="run-entry"><summary>Новый запуск</summary>
+      <div className="project-options" hidden={page!=='graph' && page!=='history' && page!=='overview'}>
+        {project.kind === 'repository' && snapshot.graph.entryAgentId && <details className="run-entry"><summary>Начать разговор · {snapshot.graph.agents.find(agent => agent.id === snapshot.graph.entryAgentId)?.name}</summary>
           <form className="run-form" onSubmit={(event) => void startRun(event)}>
-            <label htmlFor={`run-goal-${project.id}`}>Цель запуска</label>
+            <label htmlFor={`run-goal-${project.id}`}>Над чем будет работать команда?</label>
             <input id={`run-goal-${project.id}`} value={goal} onChange={(event) => setGoal(event.target.value)} required maxLength={1000} />
-            <button type="submit" disabled={!ready || pending || !snapshot.graph.entryAgentId}>Запустить</button>
+            <button type="submit" disabled={!ready || pending || !snapshot.graph.entryAgentId}>Открыть разговор</button>
           </form>
-        </details>
+        </details>}
         {project.kind === 'repository' && page === 'graph' && <details className="project-presets">
           <summary>Пресет проекта</summary>
           <ProjectPresetSelector loadPresets={service.presets} createPreset={service.createPreset} project={api} ready={ready}
@@ -407,6 +431,9 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
       </div>
       {runError && <p className="notice error" role="alert">{runError}</p>}
       <div hidden={page !== 'graph'}>
+        {snapshot.graph.agents.length > 0 && <p className="field-note">
+          Выберите агента, чтобы открыть его разговор. Стрелка показывает, к кому этот агент может обратиться.
+        </p>}
         <ProjectGraph snapshot={snapshot} project={api} llm={service.llm} tasks={tasks} viewportKey={viewportKey} ready={ready}
           visible={page === 'graph'} activity={activity} boardError={boardError} onTask={showTask}
           onGraph={(graph) => setSnapshot((current) => current && { ...current, graph })} onSession={openSession} />
@@ -439,24 +466,24 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
       {page === 'budgets' && <ProjectBudgets project={api} ready={ready} runs={snapshot.runs} />}
       {page === 'memory' && (sessionId
         ? <ProjectMemory key={sessionId} project={api} sessionId={sessionId} ready={ready} />
-        : <p className="field-note">Откройте сессию проекта для поиска по памяти.</p>)}
+        : <p className="field-note">Откройте разговор в проекте для поиска по памяти.</p>)}
       <div hidden={page !== 'history'} className="project-history">
         {workOrigin && <button className="link-button" onClick={backToOverview}>← К обзору</button>}
         <div className="conversation-heading"><h2 tabIndex={-1}>{overviewTask?.title ?? (project.kind==='personal'?'Личный разговор':'Разговор')}</h2>
-          {selectedAgent && <p>{selectedAgent.name}{overviewTask && !overviewTask.sessionId && ' · Сессия автора'}</p>}</div>
-        <details className="session-runs"><summary>Запуски</summary>
+          {selectedAgent && <p>{selectedAgent.name}{overviewTask && !overviewTask.sessionId && ' · Автор поручения'}</p>}</div>
+        <details className="session-runs"><summary>Разговоры по целям проекта</summary>
         <ul>{snapshot.runs.map((run) => <li key={run.id}>
           <button type="button" aria-pressed={selectedRun === run.id} onClick={() => {
             setSelectedRun(run.id);
             openSession(run.entrySessionId);
-          }}>{run.goal} · {run.id}</button>
+          }}>{run.goal}</button>
           <p className="field-note">Ответственный {agentName(run.responsibleAgentId)}</p>
         </li>)}</ul>
         </details><h3>Сообщения</h3>
-        {sessionId && <p className="field-note">ID сессии {sessionId}</p>}
+
         {historyError && <p className="notice error" role="alert">{historyError}</p>}
         <ul className="conversation-messages">{messages.map(message=><li key={message.id}><strong>{{user:'Вы',assistant:selectedAgent?.name ?? 'Агент',tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong><p>{message.text}</p></li>)}</ul>
-        {sessionId && (!selectedAgent?.route?.connectionId || !selectedAgent.route.model) && <p className="notice">Для этого агента не настроен маршрут модели. <button onClick={()=>{
+        {sessionId && (!selectedAgent?.route?.connectionId || !selectedAgent.route.model) && <p className="notice">Выберите подключение и модель, чтобы написать этому агенту. <button onClick={()=>{
             setPage('graph');
             requestAnimationFrame(()=>{
               if (!selectedAgent) return;
@@ -467,7 +494,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
             });
           }}>Настроить агента</button></p>}
         {selectedAgent?.route?.connectionId && selectedAgent.route.model && <form className="graph-form" onSubmit={(event) => void sendPrompt(event)}>
-          <label>Сообщение <textarea name="prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)}
+          <label>Сообщение для {selectedAgent.name} <textarea name="prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)}
             required maxLength={32000} /></label>
           <button type="submit" disabled={!ready || turnPending}>Отправить</button>
         </form>}

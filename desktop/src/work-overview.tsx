@@ -174,14 +174,14 @@ export function WorkOverview({
                     <small>
                       {agent ? (names.get(agent) ?? agent) : 'Исполнитель не назначен'} ·{' '}
                       {task.status === 'accepted' ? 'В работе' : 'В очереди'}
-                      {!task.sessionId && ' · Сессия автора'}
+                      {!task.sessionId && ' · Откроется разговор автора'}
                     </small>
                   </span>
                   <span className={waiting ? 'warning-text' : 'row-chevron'}>
                     {waiting
                       ? question?.status === 'waiting'
                         ? `Ждёт ответа · ${names.get(question.targetAgentId) ?? question.targetAgentId}`
-                        : 'Сессия ожидает'
+                        : 'Агент ожидает ответа'
                       : '→'}
                   </span>
                 </button>

@@ -94,7 +94,7 @@ function ComparisonSideReport({ title, result, side, criteria, currency, onOpenR
       {observation.observation && <p>{observation.observation}</p>}
       {observation.artifactRef && <p className="field-note">Отчёт {observation.artifactRef}</p>}
     </li>)}</ul>
-    <div><button type="button" onClick={() => onOpenRun(side)}>Открыть запуск</button></div>
+    <div><button type="button" onClick={() => onOpenRun(side)}>Разговор этой команды</button></div>
   </section>;
 }
 
