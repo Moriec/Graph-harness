@@ -11,7 +11,7 @@ final class ProjectActivity {
     static boolean busy(Connection c, String project) throws SQLException {
         return reserved(c, project, "board_sessions", "status='running'", BoardSessions.WORKER)
             || reserved(c, project, "session_turns", "state='running'", TurnJournal.WORKER)
-            || reserved(c, project, "run_delegations", "json_extract(content,'$.state') IN ('queued','dispatching','developing','checking','reviewing')",
+            || reserved(c, project, "run_delegations", "json_extract(content,'$.state') IN ('queued','dispatching','developing','planning_check','checking','reviewing')",
                 RunDelegation.WORKER)
             || reserved(c, project, "command_reviews", "json_extract(content,'$.state') IN ('reviewing','allowed','executing')",
                 CommandGate.WORKER)

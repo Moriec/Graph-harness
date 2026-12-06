@@ -43,7 +43,7 @@ test('explains unavailable preset resources when starting work', async t => {
 test('starts a supervised run with explicit criteria and reads its result without resubmitting', async t => {
   const commandId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
   const input = { commandId: 'c0eff9fc-fca1-4376-8120-d7e92b90cf79', dispatcherId: 'entry',
-    agentId: 'dev', testerId: 'reviewer', checkScript: 'sh check.sh' };
+    agentId: 'dev', testerId: 'reviewer' };
   const solo = { commandId, agentId: 'dev', checkScript: 'sh check.sh' };
   const calls = [];
   const client = await fixture(t, async (request, response) => {

@@ -67,6 +67,8 @@
     check(query('[name=developer]').options.length === 1 && query('[name=developer]').value === 'dev', 'Wrong agent filter');
     await type('goal', 'Исправить файл');
     await type('expected', 'Проверка проходит');
+    await submit();
+    check(!starts.length && !runs.length && !query('[name=checkScript]').checkValidity(), 'Single agent started without a check');
     await type('checkScript', 'sh test.sh');
     await type('runTokens', '48000');
     await submit();
@@ -125,13 +127,20 @@
       query('[name=tester]').value === 'tester', 'Expected a default graph team');
     await type('goal', 'Изменить split.sh');
     await type('expected', 'Результаты разделены');
-    await type('checkScript', 'sh test.sh');
+    const advanced = query('[name=checkScript]').closest('details');
+    check(advanced && !advanced.open && advanced.querySelector('summary').textContent.includes('Дополнительно'),
+      'Manual team check must be optional and collapsed');
     await teamForm({ ...teamGraph, links: [teamGraph.links[0]] });
     check(query('.new-work button[type=submit]').disabled && query('.notice').textContent.includes('→'), 'Missing edge allowed team work');
     await teamForm(teamGraph);
     await submit();
     check(starts[2]?.dispatcherId === 'plain' && starts[2]?.agentId === 'dev' && starts[2]?.testerId === 'tester',
       'Start did not include the selected three agents');
+    check(!('checkScript' in starts[2]), 'Automatic check sent an empty command');
+    await click('.new-work details summary');
+    await type('checkScript', '  bash test.sh  ');
+    await submit();
+    check(starts[3]?.checkScript === 'bash test.sh' && starts[3]?.testerId === 'tester', 'Lost manual team check');
     current = { ...starts[2], state: 'passed', sessionId: 'executor', patchVersion: 1, exitCode: 0, output: 'passed 3 cases', attempt: 1,
       team: { dispatcherId: 'plain', testerId: 'tester', dispatcherSessionId: 's-front', testerSessionId: 's-tester',
         handoff: 'Проверь три случая', verdict: 'PASS', review: 'Все три случая прошли' } };
@@ -146,6 +155,20 @@
     const refreshStatus = () => click('[aria-label="Ход поручения"] header button');
     const history = () => query('[aria-label="История ревью"]');
     check(!history(), 'A legacy verdict was presented as a versioned review history');
+    const legacy = current;
+    current = { ...legacy, state: 'planning_check', checkSource: 'tester', checkScript: null, output: null, exitCode: null };
+    await refreshStatus();
+    check(query('[role=status]').textContent.includes('Тестировщик выбирает команду'), 'Missing check selection stage');
+    current = { ...current, state: 'failed', reason: 'invalid_check_plan' };
+    await refreshStatus();
+    check(query('.notice').textContent.includes('Тестировщик') && !query('.notice').textContent.includes('invalid_check_plan'),
+      'Invalid test plan lacks a readable failure');
+    for (const [source, author] of [['tester', 'Ирина'], ['owner', 'владелец']]) {
+      current = { ...legacy, checkSource: source, checkScript: 'bash verify-help.sh' };
+      await refreshStatus();
+      const command = [...document.querySelectorAll('pre')].find(el => el.textContent === 'bash verify-help.sh');
+      check(command && command.previousElementSibling.textContent.includes(author), 'Missing actual command author ' + source);
+    }
     const first = { patchVersion: 1, criteriaVersion: 3, checkId: 'original-1', verdict: 'REVISE', review: 'Добавь пример для --help.', feedbackDelivered: true };
     const second = { patchVersion: 2, criteriaVersion: 3, checkId: 'original-2', verdict: 'PASS', review: 'Справка содержит пример.', feedbackDelivered: false };
     current = { ...current, state: 'developing', attempt: 2, criteriaVersion: 3,
@@ -190,7 +213,7 @@
     api.complete = async id => { completed++; return tasks.find(task => task.id === id); };
     const board = (selectedTask, cursor) => render(ProjectBoard, { snapshot: { ...snapshot, cursor }, tasks, project: api,
       selectedTask, ready: true, onSelect: () => {}, onChanged: () => {} });
-    for (const state of ['queued', 'dispatching', 'developing', 'checking', 'reviewing']) {
+    for (const state of ['queued', 'dispatching', 'developing', 'planning_check', 'checking', 'reviewing']) {
       current = { ...current, state, taskId: 'generated' };
       await board('generated', state);
       check(query('.selected-task button[type=submit]').disabled, 'Enabled manual completion during ' + state);

@@ -436,6 +436,15 @@ public final class AcceptanceStore {
         }
     }
 
+    static void requireCheckCandidate(Connection c, String project, String run, long patchVersion, Long criteriaVersion)
+            throws SQLException {
+        requireWritable(currentAttempt(c, project, run));
+        var pair = new Pair(patchVersion, criteriaVersion == null ? 0 : criteriaVersion);
+        if (!read(c, project, run).pair().equals(pair)) {
+            throw KernelProblem.conflict("acceptance_version_conflict", "Patch or criteria changed before verification");
+        }
+    }
+
     static void requireCurrentReport(Connection connection, String projectId, String runId, Pair pair,
                                      String criterion, String checkId) throws SQLException {
         var state = read(connection, projectId, runId);

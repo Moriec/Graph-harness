@@ -1,18 +1,19 @@
 import type { GraphAgent, KernelGraph } from './project-api';
 
-export interface DelegationInput {
+export type DelegationInput = {
   commandId: string;
   agentId: string;
-  dispatcherId?: string;
-  testerId?: string;
-  checkScript: string;
-}
+} & (
+  | { dispatcherId: string; testerId: string; checkScript?: string }
+  | { dispatcherId?: never; testerId?: never; checkScript: string }
+);
 
 export interface Delegation {
-  state: 'idle' | 'queued' | 'dispatching' | 'developing' | 'checking' | 'reviewing' | 'passed' | 'failed' | 'interrupted';
+  state: 'idle' | 'queued' | 'dispatching' | 'developing' | 'planning_check' | 'checking' | 'reviewing' | 'passed' | 'failed' | 'interrupted';
   commandId: string | null;
   agentId: string | null;
   checkScript: string | null;
+  checkSource?: 'owner' | 'tester' | null;
   sessionId: string | null;
   taskId: string | null;
   attempt: number;
@@ -106,5 +107,5 @@ export function delegationTeam(graph: KernelGraph, developerId: string, testerId
 }
 
 export function isDelegationActive(state: Delegation['state']) {
-  return ['queued', 'dispatching', 'developing', 'checking', 'reviewing'].includes(state);
+  return ['queued', 'dispatching', 'developing', 'planning_check', 'checking', 'reviewing'].includes(state);
 }
