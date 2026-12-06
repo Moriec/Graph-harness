@@ -55,6 +55,37 @@ class GatewayAccountingTest {
     }
 
     @Test
+    void personalSessionUsesItsProjectBudgetAcrossTurns() {
+        var store = new KernelStore(temp.resolve("personal.sqlite"));
+        var ledger = new GatewayAccounting(store);
+        var project = store.openPersonal();
+        String agent = store.snapshot(project.id()).graph().entryAgentId();
+        var first = new GatewayAccounting.Invocation("first", project.id(), "correlation-1", agent,
+            project.personalSessionId(), "provider", "model");
+        var second = new GatewayAccounting.Invocation("second", project.id(), "correlation-2", agent,
+            project.personalSessionId(), "provider", "model");
+        ledger.putRoute(new GatewayAccounting.RoutePolicy("provider", "model", Instant.EPOCH, 60, null));
+        assertThat(tryReserve(ledger, first, Instant.now())).isEqualTo("budget_policy_missing");
+        ledger.register(new GatewayAccounting.BudgetPolicy(project.id(), null, 0, 100L, null));
+
+        var unrelatedSession = new GatewayAccounting.Invocation("other", project.id(), "correlation-1", agent,
+            "other-session", "provider", "model");
+        assertThat(tryReserve(ledger, unrelatedSession, Instant.now())).isEqualTo("budget_policy_missing");
+        assertThat(tryReserve(new GatewayAccounting(store, 10), first, Instant.now())).isEqualTo("budget_policy_missing");
+        var reservation = ledger.reserve(first, "payload", 10, Instant.now());
+        var entry = ledger.finish(reservation, new GatewayAccounting.Measurement("completed", "sent", 30L, 0L,
+            1L, List.of(), "model", null));
+        var reused = new GatewayAccounting.Invocation("first", project.id(), "different-correlation", agent,
+            project.personalSessionId(), "provider", "model");
+        assertThatThrownBy(() -> ledger.reserve(reused, "payload", 10, Instant.now()))
+            .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("id_conflict");
+        assertThat(entry.invocation().runId()).isNull();
+        assertThat(entry.invocation().sessionId()).isEqualTo(project.personalSessionId());
+        assertThat(tryReserve(ledger, second, Instant.now())).isEqualTo("budget_exhausted");
+        assertThat(ledger.entries()).hasSize(1);
+    }
+
+    @Test
     void freezesTariffAndKeepsChargesAndQuotaSourceSeparate() {
         var ledger = new GatewayAccounting(new KernelStore(temp.resolve("tariffs.sqlite")));
         var observed = Instant.parse("2026-02-01T10:00:00Z");
