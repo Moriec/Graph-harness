@@ -239,7 +239,8 @@ final class TurnJournal {
         for (var batch : list(connection, """
             SELECT m.content, t.native_messages, t.private_calendar_context FROM messages m LEFT JOIN session_turns t
             ON t.project_id = m.project_id AND t.session_id = m.session_id AND t.message_id = json_extract(m.content, '$.id')
-            WHERE m.project_id = ? AND m.session_id = ? ORDER BY m.sequence
+            WHERE m.project_id = ? AND m.session_id = ? AND json_extract(m.content, '$.role') <> 'delegation_report'
+            ORDER BY m.sequence
             """, row -> {
                 boolean includedCalendar = row.getBoolean(3);
                 if (row.getString(2) != null) {

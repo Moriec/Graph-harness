@@ -3397,7 +3397,7 @@ components:
       type: object
       required: [role, text]
       properties:
-        role: { enum: [user, assistant] }
+        role: { enum: [user, assistant, delegation_report] }
         text: { type: string, minLength: 1 }
     KernelMessageInput:
       allOf:
@@ -3405,9 +3405,11 @@ components:
         - type: object
           required: [commandId]
           properties:
+            role: { enum: [user, assistant] }
             commandId:
               $ref: '#/components/schemas/KernelCommandId'
     KernelMessage:
+      description: A delegation_report is a service-authored result in the dispatcher conversation. It is visible to the owner and excluded from model input.
       allOf:
         - $ref: '#/components/schemas/KernelMessageFields'
         - type: object

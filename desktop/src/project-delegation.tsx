@@ -1,3 +1,4 @@
+import delegationReasons from '../../backend/src/main/resources/kernel/delegation-reasons.json';
 import { useEffect, useState } from 'react';
 import type { Delegation } from './delegation-api';
 import { isDelegationActive } from './delegation-api';
@@ -11,46 +12,7 @@ const stateLabel: Record<Delegation['state'], string> = {
   failed: 'Поручение не выполнено', interrupted: 'Работа прервана',
 };
 
-const reasonLabel: Record<string, string> = {
-  budget_policy_missing: 'Для запуска отсутствует бюджет.',
-  budget_unverifiable: 'Шлюз не смог подтвердить остаток бюджета для этой модели.',
-  budget_exhausted: 'Доступного бюджета не хватило на следующий запрос к модели.',
-  check_failed: 'Команда проверки завершилась с ошибкой.',
-  check_timeout: 'Истекло время выполнения команды проверки.',
-  check_unavailable: 'Не удалось запустить проверку в контейнере.',
-  invalid_check_plan: 'Тестировщик не вернул допустимую команду проверки.',
-  check_denied: 'Правила проекта запрещают выбранную команду проверки.',
-  check_plan_input_too_large: 'Материалы для выбора команды проверки превышают допустимый объём.',
-  output_limit: 'Модель исчерпала лимит токенов ответа, прежде чем завершила ход.',
-  tool_error: 'Один из инструментов агента завершился ошибкой, поэтому поручение остановилось.',
-  no_file_edit: 'Агент завершил ход без изменения файлов.',
-  empty_diff: 'В рабочей копии нет изменений для проверки.',
-  unchanged_diff: 'После доработки патч остался прежним.',
-  workspace_dirty: 'Рабочая копия уже содержала другие изменения.',
-  branch_changed: 'Исходная ветка изменилась после создания запуска.',
-  invalid_review: 'Тестировщик вернул решение в неверном формате. Требуются PASS или REVISE с объяснением.',
-  tester_revise: 'Тестировщик запросил доработку патча.',
-  feedback_link_denied: 'В графе нет разрешённой связи для передачи замечаний от тестировщика разработчику.',
-  feedback_scope_denied: 'Передача замечаний остановлена. У разработчика нет доступа ко всем материалам ревью.',
-  check_superseded: 'Для этой версии патча появился другой отчёт проверки.',
-  review_input_too_large: 'Патч или вывод команды слишком велик для полной проверки тестировщиком.',
-  review_diff_encoding: 'Тестировщик не смог прочитать патч как текст.',
-  acceptance_version_conflict: 'Версия патча или критериев изменилась во время проверки.',
-  graph_plan_input_too_large: 'Для выбора команды получилось слишком много возможных пар. Уточните связи передачи поручений в графе.',
-  no_eligible_team: 'В графе нет доступной команды. Проверьте права агентов, их модели и направленные связи для передачи поручений.',
-  invalid_graph_plan: 'Диспетчер не подготовил допустимый план с участниками, заданием и критериями проверки.',
-  team_selection_denied: 'Граф не разрешает работу выбранной команды. Проверьте связи и права участников.',
-  team_invalid: 'Для работы нужны три разные вершины графа.',
-  dispatcher_not_entry: 'Диспетчер должен быть входным агентом графа и запуска.',
-  dispatcher_unavailable: 'У диспетчера отсутствует подключение или модель.',
-  developer_unavailable: 'Проверьте модель разработчика и его права на чтение и изменение файлов рабочей копии.',
-  tester_unavailable: 'Тестировщику нужны модель, право проверки и чтение всего проекта.',
-  handoff_link_revoked: 'Граф больше не разрешает передачу поручения между выбранными участниками.',
-  invalid_handoff: 'Диспетчер не подготовил задание для разработчика.',
-  developer_scope_changed: 'Во время поручения изменился список каталогов, доступных разработчику.',
-  workspace_changed: 'Рабочая копия изменилась во время проверки патча.',
-  service_restarted: 'Служба перезапустилась во время работы.',
-};
+const reasonLabel: Record<string, string> = delegationReasons;
 
 const verdictLabel: Record<string, string> = { PASS: 'Принято', REVISE: 'Нужна доработка' };
 
@@ -106,7 +68,7 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
       entry.pair.patchVersion === item.patchVersion && entry.pair.criteriaVersion === item.criteriaVersion),
   }));
   const currentReview = reviews?.find(({ item }) => item.patchVersion === data?.patchVersion && item.criteriaVersion === data?.criteriaVersion);
-  return <section className="work-section" aria-label="Ход поручения">
+  return <section id={`delegation-${runId}`} tabIndex={-1} className="work-section" aria-label="Ход поручения">
     <header className="overview-heading">
       <h3>Ход поручения</h3>
       <button type="button" disabled={!ready} onClick={() => setRefresh(value => value + 1)}>Обновить</button>

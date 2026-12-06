@@ -9,11 +9,12 @@ interface ConversationProps {
   ready: boolean;
 }
 
-export function ConversationMessages({ project, sessionId, ready, cursor, turnRefresh, messages, agentName }: ConversationProps & {
+export function ConversationMessages({ project, sessionId, ready, cursor, turnRefresh, messages, agentName, reportRunId }: ConversationProps & {
   cursor: string;
   turnRefresh: number;
   messages: KernelMessage[];
   agentName: string;
+  reportRunId?: string;
 }) {
   const [proposals, setProposals] = useState<MemoryProposal[]>([]);
   const [revision, refresh] = useState(0);
@@ -63,8 +64,9 @@ export function ConversationMessages({ project, sessionId, ready, cursor, turnRe
 
   return <>
     <ul className="conversation-messages">{messages.map(message => <li key={message.id}>
-      <strong>{{user:'Вы',assistant:agentName,tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong>
+      <strong>{{user:'Вы',assistant:agentName,delegation_report:agentName,tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong>
       <p>{message.text}</p>
+      {message.role === 'delegation_report' && reportRunId && <a href={`#delegation-${reportRunId}`}>Открыть ход поручения</a>}
       {proposals.filter(item => item.messageId === message.id).map(proposal => <section key={proposal.id} className="inline-memory" aria-label="Предложение памяти">
         <h4>{proposal.targetFindingId ? 'Забыть эту запись?' : 'Сохранить в памяти?'}</h4>
         <p>{proposal.text}</p>
