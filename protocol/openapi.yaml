@@ -302,13 +302,67 @@ paths:
                     finding: { $ref: '#/components/schemas/MemoryFinding' }
                     score: { type: [number, 'null'], minimum: -1, maximum: 1 }
         default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/forget-proposals:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
+    post:
+      operationId: proposeForgettingFinding
+      summary: Propose forgetting an existing confirmed finding in this conversation's writable scope
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandId, messageId, findingId]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                messageId: { type: string, format: uuid }
+                findingId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The proposal ID and conversation in which the owner can review the finding
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, sessionId]
+                properties:
+                  id: { type: string, format: uuid }
+                  sessionId: { type: string, format: uuid }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/proposals/{id}/forget:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { $ref: '#/components/parameters/KernelSessionId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: confirmForgettingFinding
+      summary: Forget the finding named in a proposal after the owner confirms the displayed text
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmed]
+              properties:
+                confirmed: { const: true }
+      responses:
+        '204': { description: Finding forgotten }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/proposals:
     parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
     get:
       operationId: listMemoryProposals
       summary: Read the current session's proposals awaiting owner confirmation
       responses:
-        '200': { description: Pending scoped proposals }
+        '200':
+          description: Pending proposals. A non-null targetFindingId identifies a forget proposal whose text is the stored finding.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MemoryProposal' }
         default: { $ref: '#/components/responses/KernelProblem' }
     post:
       operationId: proposeSessionMemory
@@ -577,6 +631,41 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/KernelProblem' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/delegation:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    get:
+      operationId: getRunDelegation
+      summary: Read the persisted progress and check result of a delegated run
+      responses:
+        '200':
+          description: Progress, including idle for a run without a delegation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunDelegation' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    post:
+      operationId: startRunDelegation
+      summary: Assign a fresh repository run and check its versioned patch in an isolated container
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandId, agentId, checkScript]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                agentId: { type: string, minLength: 1 }
+                checkScript: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        '202':
+          description: Queued delegation or persisted result when replaying the same command
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunDelegation' }
         default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance:
     parameters:
@@ -2170,6 +2259,35 @@ components:
         state: { type: string }
         reason: { type: string }
         output: { type: [string, 'null'] }
+    RunDelegation:
+      type: object
+      required: [state, attempt]
+      properties:
+        state: { enum: [idle, queued, developing, checking, passed, failed, interrupted] }
+        commandId: { type: [string, 'null'] }
+        agentId: { type: [string, 'null'] }
+        checkScript: { type: [string, 'null'] }
+        sessionId: { type: [string, 'null'] }
+        taskId: { type: [string, 'null'] }
+        attempt: { type: integer, minimum: 0, maximum: 2 }
+        patchVersion: { type: [integer, 'null'] }
+        criteriaVersion: { type: [integer, 'null'] }
+        exitCode: { type: [integer, 'null'] }
+        output: { type: [string, 'null'] }
+        reason: { type: [string, 'null'] }
+    MemoryProposal:
+      type: object
+      required: [id, projectId, sessionId, messageId, kind, text]
+      properties:
+        id: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        sessionId: { type: string, format: uuid }
+        messageId: { type: string, format: uuid }
+        kind: { type: string }
+        text: { type: string }
+        taskId: { type: [string, 'null'] }
+        scopeRunId: { type: [string, 'null'] }
+        targetFindingId: { type: [string, 'null'], format: uuid }
     MemoryFinding:
       type: object
       required: [id, seq, kind, text, sourceSessionId, sourceMessageId, confirmedAt, sourceUrl]
@@ -2666,7 +2784,7 @@ components:
         dependencies:
           type: array
           items: { type: string, format: uuid }
-        status: { enum: [open, accepted, completed, stopped] }
+        status: { enum: [open, accepted, completed, stopped, failed] }
         assigneeAgentId: { type: [string, 'null'] }
         sessionId: { type: [string, 'null'], format: uuid }
         transferToAgentId: { type: [string, 'null'] }

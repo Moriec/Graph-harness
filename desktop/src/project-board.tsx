@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { isDelegationActive } from './delegation-api';
 import { errorMessage } from './llm';
 import type { KernelSnapshot, KernelTask, ProjectResource } from './project-api';
 
@@ -20,11 +21,12 @@ const statuses = {
   open: 'В очереди',
   accepted: 'В работе',
   completed: 'Завершено',
+  failed: 'Не выполнено',
   stopped: 'Остановлено',
 } as const;
 
 export function waitingReason(task: KernelTask, tasks: KernelTask[]) {
-  if (task.status === 'completed' || task.status === 'stopped') return '';
+  if (task.status !== 'open' && task.status !== 'accepted') return '';
   if (task.transferToAgentId) return 'Ожидает принятия передачи';
   const unmet = task.dependencies.filter((id) => !tasks.some((entry) => entry.id === id && entry.status === 'completed'));
   if (unmet.length) return `Ожидает ${unmet.length} зависимостей`;
@@ -38,6 +40,27 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const task = tasks.find((entry) => entry.id === selectedTask);
+  const editableRun = task?.status === 'accepted' ? task.runId : undefined;
+  const [reservation, setReservation] = useState<{ runId: string; taskId: string | null }>();
+  const [reservationError, setReservationError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!editableRun || !ready) return;
+    let active = true;
+    setReservationError('');
+    void project.delegation(editableRun).then(data => {
+      if (active) setReservation({ runId: editableRun, taskId: isDelegationActive(data.state) ? data.taskId : null });
+    }, (failure: unknown) => {
+      if (!active) return;
+      const message = errorMessage(failure, 'Не удалось проверить состояние поручения.');
+      // Older services support ordinary tasks but have no delegation endpoint.
+      if (message.includes('(HTTP 404)')) setReservation({ runId: editableRun, taskId: null });
+      else setReservationError(message);
+    });
+    return () => { active = false; };
+  }, [project, editableRun, ready, retry, snapshot.cursor]);
+  const ownsTask = Boolean(task && reservation?.runId === editableRun && reservation?.taskId === task.id);
+  const canComplete = ready && !busy && !reservationError && reservation?.runId === editableRun && !ownsTask;
   const agentName = (id: string | null) => id ? snapshot.graph.agents.find((agent) => agent.id === id)?.name ?? id : '—';
 
   async function mutate(action: () => Promise<KernelTask>) {
@@ -98,7 +121,7 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
       </div>
     </form>}
     <div className="board-columns">
-      {(Object.keys(statuses) as (keyof typeof statuses)[]).filter(status => status !== 'stopped' || tasks.some(item => item.status === status)).map((status) =>
+      {(Object.keys(statuses) as (keyof typeof statuses)[]).filter(status => !['failed', 'stopped'].includes(status) || tasks.some(item => item.status === status)).map((status) =>
         <section key={status} className="board-column" aria-label={statuses[status]}>
           <h3>{statuses[status]}</h3>
           <ul>{tasks.filter((item) => item.status === status).map((item) => <li key={item.id}>
@@ -138,14 +161,18 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
       </form>}
       {task.status === 'accepted' && task.sessionId && <form className="graph-form" onSubmit={(event) => {
         event.preventDefault();
+        if (!canComplete) return;
         const data = new FormData(event.currentTarget);
         const result = String(data.get('result') ?? '').trim();
         if (result) void mutate(() => project.complete(task.id, {
           result, sessionId: task.sessionId!, commandId: crypto.randomUUID(),
         }));
       }}>
-        <label>Результат <textarea name="result" required /></label>
-        <button type="submit" disabled={!mutable}>Завершить задачу</button>
+        {ownsTask && <p className="field-note" role="status">Поручение выполняет агент. Служба завершит его по результату проверки.</p>}
+        {reservationError && <p className="notice error" role="alert">{reservationError}{' '}
+          <button type="button" disabled={!ready} onClick={() => setRetry(value => value + 1)}>Повторить</button></p>}
+        <label>Результат <textarea name="result" disabled={!canComplete} required /></label>
+        <button type="submit" disabled={!canComplete}>Завершить задачу</button>
       </form>}
       {task.result && <div><h4>Результат</h4><p>{task.result}</p></div>}
     </section>}

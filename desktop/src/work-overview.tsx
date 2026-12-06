@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { GraphActivity } from './graph-activity';
-import type { KernelSnapshot, KernelTask, ProjectResource } from './project-api';
+import type { KernelRun, KernelSnapshot, KernelTask, ProjectResource } from './project-api';
 import type { PendingCommand, PendingPatch, WorkDecisions } from './project-owner-api';
 import { errorMessage } from './llm';
 import { taskConversation } from './work-overview-model';
@@ -19,6 +19,7 @@ interface Props {
   activePage: boolean;
   syncError: string;
   onNew: () => void;
+  onRun: (run: KernelRun) => void;
   onConversation: (sessionId: string, task: KernelTask) => void;
   onDecision: (decision: WorkDecision) => void;
   onRetryBoard: () => void;
@@ -35,6 +36,7 @@ export function WorkOverview({
   activePage,
   syncError,
   onNew,
+  onRun,
   onConversation,
   onDecision,
   onRetryBoard,
@@ -190,6 +192,14 @@ export function WorkOverview({
           })}
         </ul>
       </section>
+      {runs.length > 0 && <details className="work-section">
+        <summary>История запусков ({runs.length})</summary>
+        <ul className="work-rows">{[...runs].reverse().map(run => <li key={run.id}>
+          <button type="button" className="work-row" data-work-id={run.id} onClick={() => onRun(run)}>
+            <span><strong>{run.goal}</strong><small>{run.id.slice(0, 8)}</small></span><span aria-hidden="true">→</span>
+          </button>
+        </li>)}</ul>
+      </details>}
     </section>
   );
 }

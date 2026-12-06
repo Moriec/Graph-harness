@@ -38,8 +38,10 @@ final class MemoryStore {
     }
 
     record Propose(String commandId, String messageId, String kind, String text, String taskId) {}
+    record ProposeForget(String commandId, String messageId, String findingId) {}
+    record ForgetDraft(String id, String sessionId) {}
     record Proposal(String id, String projectId, String sessionId, String messageId, String kind,
-                    String text, String taskId, String scopeRunId) {}
+                    String text, String taskId, String scopeRunId, String targetFindingId) {}
     record Finding(String id, long seq, String kind, String text, String taskId, String sourceSessionId,
                    String sourceMessageId, Instant confirmedAt, String sourceUrl) {}
     record Hit(Finding finding, Double score) {}
@@ -47,6 +49,7 @@ final class MemoryStore {
 
     private record Scope(String runId, Long cutoff) {}
     private record ProposalCommand(String sessionId, Propose input) {}
+    private record ForgetCommand(String sessionId, ProposeForget input) {}
     private record Indexed(Finding finding, byte[] vector) {}
 
     private synchronized void initialize() {
@@ -68,6 +71,9 @@ final class MemoryStore {
                 """);
             if (!KernelDatabase.hasColumn(connection, "memory_proposals", "skipped")) {
                 execute(connection, "ALTER TABLE memory_proposals ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0");
+            }
+            if (!KernelDatabase.hasColumn(connection, "memory_proposals", "forgotten")) {
+                execute(connection, "ALTER TABLE memory_proposals ADD COLUMN forgotten INTEGER NOT NULL DEFAULT 0");
             }
             boolean migrateSources = one(connection, """
                 SELECT 1 FROM pragma_table_info('memory_findings') WHERE name='source_session_id' AND "notnull"=1
@@ -110,24 +116,56 @@ final class MemoryStore {
                 message(connection, projectId, sessionId, input.messageId());
                 if (input.taskId() != null) verifyTask(connection, projectId, ctx.runId(), input.taskId());
                 var pending = new Proposal(UUID.randomUUID().toString(), projectId, sessionId, input.messageId(),
-                    input.kind(), input.text().strip(), input.taskId(), scope.runId());
-                execute(connection, "INSERT INTO memory_proposals(project_id,id,session_id,content) VALUES (?, ?, ?, ?)",
-                    projectId, pending.id(), sessionId, JSON.writeValueAsString(pending));
-                if (scope.runId() == null) {
-                    appendEvent(connection, projectId, "memory.proposed",
-                        JSON.createObjectNode().put("id", pending.id()).put("sessionId", sessionId));
-                }
+                    input.kind(), input.text().strip(), input.taskId(), scope.runId(), null);
+                insertProposal(connection, pending);
                 return pending;
             });
     }
+
+    ForgetDraft proposeForget(String projectId, String sessionId, ProposeForget input) {
+        initialize();
+        if (input == null) throw KernelProblem.invalid("Select a finding to forget");
+        requireText(input.findingId(), 200, "Finding ID");
+        requireText(input.messageId(), 200, "Request message ID");
+        return store.command(projectId, input.commandId(), "propose_forget_memory", new ForgetCommand(sessionId, input),
+            ForgetDraft.class, (connection, project) -> {
+                var scope = scope(connection, projectId, session(connection, projectId, sessionId));
+                message(connection, projectId, sessionId, input.messageId());
+                var draft = one(connection, """
+                    SELECT kind, task_id FROM memory_findings WHERE project_id=? AND id=? AND scope_run_id IS ?
+                    """, row -> new Proposal(UUID.randomUUID().toString(), projectId, sessionId, input.messageId(),
+                        row.getString(1), null, row.getString(2), scope.runId(), input.findingId()),
+                    projectId, input.findingId(), scope.runId());
+                if (draft == null) throw KernelProblem.missing("Memory finding in this scope");
+                insertProposal(connection, draft);
+                return new ForgetDraft(draft.id(), sessionId);
+            });
+    }
+
+    private static void insertProposal(Connection connection, Proposal proposal) throws SQLException {
+        execute(connection, "INSERT INTO memory_proposals(project_id,id,session_id,content) VALUES (?, ?, ?, ?)",
+            proposal.projectId(), proposal.id(), proposal.sessionId(), JSON.writeValueAsString(proposal));
+        if (proposal.scopeRunId() == null) {
+            appendEvent(connection, proposal.projectId(), "memory.proposed",
+                JSON.createObjectNode().put("id", proposal.id()).put("sessionId", proposal.sessionId()));
+        }
+    }
+
+    // A forget draft holds only the ID. Its preview always comes from the current, scoped finding.
+    private static final String PROPOSAL_VIEW = """
+        SELECT CASE WHEN f.id IS NULL THEN p.content ELSE json_set(p.content, '$.text', f.body) END
+        FROM memory_proposals p LEFT JOIN memory_findings f ON f.project_id=p.project_id
+          AND f.id=json_extract(p.content, '$.targetFindingId')
+          AND f.scope_run_id IS json_extract(p.content, '$.scopeRunId')
+        WHERE p.project_id=? AND p.session_id=? AND p.skipped=0 AND p.forgotten=0
+          AND (json_extract(p.content, '$.targetFindingId') IS NULL OR f.id IS NOT NULL)
+        """;
 
     List<Proposal> pending(String projectId, String sessionId) {
         initialize();
         return store.database().read(connection -> {
             var scope = scope(connection, projectId, session(connection, projectId, sessionId));
-            return list(connection, """
-                SELECT p.content FROM memory_proposals p
-                WHERE p.project_id=? AND p.session_id=? AND p.skipped=0
+            return list(connection, PROPOSAL_VIEW + """
                   AND json_extract(p.content, '$.scopeRunId') IS ?
                   AND NOT EXISTS (
                     SELECT 1 FROM memory_findings f WHERE f.project_id=p.project_id AND f.id=p.id
@@ -168,6 +206,34 @@ final class MemoryStore {
         });
     }
 
+    void forget(String projectId, String sessionId, String id, boolean confirmed) {
+        if (!confirmed) throw KernelProblem.invalid("Explicit owner confirmation is required");
+        initialize();
+        store.database().write(connection -> {
+            var scope = scope(connection, projectId, session(connection, projectId, sessionId));
+            var applied = one(connection, """
+                SELECT forgotten FROM memory_proposals WHERE project_id=? AND session_id=? AND id=? AND skipped=0
+                  AND json_extract(content,'$.targetFindingId') IS NOT NULL AND json_extract(content,'$.scopeRunId') IS ?
+                """, row -> row.getBoolean(1), projectId, sessionId, id, scope.runId());
+            if (applied == null) throw KernelProblem.missing("Memory forget proposal");
+            if (applied) return null;
+            var draft = proposal(connection, projectId, sessionId, id);
+            var target = draft.targetFindingId();
+            execute(connection, "DELETE FROM memory_findings WHERE project_id=? AND id=? AND scope_run_id IS ?",
+                projectId, target, scope.runId());
+            // Removing the original save proposal and invalidating its cached result prevents replay from restoring it.
+            execute(connection, "DELETE FROM memory_proposals WHERE project_id=? AND id=?", projectId, target);
+            execute(connection, """
+                UPDATE commands SET result='null' WHERE project_id=? AND operation='propose_memory'
+                  AND json_extract(result,'$.id')=?
+                """, projectId, target);
+            execute(connection, "UPDATE memory_proposals SET forgotten=1 WHERE project_id=? AND id=?", projectId, id);
+            if (scope.runId() == null) appendEvent(connection, projectId, "memory.forgotten",
+                JSON.createObjectNode().put("id", target).put("sessionId", sessionId));
+            return null;
+        });
+    }
+
     PersonalConversations.Deleted deleteConversation(String projectId, String sessionId, PersonalConversations.Delete input) {
         initialize();
         return PersonalConversations.delete(store, projectId, sessionId, input);
@@ -192,6 +258,7 @@ final class MemoryStore {
         var proposal = store.database().read(connection -> {
             var pending = proposal(connection, projectId, sessionId, id);
             ensureScope(connection, pending);
+            if (pending.targetFindingId() != null) throw KernelProblem.invalid("Use the forget confirmation for this proposal");
             return pending;
         });
         var existing = store.database().read(
@@ -273,7 +340,7 @@ final class MemoryStore {
     }
 
     private static Proposal proposal(Connection connection, String projectId, String sessionId, String id) throws SQLException {
-        var pending = one(connection, "SELECT content FROM memory_proposals WHERE project_id=? AND session_id=? AND id=? AND skipped=0",
+        var pending = one(connection, PROPOSAL_VIEW + " AND p.id=?",
             row -> JSON.readValue(row.getString(1), Proposal.class), projectId, sessionId, id);
         if (pending == null) throw KernelProblem.missing("Memory proposal");
         return pending;

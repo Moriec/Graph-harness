@@ -75,8 +75,8 @@ class TurnConfiguration {
     }
 
     @Bean
-    ProjectFileTools fileTools(RunWorkspace manager) {
-        return new ProjectFileTools(manager);
+    ProjectFileTools fileTools(RunWorkspace manager, KernelStore store) {
+        return new ProjectFileTools(manager, store);
     }
 
     @Bean

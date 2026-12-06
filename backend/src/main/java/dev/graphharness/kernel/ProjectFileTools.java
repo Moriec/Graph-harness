@@ -17,7 +17,11 @@ import tools.jackson.databind.node.ObjectNode;
 
 final class ProjectFileTools implements AgentCapability {
     private final RunWorkspace manager;
-    ProjectFileTools(RunWorkspace manager) { this.manager = manager; }
+    private final KernelStore store;
+    ProjectFileTools(RunWorkspace manager, KernelStore store) {
+        this.manager = manager;
+        this.store = store;
+    }
 
     private static Tool tool(String name,String description,String... fields) {
         var properties = new LinkedHashMap<String,Object>();
@@ -63,6 +67,10 @@ final class ProjectFileTools implements AgentCapability {
                     yield value.put("contextId",id).toString();
                 }
                 case "file_edit" -> {
+                    store.database().read(c -> {
+                        RunDelegation.requireWriter(c, context.project().id(), context.run().id(), context.scope().sessionId());
+                        return null;
+                    });
                     var current = files.read(path);
                     if (!digest(current.toString()).equals(call.arguments().get("contextId"))) {
                         throw new IllegalArgumentException("File or instructions changed");

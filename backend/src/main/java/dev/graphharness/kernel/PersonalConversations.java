@@ -53,7 +53,7 @@ final class PersonalConversations {
                     UPDATE commands SET result='null' WHERE project_id=? AND (
                         (operation='append_message' AND json_extract(result,'$.id') IN (
                             SELECT json_extract(content,'$.id') FROM messages WHERE project_id=? AND session_id=?))
-                        OR (operation='propose_memory' AND json_extract(result,'$.sessionId')=?)
+                        OR (operation IN ('propose_memory','propose_forget_memory') AND json_extract(result,'$.sessionId')=?)
                         OR (operation='open_personal_session' AND json_extract(result,'$.id')=?)
                         OR (operation='propose_calendar_event' AND id IN (
                             SELECT id FROM owner_calendar_drafts WHERE project_id=? AND session_id=?)))

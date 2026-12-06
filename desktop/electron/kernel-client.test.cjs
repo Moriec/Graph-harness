@@ -22,6 +22,36 @@ async function fixture(t, handle) {
   });
 }
 
+test('explains unavailable preset resources when starting work', async t => {
+  const client = await fixture(t, (_request, response) => {
+    response.writeHead(409);
+    response.end(JSON.stringify({ code: 'preset_reference_unresolved', message: 'Entry agent has unresolved preset references' }));
+  });
+  await assert.rejects(client.startRun(projectId, 'c0eff9fc-fca1-4376-8120-d7e92b90cf76', 'Fix heading', ['Heading is correct']),
+    error => error.code === 'preset_reference_unresolved' && error.message.includes('допуск проекта'));
+});
+
+test('starts a supervised run with explicit criteria and reads its result without resubmitting', async t => {
+  const commandId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
+  const input = { commandId: 'c0eff9fc-fca1-4376-8120-d7e92b90cf79', agentId: 'dev', checkScript: 'sh check.sh' };
+  const calls = [];
+  const client = await fixture(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    calls.push([request.method, request.url, body ? JSON.parse(body) : null]);
+    response.end(JSON.stringify({ state: 'queued' }));
+  });
+  await client.startRun(projectId, commandId, 'Fix heading', ['Heading is correct']);
+  await client.startDelegation(projectId, 'run', input);
+  await client.delegation(projectId, 'run');
+  const runs = `/api/v1/kernel/projects/${projectId}/runs`;
+  assert.deepEqual(calls, [
+    ['POST', runs, { commandId, goal: 'Fix heading', criteria: ['Heading is correct'] }],
+    ['POST', runs + '/run/delegation', input],
+    ['GET', runs + '/run/delegation', null],
+  ]);
+});
+
 test('creates a personal conversation and scopes its calendar reads and confirmations to the new session', async (t) => {
   const sessionId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
   const session = { id: sessionId, agentId: 'entry', runId: null };
@@ -88,6 +118,19 @@ test('lists pending session notes and retries confirmation of the same proposal 
   await assert.rejects(client.confirmMemoryProposal(projectId, sessionId, proposal.id), /503/);
   gatewayReady = true;
   assert.deepEqual(await client.confirmMemoryProposal(projectId, sessionId, proposal.id), finding);
+});
+
+test('confirms forgetting the selected draft in the owning conversation', async (t) => {
+  const sessionId = 'owning-chat';
+  const client = await fixture(t, async (request, response) => {
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/sessions/${sessionId}/memory/proposals/draft-id/forget`);
+    assert.equal(request.method, 'POST');
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    assert.deepEqual(JSON.parse(body), { confirmed: true });
+    response.writeHead(204).end();
+  });
+  assert.equal(await client.forgetMemoryProposal(projectId, sessionId, 'draft-id'), null);
 });
 
 test('reads missed events from the exact cursor without changing the selected project', async (t) => {

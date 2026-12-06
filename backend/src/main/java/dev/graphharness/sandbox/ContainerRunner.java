@@ -41,13 +41,23 @@ public final class ContainerRunner {
 
     public Result execute(Path copy, Shell shell,String command,Duration timeout,String cwd)
             throws IOException,InterruptedException {
+        return executeShell(copy, shell, command, timeout, cwd, false);
+    }
+
+    /** The owner check inspects exactly the captured patch. Scratch output belongs in /tmp. */
+    public Result check(Path copy, String script) throws IOException, InterruptedException {
+        return executeShell(copy, Shell.BASH, script, Duration.ofSeconds(30), ".", true);
+    }
+
+    private Result executeShell(Path copy, Shell shell, String command, Duration timeout, String cwd, boolean readOnly)
+            throws IOException, InterruptedException {
         Path directory = copy.toRealPath();
         Path working = directory.resolve(cwd).toRealPath();
         if (!working.startsWith(directory) || !Files.isDirectory(working)) throw new IllegalArgumentException("Invalid sandbox cwd");
         String workdir = "/work/" + directory.relativize(working).toString().replace(java.io.File.separatorChar,'/');
         var arguments = new ArrayList<>(shell.invocation.subList(1, shell.invocation.size()));
         arguments.add(command);
-        return execute(copy, shell.image, shell.invocation.getFirst(), arguments, timeout, false, workdir);
+        return execute(copy, shell.image, shell.invocation.getFirst(), arguments, timeout, readOnly, workdir);
     }
 
     Result execute(Path copy, String image, String executable, List<String> arguments, Duration timeout,

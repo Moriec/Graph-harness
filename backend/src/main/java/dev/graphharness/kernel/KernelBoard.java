@@ -80,40 +80,42 @@ final class KernelBoard {
     Task claim(String projectId, String taskId, String commandId, String agentId) {
         initialize();
         return store.command(projectId, commandId, "claim_task", new ScopedRequest(taskId, agentId), Task.class,
-            (connection, project) -> {
-                var current = task(connection, projectId, taskId);
-                BoardSessions.requireRunning(connection, projectId, current.runId());
-                Graph currentGraph = KernelStore.graphForRun(connection, projectId, current.runId());
-                var agent = GraphPermissions.agent(currentGraph, agentId);
-                boolean transfer = ACCEPTED.equals(current.status()) && agentId.equals(current.transferToAgentId());
-                if (!OPEN.equals(current.status()) && !transfer) {
-                    throw KernelProblem.conflict("task_unavailable", "Task was already accepted or completed");
-                }
-                if (!transfer && current.targetAgentId() != null && !agentId.equals(current.targetAgentId())) {
-                    throw KernelProblem.conflict("task_addressed_elsewhere", "Task is addressed to another agent");
-                }
-                if (transfer) {
-                    requireTaskLink(currentGraph, current.assigneeAgentId(), agentId);
-                } else if (current.targetAgentId() != null && current.authorAgentId() != null) {
-                    requireTaskLink(currentGraph, current.authorAgentId(), agentId);
-                }
-                if (!dependenciesComplete(connection, projectId, taskId)) {
-                    throw KernelProblem.conflict("task_dependencies_incomplete", "Task dependencies are incomplete");
-                }
-                var capacity = agent.path("taskLimit");
-                int limit = capacity.isIntegralNumber() ? Math.max(0, capacity.asInt()) : 1;
-                if (occupied(connection, projectId, agentId) >= limit) {
-                    throw KernelProblem.conflict("task_capacity_exhausted", "Agent task capacity is exhausted");
-                }
-                var nextSession = new Session(id(), current.runId(), agentId);
-                insertSession(connection, projectId, nextSession);
-                if (transfer) {
-                    BoardSessions.close(connection, projectId, current.sessionId());
-                }
-                var assigned = current.withAssignment(ACCEPTED, agentId, nextSession.id(), null, null);
-                saveTask(connection, projectId, assigned, transfer ? "task.transferred" : "task.claimed");
-                return assigned;
-            });
+            (connection, project) -> claim(connection, projectId, taskId, agentId));
+    }
+
+    static Task claim(Connection connection, String projectId, String taskId, String agentId) throws SQLException {
+        var current = task(connection, projectId, taskId);
+        BoardSessions.requireRunning(connection, projectId, current.runId());
+        Graph currentGraph = KernelStore.graphForRun(connection, projectId, current.runId());
+        var agent = GraphPermissions.agent(currentGraph, agentId);
+        boolean transfer = ACCEPTED.equals(current.status()) && agentId.equals(current.transferToAgentId());
+        if (!OPEN.equals(current.status()) && !transfer) {
+            throw KernelProblem.conflict("task_unavailable", "Task was already accepted or completed");
+        }
+        if (!transfer && current.targetAgentId() != null && !agentId.equals(current.targetAgentId())) {
+            throw KernelProblem.conflict("task_addressed_elsewhere", "Task is addressed to another agent");
+        }
+        if (transfer) {
+            requireTaskLink(currentGraph, current.assigneeAgentId(), agentId);
+        } else if (current.targetAgentId() != null && current.authorAgentId() != null) {
+            requireTaskLink(currentGraph, current.authorAgentId(), agentId);
+        }
+        if (!dependenciesComplete(connection, projectId, taskId)) {
+            throw KernelProblem.conflict("task_dependencies_incomplete", "Task dependencies are incomplete");
+        }
+        var capacity = agent.path("taskLimit");
+        int limit = capacity.isIntegralNumber() ? Math.max(0, capacity.asInt()) : 1;
+        if (occupied(connection, projectId, agentId) >= limit) {
+            throw KernelProblem.conflict("task_capacity_exhausted", "Agent task capacity is exhausted");
+        }
+        var nextSession = new Session(id(), current.runId(), agentId);
+        insertSession(connection, projectId, nextSession);
+        if (transfer) {
+            BoardSessions.close(connection, projectId, current.sessionId());
+        }
+        var assigned = current.withAssignment(ACCEPTED, agentId, nextSession.id(), null, null);
+        saveTask(connection, projectId, assigned, transfer ? "task.transferred" : "task.claimed");
+        return assigned;
     }
 
     Task proposeTransfer(String projectId, String taskId, String commandId, String sessionId, String toAgentId) {
@@ -188,7 +190,7 @@ final class KernelBoard {
                     JOIN board_tasks prerequisite ON prerequisite.project_id = d.project_id
                         AND prerequisite.id = d.prerequisite_id
                     WHERE d.project_id = candidate.project_id AND d.task_id = candidate.id
-                        AND prerequisite.status <> 'completed'
+                        AND json_extract(prerequisite.content,'$.status') <> 'completed'
                 )
                 ORDER BY sequence
                 """, row -> JSON.readValue(row.getString(1), Task.class), projectId, agentId, agentId);
@@ -339,6 +341,7 @@ final class KernelBoard {
         if (!ACCEPTED.equals(task.status())) {
             throw KernelProblem.conflict("task_unavailable", "Task does not have an active assignment");
         }
+        RunDelegation.requireInteractiveSession(connection, projectId, task.sessionId(), task.runId());
         if (!task.sessionId().equals(sessionId)) {
             throw KernelProblem.conflict("task_wrong_session", "Task belongs to another session");
         }
@@ -358,16 +361,29 @@ final class KernelBoard {
             SELECT 1 FROM board_dependencies dependency
             JOIN board_tasks prerequisite
                 ON prerequisite.project_id = dependency.project_id AND prerequisite.id = dependency.prerequisite_id
-            WHERE dependency.project_id = ? AND dependency.task_id = ? AND prerequisite.status <> 'completed'
+            WHERE dependency.project_id = ? AND dependency.task_id = ? AND json_extract(prerequisite.content,'$.status') <> 'completed'
             LIMIT 1
             """, row -> row.getInt(1), projectId, taskId) == null;
     }
 
+    static void finishDelegation(Connection c, String project, String taskId, String sessionId, boolean passed,
+                                 String result) throws SQLException {
+        var task = task(c, project, taskId);
+        if (!ACCEPTED.equals(task.status()) || !sessionId.equals(task.sessionId())) {
+            if (passed) throw KernelProblem.conflict("task_unavailable", "Task assignment changed");
+            return;
+        }
+        var finished = task.withAssignment(passed ? COMPLETED : "failed", task.assigneeAgentId(), sessionId, null, result);
+        BoardSessions.close(c, project, sessionId);
+        saveTask(c, project, finished, passed ? "task.completed" : "task.failed");
+    }
+
     private static void saveTask(Connection connection, String projectId, Task task, String type) throws SQLException {
+        // The legacy index column tracks queue lifecycle. A failed task is terminal, but does not satisfy dependencies.
         execute(connection, """
             UPDATE board_tasks SET status = ?, assignee_agent_id = ?, session_id = ?, transfer_to_agent_id = ?, content = ?
             WHERE project_id = ? AND id = ?
-            """, task.status(), task.assigneeAgentId(), task.sessionId(), task.transferToAgentId(),
+            """, "failed".equals(task.status()) ? COMPLETED : task.status(), task.assigneeAgentId(), task.sessionId(), task.transferToAgentId(),
             JSON.writeValueAsString(task), projectId, task.id());
         appendEvent(connection, projectId, type, task);
     }

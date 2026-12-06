@@ -39,6 +39,7 @@ export type MemoryFilter = { query: string } | { id: string } | { taskId: string
 
 export interface MemoryProposal {
   id: string;
+  targetFindingId?: string | null;
   sessionId: string;
   messageId: string;
   kind: string;

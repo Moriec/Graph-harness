@@ -106,6 +106,10 @@ final class TurnJournal {
     record Reservation(SessionTurns.Outcome prior, History history, String leaseId, String taskId, String userMessageId) {}
 
     Reservation begin(String project, String sessionId, SessionTurns.Input input) {
+        return begin(project, sessionId, input, false);
+    }
+
+    Reservation begin(String project, String sessionId, SessionTurns.Input input, boolean delegated) {
         initialize();
         return store.database().write(connection -> {
             var session = session(connection, project, sessionId);
@@ -123,7 +127,8 @@ final class TurnJournal {
                 return new Reservation(prior, null, null, null, null);
             }
 
-            String lease = BoardSessions.attachTurn(connection, project, sessionId, input.leaseId(), input.commandId());
+            if (!delegated) RunDelegation.requireInteractiveSession(connection, project, sessionId, session.runId());
+            String lease = BoardSessions.attachTurn(connection, project, sessionId, input.leaseId(), input.commandId(), delegated);
             execute(connection, """
                 INSERT INTO session_turns (project_id, session_id, agent_id, command_id, prompt, worker, state, board_lease)
                 VALUES (?, ?, ?, ?, ?, ?, 'running', ?)

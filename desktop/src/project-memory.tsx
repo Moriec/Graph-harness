@@ -31,16 +31,23 @@ export function ConversationMessages({ project, sessionId, ready, cursor, turnRe
     return () => { active = false; };
   }, [project, sessionId, ready, cursor, turnRefresh, revision]);
 
-  async function decide(proposal: MemoryProposal, save: boolean) {
+  async function decide(proposal: MemoryProposal, accept: boolean) {
     if (!ready || busy) return;
     setBusy(true);
     setError('');
     setResult('');
     try {
-      if (save) await project.confirmMemoryProposal(sessionId, proposal.id);
-      else await project.skipMemoryProposal(sessionId, proposal.id);
+      if (!accept) {
+        await project.skipMemoryProposal(sessionId, proposal.id);
+        setResult('Предложение пропущено.');
+      } else if (proposal.targetFindingId) {
+        await project.forgetMemoryProposal(sessionId, proposal.id);
+        setResult('Запись удалена из памяти.');
+      } else {
+        await project.confirmMemoryProposal(sessionId, proposal.id);
+        setResult('Запись сохранена в памяти.');
+      }
       setProposals(current => current.filter(item => item.id !== proposal.id));
-      setResult(save ? 'Запись сохранена в памяти.' : 'Предложение пропущено.');
       refresh(value => value + 1);
     } catch (failure) {
       const message = errorMessage(failure, 'Не удалось применить решение.');
@@ -59,10 +66,11 @@ export function ConversationMessages({ project, sessionId, ready, cursor, turnRe
       <strong>{{user:'Вы',assistant:agentName,tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong>
       <p>{message.text}</p>
       {proposals.filter(item => item.messageId === message.id).map(proposal => <section key={proposal.id} className="inline-memory" aria-label="Предложение памяти">
-        <h4>Сохранить в памяти?</h4>
+        <h4>{proposal.targetFindingId ? 'Забыть эту запись?' : 'Сохранить в памяти?'}</h4>
         <p>{proposal.text}</p>
         <div className="actions">
-          <button type="button" disabled={!ready || busy} onClick={() => void decide(proposal, true)}>Сохранить в памяти</button>
+          <button type="button" className={proposal.targetFindingId ? 'danger' : undefined} disabled={!ready || busy}
+            onClick={() => void decide(proposal, true)}>{proposal.targetFindingId ? 'Забыть запись' : 'Сохранить в памяти'}</button>
           <button type="button" disabled={!ready || busy} onClick={() => void decide(proposal, false)}>Пропустить</button>
         </div>
       </section>)}

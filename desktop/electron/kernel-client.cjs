@@ -52,7 +52,10 @@ function createKernelClient({ endpoint, token }) {
     if (allowEmpty && response.status === 204) return null;
     const value = await response.json().catch(() => null);
     if (!response.ok || value === null) {
-      const message = value?.message || (response.status === 404
+      const referenceError = value?.code === 'preset_reference_unresolved' || value?.code === 'agent_template_reference_unresolved';
+      const message = referenceError
+        ? 'Для входного агента недоступен ресурс. Проверьте подключение, навыки и MCP в настройках графа и допуск проекта к подключению на хосте службы.'
+        : value?.message || (response.status === 404
         ? 'Служба не нашла запрошенный ресурс.' : 'Служба не выполнила запрос проекта.');
       const error = new Error(`${message} (HTTP ${response.status})`);
       error.code = value?.code;
@@ -94,6 +97,9 @@ function createKernelClient({ endpoint, token }) {
     ),
     skipMemoryProposal: (id, sessionId, proposalId) => request(
       'POST', `${memoryPath(id, sessionId)}/proposals/${resourceId(proposalId)}/skip`, undefined, undefined, true,
+    ),
+    forgetMemoryProposal: (id, sessionId, proposalId) => request(
+      'POST', `${memoryPath(id, sessionId)}/proposals/${resourceId(proposalId)}/forget`, { confirmed: true }, undefined, true,
     ),
     savedConversationMemory: (id, sessionId) => request('GET', `${memoryPath(id, sessionId)}/saved`),
     deletePersonalSession: (id, sessionId, commandId, forgetMemoryIds) => request(
@@ -196,12 +202,14 @@ function createKernelClient({ endpoint, token }) {
         return { snapshot: await request('GET', `${projectPath(id)}/snapshot`) };
       }
     },
-    startRun(id, commandId, goal) {
+    startDelegation: (id, runId, input) => request('POST', `${projectPath(id)}/runs/${resourceId(runId)}/delegation`, input),
+    delegation: (id, runId) => request('GET', `${projectPath(id)}/runs/${resourceId(runId)}/delegation`),
+    startRun(id, commandId, goal, criteria = []) {
       if (typeof goal !== 'string' || !goal.trim() || goal.length > 1000) throw new Error('Укажите цель запуска.');
       if (typeof commandId !== 'string' || !/^[a-f0-9-]{36}$/.test(commandId)) {
         throw new Error('Некорректный ID команды.');
       }
-      return request('POST', `${projectPath(id)}/runs`, { commandId, goal, criteria: [] });
+      return request('POST', `${projectPath(id)}/runs`, { commandId, goal, criteria });
     },
   };
 }

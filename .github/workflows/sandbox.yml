@@ -47,7 +47,7 @@ jobs:
           HARNESS_FILES_TEST: '1'
           HARNESS_DOCKER_TEST: '1'
           HARNESS_PWSH_TEST: '1'
-        run: mvn --batch-mode -f backend/pom.xml -Dtest=ContainerRunnerTest,WorkspaceToolsTest,RunWorkspaceTest,ProjectFileTurnTest,CommandSandboxTest,CommandGateTest test
+        run: mvn --batch-mode -f backend/pom.xml -Dtest=ContainerRunnerTest,WorkspaceToolsTest,RunWorkspaceTest,ProjectFileTurnTest,RunDelegationTest,CommandSandboxTest,CommandGateTest test
 
   windows-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.windows_probe

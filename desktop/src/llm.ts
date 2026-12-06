@@ -2,6 +2,7 @@ import type {
   AgentConfiguration, AgentTemplate, AgentTemplateAdd, AgentTemplateEdit, AgentTemplatePreview, AgentTemplateSelection,
 } from './agent-template-api';
 import type { McpServer, McpTool } from './project-mcp-api';
+import type { Delegation, DelegationInput } from './delegation-api';
 import type { DocumentCatalog, DocumentEdit, DocumentVersion } from './project-document-api';
 import type { WorkDecisions } from './project-owner-api';
 import type { SessionWork } from './graph-activity';
@@ -104,6 +105,7 @@ export interface Harness {
   getMemoryProposals(targetId: number, id: string, sessionId: string): Promise<MemoryProposal[]>;
   confirmMemoryProposal(targetId: number, id: string, sessionId: string, proposalId: string): Promise<MemoryHit['finding']>;
   skipMemoryProposal(targetId: number, id: string, sessionId: string, proposalId: string): Promise<null>;
+  forgetMemoryProposal(targetId: number, id: string, sessionId: string, proposalId: string): Promise<null>;
   getSavedConversationMemory(targetId: number, id: string, sessionId: string): Promise<MemoryHit['finding'][]>;
   deletePersonalSession(targetId: number, id: string, sessionId: string, commandId: string, forgetMemoryIds: string[]): Promise<{ deletedSessionId: string; personalSessionId: string }>;
   searchMemory(targetId: number, id: string, sessionId: string, filter: MemoryFilter): Promise<MemoryHit[]>;
@@ -131,7 +133,9 @@ export interface Harness {
   getKernelSnapshot(targetId: number, id: string): Promise<KernelSnapshot>;
   getKernelChanges(targetId: number, id: string, cursor: string): Promise<KernelChanges>;
   getKernelMessages(targetId: number, id: string, sessionId: string): Promise<KernelMessage[]>;
-  startKernelRun(targetId: number, id: string, commandId: string, goal: string): Promise<KernelRun>;
+  startKernelRun(targetId: number, id: string, commandId: string, goal: string, criteria?: string[]): Promise<KernelRun>;
+  startDelegation(targetId: number, id: string, runId: string, input: DelegationInput): Promise<Delegation>;
+  getDelegation(targetId: number, id: string, runId: string): Promise<Delegation>;
   getKernelAcceptance(targetId: number, id: string, runId: string): Promise<RunAcceptance>;
   applyKernelPatch(targetId: number, id: string, runId: string, body: ApplyPatch): Promise<{ state: string; message?: string }>;
   executeKernelTurn(targetId: number, id: string, sessionId: string, commandId: string, text: string): Promise<{ state: string }>;

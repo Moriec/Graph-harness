@@ -19,7 +19,9 @@ export function ProjectBudgets({ project, ready, runs }: {
   </section>;
 }
 
-function BudgetForm({ project, runId, ready }: { project: ProjectResource; runId: string | null; ready: boolean }) {
+export function BudgetForm({ project, runId, ready, onSaved }: {
+  project: ProjectResource; runId: string | null; ready: boolean; onSaved?: () => void;
+}) {
   const moneyHint = useId();
   const [view, setView] = useState<BudgetView | null>();
   const [tokens, setTokens] = useState('');
@@ -71,6 +73,7 @@ function BudgetForm({ project, runId, ready }: { project: ProjectResource; runId
         moneyLimit: unlimited || micros === null ? null : { currency, amountMicros: micros } });
       setMessage('Бюджет сохранён.');
       setRevision((value) => value + 1);
+      onSaved?.();
     } catch (failure) {
       setError(errorMessage(failure, 'Не удалось сохранить бюджет. Обновите значения перед повтором.'));
     } finally {

@@ -188,7 +188,7 @@ class DoubleSubmitScenarioTest {
             var reply = complete(input);
             return new dev.graphharness.turn.TurnLoop.Reply(reply.requestId(), reply.message(),
                 new Telemetry("scripted", null, new Usage(30L, 10L, 4L), List.of()));
-        }, List.of(new ProjectFileTools(workspace)), registered::contains);
+        }, List.of(new ProjectFileTools(workspace, kernel)), registered::contains);
 
         var leftRun = kernel.getRun(id, pair.left().runId());
         var left = workspace.prepare(project, leftRun);
@@ -270,7 +270,7 @@ class DoubleSubmitScenarioTest {
     }
 
     private static SessionTurns turns(KernelStore kernel, RunWorkspace workspace) {
-        return new SessionTurns(kernel, DoubleSubmitScenarioTest::complete, List.of(new ProjectFileTools(workspace)));
+        return new SessionTurns(kernel, DoubleSubmitScenarioTest::complete, List.of(new ProjectFileTools(workspace, kernel)));
     }
 
     private static dev.graphharness.turn.TurnLoop.Reply complete(Request request) {
