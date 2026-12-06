@@ -36,6 +36,13 @@ final class RunDelegationController {
         return delegation.startGraph(projectId, runId, request);
     }
 
+    record Retry(String commandId) {}
+
+    @PostMapping("/graph/retry") @ResponseStatus(HttpStatus.ACCEPTED)
+    RunDelegation.Status retry(@PathVariable String projectId, @PathVariable String runId, @RequestBody Retry input) {
+        return delegation.retryGraph(projectId, runId, input.commandId());
+    }
+
     @ExceptionHandler(KernelProblem.class) ResponseEntity<KernelController.Problem> problem(KernelProblem failure) {
         return KernelController.problem(failure);
     }

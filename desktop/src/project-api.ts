@@ -253,6 +253,7 @@ export function projectApi(api: Harness, targetId: number) {
       startRun: (commandId: string, goal: string, criteria?: string[]) => api.startKernelRun(targetId, id, commandId, goal, criteria),
       startDelegation: (runId: string, input: DelegationInput) => api.startDelegation(targetId, id, runId, input),
       startGraphDelegation: (runId: string, input: GraphDelegationInput) => api.startGraphDelegation(targetId, id, runId, input),
+      retryGraphDelegation: (runId: string, commandId: string) => api.retryGraphDelegation(targetId, id, runId, commandId),
       delegation: (runId: string) => api.getDelegation(targetId, id, runId),
       documents: () => api.getProjectDocuments(targetId, id),
       document: (skill: string | null) => api.getProjectDocument(targetId, id, skill),

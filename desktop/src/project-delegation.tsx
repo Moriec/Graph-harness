@@ -4,12 +4,18 @@ import type { Delegation } from './delegation-api';
 import { isDelegationActive } from './delegation-api';
 import { errorMessage } from './llm';
 import type { ProjectResource, RunAcceptance } from './project-api';
+import { ProjectCommandReview } from './project-command-review';
+import { ProjectCollective } from './project-collective';
 
 const stateLabel: Record<Delegation['state'], string> = {
   idle: '', queued: 'В очереди', developing: 'Агент работает над изменениями',
   dispatching: 'Диспетчер готовит задание', reviewing: 'Тестировщик проверяет результат',
   planning_check: 'Тестировщик выбирает команду проверки', checking: 'Выполняется проверка', passed: 'Проверка пройдена',
   failed: 'Поручение не выполнено', interrupted: 'Работа прервана',
+  awaiting_check_approval: 'Команда тестировщика ожидает решения владельца',
+  collecting: 'Участники готовят ответы', aggregating: 'Диспетчер собирает ответы в сводку',
+  voting: 'Участники голосуют по сводке', waiting_for_members: 'Коллективное поручение ожидает продолжения',
+  collective_completed: 'Голосование завершено',
 };
 
 const reasonLabel: Record<string, string> = delegationReasons;
@@ -45,8 +51,10 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
           lastReviewCount = reviewCount;
         }
         setError('');
-        if (isDelegationActive(next.state))
-          timer = window.setTimeout(read, 1400);
+        if (isDelegationActive(next.state)) {
+          const waiting = next.state === 'waiting_for_members' || next.state === 'awaiting_check_approval';
+          timer = window.setTimeout(read, waiting ? 4000 : 1400);
+        }
       } catch (failure) {
         if (active) {
           setError(errorMessage(failure, 'Не удалось прочитать состояние поручения.'));
@@ -76,9 +84,13 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
     {error && <p className="notice error" role="alert">{error}</p>}
     {data && data.state !== 'idle' && <>
       <p role="status"><strong>{data.state === 'dispatching' && !data.agentId
-        ? 'Диспетчер выбирает участников и формулирует критерии' : stateLabel[data.state]}</strong>
-        {!data.team && data.agentId && ' · ' + agentName(data.agentId)}{data.attempt > 0 && ` · Попытка ${data.attempt} из 2`}</p>
-      {data.team && <div><h4>Участники</h4><ol>{[
+        ? 'Диспетчер выбирает участников и готовит задания' : stateLabel[data.state]}</strong>
+        {!data.team && !data.collective && data.agentId && ' · ' + agentName(data.agentId)}
+        {!data.collective && data.attempt > 0 && ` · Попытка ${data.attempt} из 2`}</p>
+      {data.collective && <ProjectCollective key={runId} work={data.collective} state={data.state}
+        project={project} runId={runId} ready={ready && !error} onSession={onSession}
+        onRetry={next => { setData(next); setRefresh(value => value + 1); }} />}
+      {data.team && !data.collective && <div><h4>Участники</h4><ol>{[
         ['Диспетчер', data.team.dispatcherId, data.team.dispatcherSessionId],
         ['Разработчик', data.agentId, data.sessionId],
         ['Тестировщик', data.team.testerId, data.team.testerSessionId],
@@ -95,7 +107,12 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
         <summary>Изменения · патч {patch.version}</summary>
         <pre className="patch-diff">{patch.diff}</pre>
       </details>}
-      {data.checkScript && <><h4>Команда проверки
+      {data.state === 'awaiting_check_approval' && data.checkTicketId && team?.testerId &&
+        data.patchVersion != null && data.criteriaVersion != null && <ProjectCommandReview
+          key={data.checkTicketId} active ready={ready && !error} project={project} agentName={agentName} ticketId={data.checkTicketId}
+          verification={{ runId, taskId: data.taskId, testerId: team.testerId, attempt: data.attempt,
+            patchVersion: data.patchVersion, criteriaVersion: data.criteriaVersion }} />}
+      {data.checkScript && data.state !== 'awaiting_check_approval' && <><h4>Команда проверки
         {data.checkSource === 'owner' && ' · владелец'}
         {data.checkSource === 'tester' && team?.testerId && ` · ${agentName(team.testerId)}`}
       </h4><pre className="patch-diff">{data.checkScript}</pre></>}

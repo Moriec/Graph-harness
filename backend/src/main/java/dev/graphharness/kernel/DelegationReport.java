@@ -30,6 +30,7 @@ final class DelegationReport {
                 case "dispatching" -> "распределение работы Диспетчером";
                 case "developing" -> "разработка";
                 case "planning_check" -> "выбор команды проверки";
+                case "awaiting_check_approval" -> "согласование команды владельцем";
                 case "checking" -> "проверка в контейнере";
                 case "reviewing" -> "ревью Тестировщика";
                 default -> stage;

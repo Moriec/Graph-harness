@@ -10,12 +10,30 @@ export type DelegationInput = {
 
 export interface GraphDelegationInput { commandId: string; checkScript?: string; }
 
+export interface CollectiveWork {
+  members: {
+    agentId: string;
+    name: string;
+    sessionId: string | null;
+    assignment: string | null;
+    contribution: string | null;
+    reason: string | null;
+    vote: 'APPROVE' | 'REVISE' | null;
+  }[];
+  summary: string | null;
+  outcome: 'approved' | 'revise' | 'tie' | null;
+}
+
 export interface Delegation {
   criteria?: string[] | null;
-  state: 'idle' | 'queued' | 'dispatching' | 'developing' | 'planning_check' | 'checking' | 'reviewing' | 'passed' | 'failed' | 'interrupted';
+  state: 'idle' | 'queued' | 'dispatching' | 'developing' | 'planning_check' | 'awaiting_check_approval'
+    | 'checking' | 'reviewing' | 'passed' | 'failed' | 'interrupted' | 'collecting' | 'aggregating'
+    | 'voting' | 'waiting_for_members' | 'collective_completed';
+  collective?: CollectiveWork | null;
   commandId: string | null;
   agentId: string | null;
   checkScript: string | null;
+  checkTicketId?: string | null;
   checkSource?: 'owner' | 'tester' | null;
   sessionId: string | null;
   taskId: string | null;
@@ -110,5 +128,6 @@ export function delegationTeam(graph: KernelGraph, developerId: string, testerId
 }
 
 export function isDelegationActive(state: Delegation['state']) {
-  return ['queued', 'dispatching', 'developing', 'planning_check', 'checking', 'reviewing'].includes(state);
+  return ['queued', 'dispatching', 'developing', 'planning_check', 'awaiting_check_approval',
+    'checking', 'reviewing', 'collecting', 'aggregating', 'voting', 'waiting_for_members'].includes(state);
 }

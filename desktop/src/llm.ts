@@ -157,6 +157,7 @@ export interface Harness {
   startKernelRun(targetId: number, id: string, commandId: string, goal: string, criteria?: string[]): Promise<KernelRun>;
   startDelegation(targetId: number, id: string, runId: string, input: DelegationInput): Promise<Delegation>;
   startGraphDelegation(targetId: number, id: string, runId: string, input: GraphDelegationInput): Promise<Delegation>;
+  retryGraphDelegation(targetId: number, id: string, runId: string, commandId: string): Promise<Delegation>;
   getDelegation(targetId: number, id: string, runId: string): Promise<Delegation>;
   getKernelAcceptance(targetId: number, id: string, runId: string): Promise<RunAcceptance>;
   applyKernelPatch(targetId: number, id: string, runId: string, body: ApplyPatch): Promise<{ state: string; message?: string }>;

@@ -55,6 +55,56 @@ class GatewayAccountingTest {
     }
 
     @Test
+    void runCallLimitCountsPendingAndUnknownAcrossConcurrentAdmissionAndRestart() throws Exception {
+        var db = temp.resolve("call-cap.sqlite");
+        var ledger = new GatewayAccounting(new KernelStore(db));
+        ledger.register(new GatewayAccounting.BudgetPolicy("project", null, 0, null, null));
+        ledger.register(new GatewayAccounting.BudgetPolicy("project", "run", 0, null, null, 12L));
+        var now = Instant.now();
+        for (int i = 0; i < 10; i++) {
+            var reservation = ledger.reserve(call("run", "sent-" + i), "payload", null, now);
+            ledger.finish(reservation, new GatewayAccounting.Measurement("reply", "sent", null, null, null, List.of()));
+        }
+        var unsent = ledger.reserve(call("run", "cancelled"), "payload", null, now);
+        ledger.finish(unsent, new GatewayAccounting.Measurement("cancelled", "not_sent", null, null, null, List.of()));
+        var unknown = ledger.reserve(call("run", "lost"), "payload", null, now);
+        ledger.finish(unknown, new GatewayAccounting.Measurement("outcome_unknown", "unknown", null, null, null, List.of()));
+        assertThat(ledger.budget("project", "run").remaining().calls()).isOne();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> tryReserve(ledger, call("run", "candidate-a"), now));
+            var second = pool.submit(() -> tryReserve(ledger, call("run", "candidate-b"), now));
+            assertThat(List.of(first.get(), second.get())).containsExactlyInAnyOrder("reserved", "budget_exhausted");
+        }
+        assertThat(ledger.budget("project", "run").remaining().calls()).isZero();
+        var restarted = new GatewayAccounting(new KernelStore(db));
+        assertThat(tryReserve(restarted, call("run", "thirteenth"), now)).isEqualTo("budget_exhausted");
+        assertThat(restarted.entries()).hasSize(13); // 12 charged attempts plus the confirmed cancellation.
+        restarted.register(new GatewayAccounting.BudgetPolicy("project", "sibling", 0, null, null));
+        assertThat(tryReserve(restarted, call("sibling", "other-run"), now)).isEqualTo("reserved");
+    }
+
+    private static GatewayAccounting.Invocation call(String run, String requestId) {
+        return new GatewayAccounting.Invocation(requestId, "project", run, "agent", "session", "provider", "model");
+    }
+
+    @Test
+    void enablesACapOnALegacyBudgetIncludingPreviouslySentRequests() {
+        var store = new KernelStore(temp.resolve("existing-run.sqlite"));
+        var ledger = new GatewayAccounting(store);
+        ledger.register(new GatewayAccounting.BudgetPolicy("project", null, 0, null, null));
+        ledger.register(new GatewayAccounting.BudgetPolicy("project", "run", 0, null, null));
+        store.database().write(c -> {
+            KernelDatabase.execute(c, "UPDATE gateway_budgets SET content=json_remove(content,'$.callLimit')");
+            return null;
+        });
+        var first = ledger.reserve(call("run", "before-cap"), "payload", null, Instant.now());
+        ledger.finish(first, new GatewayAccounting.Measurement("reply", "sent", null, null, null, List.of()));
+        assertThat(ledger.budget("project", "run").remaining().calls()).isNull();
+        ledger.register(new GatewayAccounting.BudgetPolicy("project", "run", 1, null, null, 1L));
+        assertThat(tryReserve(ledger, call("run", "after-cap"), Instant.now())).isEqualTo("budget_exhausted");
+    }
+
+    @Test
     void personalSessionUsesItsProjectBudgetAcrossTurns() {
         var store = new KernelStore(temp.resolve("personal.sqlite"));
         var ledger = new GatewayAccounting(store);

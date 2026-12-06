@@ -819,7 +819,7 @@ paths:
       - $ref: '#/components/parameters/KernelRunId'
     post:
       operationId: startGraphRunDelegation
-      summary: Ask the entry agent to select a permitted developer and tester and derive acceptance criteria from the run goal
+      summary: Ask the entry agent to plan a checked code change or a collective assignment from the run goal
       requestBody:
         required: true
         content:
@@ -833,6 +833,29 @@ paths:
       responses:
         '202':
           description: Queued graph delegation or the persisted result of the same command
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunDelegation' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/delegation/graph/retry:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: retryGraphDelegation
+      summary: Resume a collective assignment with its saved contributions, summary and ballots
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandId]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+      responses:
+        '202':
+          description: The resumed collective assignment or its current state for a repeated command
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RunDelegation' }
@@ -2459,11 +2482,18 @@ components:
         state: { type: string }
         reason: { type: string }
         output: { type: [string, 'null'] }
+        verification:
+          type: [object, 'null']
+          required: [attempt, patchVersion, criteriaVersion]
+          properties:
+            attempt: { type: integer, minimum: 1 }
+            patchVersion: { type: integer, minimum: 1 }
+            criteriaVersion: { type: integer, minimum: 1 }
     RunDelegation:
       type: object
       required: [state, attempt]
       properties:
-        state: { enum: [idle, queued, dispatching, developing, planning_check, checking, reviewing, passed, failed, interrupted] }
+        state: { enum: [idle, queued, dispatching, developing, planning_check, awaiting_check_approval, checking, reviewing, collecting, aggregating, voting, waiting_for_members, collective_completed, passed, failed, interrupted] }
         commandId: { type: [string, 'null'] }
         criteria:
           type: [array, 'null']
@@ -2472,6 +2502,7 @@ components:
         agentId: { type: [string, 'null'] }
         checkScript: { type: [string, 'null'] }
         checkSource: { enum: [owner, tester, null] }
+        checkTicketId: { type: [string, 'null'], format: uuid }
         sessionId: { type: [string, 'null'] }
         taskId: { type: [string, 'null'] }
         attempt: { type: integer, minimum: 0, maximum: 2 }
@@ -2480,6 +2511,25 @@ components:
         exitCode: { type: [integer, 'null'] }
         output: { type: [string, 'null'] }
         reason: { type: [string, 'null'] }
+        collective:
+          type: [object, 'null']
+          required: [members]
+          properties:
+            members:
+              type: array
+              items:
+                type: object
+                required: [agentId, name, assignment]
+                properties:
+                  agentId: { type: string }
+                  name: { type: string }
+                  assignment: { type: string }
+                  contribution: { type: [string, 'null'] }
+                  reason: { type: [string, 'null'] }
+                  vote: { enum: [APPROVE, REVISE, null] }
+                  sessionId: { type: [string, 'null'], format: uuid }
+            summary: { type: [string, 'null'] }
+            outcome: { enum: [approved, revise, tie, null] }
         team:
           type: [object, 'null']
           properties:
