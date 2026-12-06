@@ -4,6 +4,7 @@ import static dev.graphharness.kernel.KernelDatabase.execute;
 import static dev.graphharness.kernel.KernelDatabase.list;
 import static dev.graphharness.kernel.KernelDatabase.one;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import dev.graphharness.kernel.ComparisonModels.Budget;
 import dev.graphharness.kernel.ComparisonModels.BudgetRequirement;
 import dev.graphharness.turn.TurnLoop.Quota;
@@ -116,7 +117,8 @@ public final class GatewayAccounting implements ComparisonBudgetAccess {
     }
 
     public record Measurement(String state, String dispatch, Long inputTokens, Long cachedInputTokens, Long outputTokens,
-                              List<ObservedQuota> observedQuotas, String reportedModel, String providerRequestId) {
+                              @JsonAlias("quotas") List<ObservedQuota> observedQuotas,
+                              String reportedModel, String providerRequestId) {
         public Measurement(String state, String dispatch, Long inputTokens, Long cachedInputTokens, Long outputTokens,
                            List<ObservedQuota> observedQuotas) {
             this(state, dispatch, inputTokens, cachedInputTokens, outputTokens, observedQuotas, null, null);
