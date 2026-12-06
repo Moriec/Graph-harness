@@ -407,7 +407,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
       </div>
       {runError && <p className="notice error" role="alert">{runError}</p>}
       <div hidden={page !== 'graph'}>
-        <ProjectGraph snapshot={snapshot} project={api} tasks={tasks} viewportKey={viewportKey} ready={ready}
+        <ProjectGraph snapshot={snapshot} project={api} llm={service.llm} tasks={tasks} viewportKey={viewportKey} ready={ready}
           visible={page === 'graph'} activity={activity} boardError={boardError} onTask={showTask}
           onGraph={(graph) => setSnapshot((current) => current && { ...current, graph })} onSession={openSession} />
       </div>

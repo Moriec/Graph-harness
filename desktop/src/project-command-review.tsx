@@ -125,7 +125,7 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
       </dl>
       <pre className="patch-diff" aria-label="Точная команда">{ticket.operation.script}</pre>
       {approval && <>
-        <label className="command-confirmation"><input type="checkbox" checked={confirmed === approval}
+        <label className="checkbox"><input type="checkbox" checked={confirmed === approval}
           onChange={(event) => setConfirmed(event.target.checked ? approval : '')} />
           Разрешаю выполнить указанную команду один раз
         </label>

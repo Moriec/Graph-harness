@@ -266,7 +266,7 @@ label {
   font-size: 13px;
 }
 
-input, select, textarea {
+input:not([type="checkbox"]), select, textarea {
   width: 100%;
   min-height: 36px;
   padding: 6px 9px;
@@ -423,8 +423,6 @@ main > .notice { margin-bottom: 12px; }
   gap: 10px;
 }
 .graph-form label { display: grid; gap: 4px; }
-.graph-form .checkbox { display: flex; align-items: center; }
-.graph-form .checkbox input { min-height: auto; width: auto; }
 .graph-canvas { height: min(52vh, 500px); min-height: 270px; margin-block: 4px; background: var(--canvas); border: 1px solid var(--line); }
 .graph-canvas .react-flow__node.graph-agent {
   width: 164px;
@@ -481,8 +479,6 @@ main > .notice { margin-bottom: 12px; }
 
 .command-review, .command-ticket, .memory-workspace { display: grid; gap: 10px; }
 .command-review label { display: grid; gap: 4px; }
-.command-review .command-confirmation { display: flex; align-items: center; gap: 7px; }
-.command-confirmation input { min-height: auto; width: auto; }
 .command-ticket .usage-details { overflow-wrap: anywhere; }
 .memory-workspace > ul { display: grid; gap: 8px; }
 .memory-workspace article p { overflow-wrap: anywhere; }
@@ -561,7 +557,9 @@ main > .notice { margin-bottom: 12px; }
 .node-settings { margin-top: 15px; padding-top: 11px; border-top: 1px solid var(--line); }
 .node-settings summary { color: var(--muted); font-size: 12px; cursor: pointer; }
 .node-settings[open] .graph-form { margin-top: 10px; }
-.node-settings input, .node-settings textarea { min-width: 0; width: 100%; }
+.node-settings :is(input:not([type="checkbox"]), select, textarea) { min-width: 0; width: 100%; }
+.graph-form label.checkbox, .command-review label.checkbox { display: flex; align-items: center; gap: 8px; }
+input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; accent-color: var(--accent); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 740px) {
   .graph-split { grid-template-columns: minmax(0, 1fr); }

@@ -192,6 +192,7 @@ export type CompleteTask = { commandId: string; sessionId: string; result: strin
 
 export function projectApi(api: Harness, targetId: number) {
   return {
+    llm: api.forTarget(targetId),
     list: () => api.listKernelProjects(targetId),
     presets: () => api.listKernelPresets(targetId),
     createPreset: (body: CreatePreset) => api.createKernelPreset(targetId, body),

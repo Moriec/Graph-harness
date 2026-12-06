@@ -6,6 +6,9 @@ import {
 import type { Edge, Node, NodeChangeset, Viewport, XYPosition } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { errorMessage } from './llm';
+import type { LlmOperations } from './llm';
+import { useVertexRoute, VertexRouteFields } from './vertex-route';
+import type { RouteSelection } from './route-selection';
 import { SessionInspector } from './session-inspector';
 import type { GraphActivity } from './graph-activity';
 import type {
@@ -15,6 +18,7 @@ import type {
 interface ProjectGraphProps {
   snapshot: KernelSnapshot;
   project: ProjectResource;
+  llm: LlmOperations;
   tasks: KernelTask[];
   viewportKey: string;
   ready: boolean;
@@ -63,7 +67,7 @@ const personalPermissions = [
   { id: 'personal_reminders', label: 'Ставить и отменять напоминания в Telegram' },
 ] as const;
 
-export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, visible, activity, boardError, onGraph, onSession, onTask }: ProjectGraphProps) {
+export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready, visible, activity, boardError, onGraph, onSession, onTask }: ProjectGraphProps) {
   const { graph, layout } = snapshot;
   const [selected, setSelected] = useState<string | null>(graph.entryAgentId);
   const [highlighted, setHighlighted] = useState<string | null>(null);
@@ -72,6 +76,7 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
   const [error, setError] = useState('');
   const [positionError, setPositionError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [adding, setAdding] = useState<'agent' | 'link' | null>(null);
   const persistedViewport = useMemo(() => viewportFromStorage(viewportKey), [viewportKey]);
   const localPositions = useRef(new Map<string, XYPosition>());
@@ -188,17 +193,13 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
     }
   }
 
-  function saveAgent(event: FormEvent<HTMLFormElement>, existing?: GraphAgent) {
+  function saveAgent(event: FormEvent<HTMLFormElement>, value: RouteSelection, existing?: GraphAgent) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') ?? '').trim();
     if (!name) return;
-    const model = String(form.get('model') ?? '').trim();
-    const connectionId = String(form.get('connectionId') ?? '').trim();
-    if (Boolean(connectionId) !== Boolean(model)) {
-      setError('Укажите модель и подключение вместе.');
-      return;
-    }
+    const changedRoute = value.connectionId !== (existing?.route?.connectionId ?? '') ||
+      value.model !== (existing?.route?.model ?? (existing?.route?.connectionId ? existing?.model : '') ?? '');
     const instructions = String(form.get('instructions') ?? '');
     const selectedTools = form.getAll('permissions').map(String);
     const shownTools = ['read_goal', 'list_peers'];
@@ -206,7 +207,7 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
     const permissions = [...new Set([...(existing?.permissions ?? []).filter((id) =>
       !shownTools.includes(id)), ...selectedTools])];
     const updated = { ...existing, id: existing?.id ?? crypto.randomUUID(), name, instructions, permissions,
-      route: connectionId && model ? { ...existing?.route, connectionId, model } : undefined,
+      ...(changedRoute ? { model: undefined, route: value.connectionId ? { ...existing?.route, ...value } : undefined } : {}),
     };
     const agents = existing ? graph.agents.map((entry) => entry.id === updated.id ? updated : entry) : [...graph.agents, updated];
     const entryAgentId = form.get('entry') || !graph.entryAgentId ? updated.id : graph.entryAgentId;
@@ -244,7 +245,7 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
       </button>
       <span className="field-note">Ревизия {graph.revision}</span>
     </div>
-    {adding === 'agent' && <AgentForm editable={editable} onSave={saveAgent} onClose={() => setAdding(null)} />}
+    {adding === 'agent' && <AgentForm llm={llm} active={ready && visible} editable={editable} onSave={saveAgent} onClose={() => setAdding(null)} />}
     {adding === 'link' && <form className="surface graph-form" onSubmit={addLink}>
       <label>Отправитель <select name="from" defaultValue={linkSource}>
         {graph.agents.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -301,9 +302,9 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
       {agent ? <>
         <SessionInspector key={agent.id} agent={agent} snapshot={snapshot} tasks={tasks} activity={activity} project={project}
           boardError={boardError} ready={ready && visible} onSession={onSession} onTask={onTask} />
-        <details className="node-settings"><summary>Настройки вершины</summary>
-        <AgentForm key={snapshot.project.kind === 'personal' ? agent.id + ':' + graph.revision : agent.id}
-          agent={agent} isEntry={graph.entryAgentId === agent.id}
+        <details className="node-settings" onToggle={event => setSettingsOpen(event.currentTarget.open)}><summary>Настройки вершины</summary>
+        <AgentForm key={snapshot.project.kind === 'personal' ? agent.id + ':' + graph.revision : JSON.stringify([agent.id, agent.route, agent.model])}
+          llm={llm} active={ready && visible && settingsOpen} agent={agent} isEntry={graph.entryAgentId === agent.id}
           personal={snapshot.project.kind === 'personal'} editable={editable} onSave={saveAgent} />
         {graph.links.some((link) => link.fromAgentId === agent.id || link.toAgentId === agent.id) && <h4>Связи</h4>}
         <ul>{graph.links.map((link, index) => {
@@ -325,14 +326,22 @@ export function ProjectGraph({ snapshot, project, tasks, viewportKey, ready, vis
   </section>;
 }
 
-function AgentForm({ agent, isEntry, personal, editable, onSave, onClose }: {
+function AgentForm({ llm, active, agent, isEntry, personal, editable, onSave, onClose }: {
+  llm: LlmOperations; active: boolean;
   agent?: GraphAgent; isEntry?: boolean; personal?: boolean; editable: boolean;
-  onSave: (event: FormEvent<HTMLFormElement>, agent?: GraphAgent) => void; onClose?: () => void;
+  onSave: (event: FormEvent<HTMLFormElement>, value: RouteSelection, agent?: GraphAgent) => void; onClose?: () => void;
 }) {
-  return <form className={agent ? 'graph-form' : 'surface graph-form'} onSubmit={(event) => onSave(event, agent)}>
+  const picker = useVertexRoute(llm, active, {
+    connectionId: agent?.route?.connectionId ?? '',
+    model: agent?.route?.model ?? (agent?.route?.connectionId ? agent?.model : '') ?? '',
+  });
+  return <form className={agent ? 'graph-form' : 'surface graph-form'} onSubmit={event => {
+    event.preventDefault();
+    if (editable && picker.valid) onSave(event, picker.value, agent);
+  }}>
     <label>Имя вершины <input name="name" required maxLength={100} defaultValue={agent?.name} /></label>
-    <label>ID подключения <input name="connectionId" defaultValue={agent?.route?.connectionId} /></label>
-    <label>Модель <input name="model" defaultValue={agent?.route?.model ?? agent?.model} /></label>
+    <VertexRouteFields picker={picker} />
+    {!agent?.route?.connectionId && agent?.model && <p className="field-note">Прежняя модель без подключения: {agent.model}</p>}
     <label>Инструкции <textarea name="instructions" defaultValue={agent?.instructions} /></label>
     <label className="checkbox"><input type="checkbox" name="permissions" value="read_goal"
       defaultChecked={agent?.permissions?.includes('read_goal')} /> Читать цель</label>
@@ -343,7 +352,7 @@ function AgentForm({ agent, isEntry, personal, editable, onSave, onClose }: {
     </label>)}
     <label className="checkbox"><input type="checkbox" name="entry" defaultChecked={isEntry} disabled={isEntry} /> Входная вершина</label>
     <div className="project-toolbar">
-      <button className="primary" type="submit" disabled={!editable}>{agent ? 'Сохранить' : 'Добавить вершину'}</button>
+      <button className="primary" type="submit" disabled={!editable || !picker.valid}>{agent ? 'Сохранить' : 'Добавить вершину'}</button>
       {onClose && <button type="button" onClick={onClose}>Отмена</button>}
     </div>
   </form>;
