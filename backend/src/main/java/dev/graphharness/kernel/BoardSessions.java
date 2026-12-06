@@ -178,19 +178,27 @@ final class BoardSessions {
         return saved;
     }
 
+    private enum Selection { QUEUED, DIRECTED, PROJECT_CHAT }
+
     static KernelBoard.WorkSession begin(Connection connection, String projectId, String sessionId)
         throws SQLException {
-        return begin(connection, projectId, session(connection, projectId, sessionId), false);
+        return begin(connection, projectId, session(connection, projectId, sessionId), Selection.QUEUED);
     }
 
     private static KernelBoard.WorkSession begin(Connection connection, String projectId, KernelModels.Session session,
-                                                 boolean ownerDirected) throws SQLException {
-        requireReady(connection, projectId, session, ownerDirected);
-        return set(connection, projectId, session.id(), RUNNING);
+                                                 Selection selection) throws SQLException {
+        boolean followUp = requireAvailable(connection, projectId, session, selection);
+        var turn = set(connection, projectId, session.id(), RUNNING);
+        if (followUp) close(connection, projectId, session.id());
+        return turn;
     }
 
-    static void requireReady(Connection connection, String projectId, KernelModels.Session session,
-                             boolean ownerDirected) throws SQLException {
+    static void requireReady(Connection connection, String projectId, KernelModels.Session session) throws SQLException {
+        requireAvailable(connection, projectId, session, Selection.QUEUED);
+    }
+
+    private static boolean requireAvailable(Connection connection, String projectId, KernelModels.Session session,
+                                            Selection selection) throws SQLException {
         var sessionId = session.id();
         var current = state(connection, projectId, sessionId);
         if (OUTCOME_UNKNOWN.equals(current.status())) {
@@ -202,32 +210,35 @@ final class BoardSessions {
             throw KernelProblem.conflict("agent_model_busy", "Agent model slot is occupied");
         }
         String comparisonRunId = pinned == null ? null : session.runId();
-        if (!READY.equals(current.status()) || (!ownerDirected
+        boolean projectChat = selection == Selection.PROJECT_CHAT && pinned == null && session.runId() != null
+            && "repository".equals(KernelStore.project(connection, projectId).kind());
+        if (projectChat && COMPLETED.equals(current.status())
+                && RunDelegation.finishedParticipant(connection, projectId, session.runId(), sessionId)) return true;
+        if (!READY.equals(current.status()) || (selection != Selection.DIRECTED && !projectChat
             && !sessionId.equals(nextReady(connection, projectId, session.agentId(), comparisonRunId)))) {
             throw KernelProblem.conflict("session_not_ready", "Session is not next in the ready queue");
         }
+        return false;
     }
 
-    static String attachTurn(Connection connection, String projectId, String sessionId, String lease, String command)
-        throws SQLException {
-        return attachTurn(connection, projectId, sessionId, lease, command, false);
-    }
-
-    static String attachTurn(Connection connection, String projectId, String sessionId, String lease, String command,
-                             boolean delegated) throws SQLException {
+    static State attachTurn(Connection connection, String projectId, String sessionId, SessionTurns.Input input,
+                            boolean delegated) throws SQLException {
         var session = session(connection, projectId, sessionId);
         requireRunning(connection, projectId, session.runId());
-        String activeLease = lease;
+        String activeLease = input.leaseId();
         if (activeLease == null) {
             boolean interactivePersonal = session.runId() == null
                 && session.isPersonalConversation(KernelStore.project(connection, projectId));
-            activeLease = begin(connection, projectId, session, interactivePersonal || delegated).leaseId();
+            Selection selection = Selection.QUEUED;
+            if (interactivePersonal || delegated) selection = Selection.DIRECTED;
+            else if (input.ownerDirected()) selection = Selection.PROJECT_CHAT;
+            activeLease = begin(connection, projectId, session, selection).leaseId();
         }
         var current = active(connection, projectId, sessionId, activeLease, null);
         GraphPermissions.agent(graphForRun(connection, projectId, session.runId()), session.agentId());
         execute(connection, "UPDATE board_sessions SET turn_command_id = ? WHERE project_id = ? AND session_id = ?",
-            command, projectId, sessionId);
-        return current.leaseId();
+            input.commandId(), projectId, sessionId);
+        return current;
     }
 
     static KernelBoard.WorkSession finish(Connection connection, String projectId, String sessionId,

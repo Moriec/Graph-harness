@@ -222,6 +222,18 @@ test('saves node coordinates separately from graph revisions', async (t) => {
   assert.deepEqual(await client.savePosition(projectId, agentId, commandId, { x: -40, y: 120 }), position);
 });
 
+test('marks a message sent to the open chat as owner directed', async t => {
+  const sessionId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
+  const client = await fixture(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    assert.equal(request.url, `/api/v1/kernel/projects/${projectId}/sessions/${sessionId}/turns`);
+    response.end(body);
+  });
+  assert.deepEqual(await client.executeTurn(projectId, sessionId, 'ask', 'как запустить мне'),
+    { commandId: 'ask', text: 'как запустить мне', ownerDirected: true });
+});
+
 test('saves a directed graph change with the current server revision', async (t) => {
   const change = {
     commandId: 'aa70d557-fdd5-4db4-b4b2-b8c0eb2cdc57',

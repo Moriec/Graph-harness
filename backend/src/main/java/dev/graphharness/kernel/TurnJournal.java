@@ -109,7 +109,7 @@ final class TurnJournal {
     }
 
     record History(List<TurnLoop.Message> all, List<TurnLoop.Message> withoutCalendar, boolean hasPrivateCalendar) {}
-    record Reservation(SessionTurns.Outcome prior, History history, String leaseId, String taskId, String userMessageId) {}
+    record Reservation(SessionTurns.Outcome prior, History history, String leaseId, String taskId, String userMessageId, boolean discussionOnly) {}
 
     Reservation begin(String project, String sessionId, SessionTurns.Input input) {
         return begin(project, sessionId, input, false, null);
@@ -135,7 +135,7 @@ final class TurnJournal {
                         : JSON.readValue(response, SessionTurns.Outcome.class);
                 }, project, input.commandId());
             if (prior != null) {
-                return new Reservation(prior, null, null, null, null);
+                return new Reservation(prior, null, null, null, null, false);
             }
 
             if (delegated) {
@@ -143,7 +143,8 @@ final class TurnJournal {
             } else {
                 RunDelegation.requireInteractiveSession(connection, project, sessionId, session.runId());
             }
-            String lease = BoardSessions.attachTurn(connection, project, sessionId, input.leaseId(), input.commandId(), delegated);
+            var slot = BoardSessions.attachTurn(connection, project, sessionId, input, delegated);
+            String lease = slot.leaseId();
             execute(connection, """
                 INSERT INTO session_turns (project_id, session_id, agent_id, command_id, prompt, worker, state, board_lease)
                 VALUES (?, ?, ?, ?, ?, ?, 'running', ?)
@@ -154,7 +155,8 @@ final class TurnJournal {
                     SELECT id FROM board_tasks WHERE project_id = ? AND session_id = ? AND status = 'accepted'
                     LIMIT 1
                     """, row -> row.getString(1), project, sessionId) : null;
-            return new Reservation(null, history(connection, project, sessionId), lease, task, userMessage.id());
+            return new Reservation(null, history(connection, project, sessionId), lease, task, userMessage.id(),
+                input.ownerDirected() && input.leaseId() == null && slot.closeAfterTurn());
         });
     }
 

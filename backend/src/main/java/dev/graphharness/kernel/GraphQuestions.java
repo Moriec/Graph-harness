@@ -75,7 +75,7 @@ final class GraphQuestions {
             throw KernelProblem.conflict("question_already_pending", "Session already has an unanswered question");
         }
         var state = BoardSessions.state(connection, projectId, originSessionId);
-        if (!BoardSessions.RUNNING.equals(state.status()) && !BoardSessions.READY.equals(state.status())) {
+        if (state.closeAfterTurn() || (!BoardSessions.RUNNING.equals(state.status()) && !BoardSessions.READY.equals(state.status()))) {
             throw KernelProblem.conflict("question_session_unavailable", "Session is not ready to ask a question");
         }
         var context = materials(input.context());

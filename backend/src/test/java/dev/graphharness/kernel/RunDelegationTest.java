@@ -55,6 +55,86 @@ class RunDelegationTest {
         return new SessionTurns(store, gateway, List.of(new ProjectFileTools(workspaces, store)));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ownerCanMessageTheChosenProjectChatWhileAnOlderSessionIsReady(boolean completedStage) throws Exception {
+        saveTeamGraph(true, false);
+        newTeamRun();
+        String older = store.getRun(project, run).entrySessionId();
+        var later = store.startRun(project, new KernelModels.StartRun("later", "Second assignment", List.of("expected"), null));
+        var service = new RunDelegation(store, board, acceptance, turns(req ->
+            new Reply(req.requestId(), Message.assistant("Pass the assignment on", List.of(), null), Telemetry.unknown())),
+            workspaces, (checkout, script) -> { throw new AssertionError(); }, Runnable::run);
+        String selected = later.entrySessionId();
+        if (completedStage) {
+            service.start(project, later.id(), new RunDelegation.Start("start", "developer", "true", "dispatcher", "tester"));
+            var finished = service.status(project, later.id());
+            assertEquals("failed", finished.state());
+            selected = finished.team().dispatcherSessionId();
+        }
+        var previousStatus = board.work(project, selected).status();
+        assertEquals(completedStage ? "completed" : "ready", previousStatus);
+        assertEquals(older, board.dispatch(project, "dispatcher").sessionId());
+        var calls = new AtomicInteger();
+        String chosenChat = selected;
+        var routing = new KernelRouting(store, board);
+        var endpoint = MockMvcBuilders.standaloneSetup(new SessionTurnController(turns(req -> {
+            calls.incrementAndGet();
+            if (completedStage) {
+                assertTrue(req.tools().isEmpty());
+                var question = new KernelRouting.Ask("ask-peer", "developer", "Act again", List.of());
+                assertEquals("question_session_unavailable", assertThrows(KernelProblem.class,
+                    () -> routing.ask(project, chosenChat, question)).code);
+            }
+            return new Reply(req.requestId(), Message.assistant("bash greet.sh", List.of(), null), Telemetry.unknown());
+        }))).build();
+        var url = "/api/v1/kernel/projects/{p}/sessions/{s}/turns";
+        var body = Map.of("commandId", "owner-question", "text", "как запустить мне", "ownerDirected", true);
+        endpoint.perform(post(url, project, selected).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("commandId", "background", "text", "Work")))).andExpect(status().isConflict());
+        var lease = board.beginTurn(project, older, "occupy-slot").leaseId();
+        var busy = endpoint.perform(post(url, project, selected).contentType("application/json").content(json.writeValueAsString(body)))
+            .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();
+        assertEquals("agent_model_busy", json.readTree(busy).path("code").asString());
+        board.finishTurn(project, older, "release-slot", lease, "ready");
+        // Put the selected ready chat behind the older one again after the slot holder yields.
+        if (!completedStage) store.database().write(c -> BoardSessions.set(c, project, later.entrySessionId(), BoardSessions.READY));
+        var queuedHead = board.dispatch(project, "dispatcher").sessionId();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var response = endpoint.perform(post(url, project, selected).contentType("application/json").content(json.writeValueAsString(body)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertEquals("bash greet.sh", json.readTree(response).path("text").asString());
+        }
+        assertEquals(1, calls.get());
+        assertEquals(queuedHead, board.dispatch(project, "dispatcher").sessionId());
+        assertEquals(previousStatus, board.work(project, selected).status());
+        assertEquals("ready", board.work(project, older).status());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void completedDiscussionChecksEvidencePermissionsBeforeAndAfterTheGateway(boolean revokeDuringCall) {
+        saveTeamGraph(true, false);
+        newTeamRun();
+        var service = new RunDelegation(store, board, acceptance, turns(req ->
+            new Reply(req.requestId(), Message.assistant("Pass the assignment on", List.of(), null), Telemetry.unknown())),
+            workspaces, (checkout, script) -> { throw new AssertionError(); }, Runnable::run);
+        service.start(project, run, teamStart());
+        var tester = service.status(project, run).team().testerSessionId();
+        var calls = new AtomicInteger();
+        if (!revokeDuringCall) saveTeamGraph(true, true);
+        var client = turns(req -> {
+            calls.incrementAndGet();
+            saveTeamGraph(true, true);
+            return new Reply(req.requestId(), Message.assistant("Private reply", List.of(), null), Telemetry.unknown());
+        });
+        var result = client.execute(project, tester, new SessionTurns.Input("ask", "What did you review?", null, true));
+        assertNull(result.text());
+        assertNotEquals("completed", result.state());
+        assertEquals(revokeDuringCall ? 1 : 0, calls.get());
+        assertFalse(client.history(project, tester).stream().anyMatch(m -> "Private reply".equals(m.text())));
+    }
+
     @Test void noDispatchOnReadsOrReplayAndNoPassForTextOnly() {
         var work = new ArrayList<Runnable>();
         var requests = new AtomicInteger();
@@ -171,7 +251,7 @@ class RunDelegationTest {
         tester.putArray("permissions").add("file_read").add("review");
         if (restrictedTester) tester.putArray("fileRoots").add("limited");
         var dispatch = json.createObjectNode().put("fromAgentId", "dispatcher").put("toAgentId", "developer");
-        dispatch.putArray("permissions").add("handoff");
+        dispatch.putArray("permissions").add("handoff").add("question");
         var review = json.createObjectNode().put("fromAgentId", "developer").put("toAgentId", "tester");
         review.putArray("permissions").add(testerLink ? "handoff" : "question");
         var current = store.snapshot(project).graph();
