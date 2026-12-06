@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.sql.DriverManager;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +26,106 @@ class KernelPresetTest {
     void openStore() {
         data = temp.resolve("kernel.sqlite");
         store = new KernelStore(data);
+    }
+
+    @Test
+    void allDistributedRolesExposeTheirWorkingPermissionsInBothLibraries() {
+        var templates = store.agentTemplates();
+        int members = 0;
+        for (String id : List.of("specialists", "artel", "quick-fix", "diagnosis", "documentation")) {
+            for (var role : store.getPreset(id, null).configuration().agents()) {
+                members++;
+                var source = role.sourceTemplate();
+                var template = templates.stream().filter(t -> t.id().equals(source.templateId())).findFirst().orElseThrow();
+                assertThat(template.version()).isEqualTo(source.version());
+                var permissions = role.permissions();
+                assertThat(template.configuration().permissions()).isEqualTo(permissions);
+                assertThat(permissions).as("%s/%s", id, role.id()).contains("read_goal", "list_peers", "tasks");
+                boolean reads = !role.id().equals("dispatcher");
+                boolean writes = id.equals("artel") || role.id().equals("developer") || role.id().equals("writer");
+                assertThat(permissions.contains("file_tree")).isEqualTo(reads);
+                assertThat(permissions.contains("file_read")).isEqualTo(reads);
+                assertThat(permissions.contains("file_edit")).isEqualTo(writes);
+                assertThat(permissions.contains("run_command")).isEqualTo(id.equals("artel"));
+            }
+        }
+        assertThat(members).isEqualTo(13);
+    }
+
+    @Test
+    void appliedSpecialistTeamCanHandOffWorkWithItsDefaultFilePermissions() throws Exception {
+        var repo = project("specialists");
+        var accessibleStore = new KernelStore(data, (project, reference) -> reference.type().equals("connection"));
+        new KernelBoard(accessibleStore).initialize();
+        var route = new PresetModels.Route("connection", "model", "medium");
+        for (var member : accessibleStore.getPreset("specialists", null).configuration().agents()) {
+            var source = member.sourceTemplate();
+            accessibleStore.editAgentTemplate(source.templateId(), new AgentTemplateLibrary.Edit(source.version(),
+                member.copy(null, route, null)));
+        }
+        var preset = accessibleStore.getPreset("specialists", null);
+        var graph = accessibleStore.applyPreset(repo.id(), new PresetModels.Apply("apply-defaults",
+            new PresetModels.Selection(preset.id(), preset.version()), 0L, true));
+        var candidates = accessibleStore.database().read(db ->
+            GraphDelegationPlan.candidates(db, accessibleStore, repo, graph, graph.entryAgentId()));
+        assertThat(candidates).anyMatch(pair -> pair.developerId().equals("developer") && pair.testerId().equals("tester"));
+    }
+
+    @Test
+    void upgradingV8ChangesDefaultsOnceAndRespectsOwnerEdits() throws Exception {
+        var old = temp.resolve("v8.sqlite");
+        PresetModels.Preset pinned;
+        AgentTemplateLibrary.Template custom;
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + old);
+             var sql = db.createStatement()) {
+            for (int version = 1; version <= 8; version++) {
+                try (var schema = getClass().getResourceAsStream("/kernel/schema-v" + version + ".sql")) {
+                    for (String statement : new String(schema.readAllBytes(), StandardCharsets.UTF_8).split(";")) {
+                        if (!statement.isBlank()) sql.execute(statement);
+                    }
+                }
+            }
+            PresetLibrary.seed(db);
+            PresetLibrary.installPracticalTeams(db);
+            BuiltinAgentTemplates.install(db);
+            pinned = PresetLibrary.get(db, "specialists", null);
+            var team = pinned.configuration().agents();
+            for (var member : team) {
+                if (!List.of("developer", "designer").contains(member.id())) continue;
+                var source = member.sourceTemplate();
+                var permissions = member.id().equals("designer") ? List.of("review") : member.permissions();
+                var edited = new PresetModels.Agent(null, member.name(), "custom", member.instructions(),
+                    new PresetModels.Route("chosen", "chosen-model", "high"), List.of(), List.of(), permissions,
+                    List.of("src"), 2);
+                AgentTemplateLibrary.edit(db, source.templateId(), new AgentTemplateLibrary.Edit(source.version(), edited));
+            }
+            var quickDeveloper = PresetLibrary.get(db, "quick-fix", null).configuration().agents().getFirst();
+            var legacyPermissions = new ArrayList<>(quickDeveloper.permissions());
+            legacyPermissions.add("tasks");
+            var duplicate = new PresetModels.Agent(null, quickDeveloper.name(), null, quickDeveloper.instructions(),
+                null, List.of(), List.of(), legacyPermissions, quickDeveloper.fileRoots(), 1);
+            var quickSource = quickDeveloper.sourceTemplate();
+            AgentTemplateLibrary.edit(db, quickSource.templateId(), new AgentTemplateLibrary.Edit(quickSource.version(), duplicate));
+            custom = AgentTemplateLibrary.create(db, team.getFirst());
+            sql.execute("PRAGMA user_version=8");
+        }
+
+        var upgraded = new KernelStore(old);
+        var latest = upgraded.getPreset("specialists", null);
+        assertThat(latest.version()).isGreaterThan(pinned.version());
+        assertThat(upgraded.getPreset("specialists", pinned.version())).isEqualTo(pinned);
+        assertThat(upgraded.agentTemplates()).contains(custom);
+        var developer = latest.configuration().agents().stream().filter(a -> a.id().equals("developer")).findFirst().orElseThrow();
+        assertThat(developer.permissions()).contains("file_read", "file_edit");
+        assertThat(developer.fileRoots()).containsExactly("src");
+        assertThat(developer.route()).isEqualTo(new PresetModels.Route("chosen", "chosen-model", "high"));
+        var designer = latest.configuration().agents().stream().filter(a -> a.id().equals("designer")).findFirst().orElseThrow();
+        assertThat(designer.permissions()).containsExactly("review");
+        assertThat(upgraded.getPreset("quick-fix", null).configuration().agents().getFirst().permissions())
+            .contains("read_goal").doesNotHaveDuplicates();
+        boolean pendingRoutes = upgraded.database().read(BuiltinAgentTemplates::hasUnconfiguredSeeds);
+        assertThat(pendingRoutes).isTrue();
+        assertThat(new KernelStore(old).getPreset("specialists", null)).isEqualTo(latest);
     }
 
     @Test
