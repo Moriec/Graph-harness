@@ -40,12 +40,22 @@ class SessionTurnTest {
         var scope = store.snapshot(project.id());
         var json = new JsonMapper();
         var agent = json.createObjectNode().put("id",scope.graph().entryAgentId()).put("name","Test");
+        agent.put("instructions", "Personal role instructions");
         agent.putObject("route").put("connectionId","fixture").put("model","demo");
         agent.putArray("permissions").add("list_peers").add("read_goal");
         store.saveGraph(project.id(),new KernelModels.SaveGraph("config",1L,scope.graph().entryAgentId(),List.of(agent), List.of()));
         var calls = new AtomicInteger();
         var demo = new DemoTurnGateway();
-        var service = new SessionTurns(store,r -> { calls.incrementAndGet(); return demo.complete(r); });
+        var service = new SessionTurns(store,r -> {
+            calls.incrementAndGet();
+            var first = r.messages().getFirst();
+            assertEquals("system", first.role());
+            assertTrue(first.text().contains("Graph Harness"));
+            assertTrue(first.text().contains(".git"));
+            assertEquals("Personal role instructions", r.messages().get(1).text());
+            assertEquals(1L, r.messages().stream().filter(first::equals).count());
+            return demo.complete(r);
+        });
         var input = new SessionTurns.Input("cmd-1","What is my goal?");
         var result = service.execute(project.id(), project.personalSessionId(),input);
         assertEquals("completed", result.state());

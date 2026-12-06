@@ -99,6 +99,8 @@ class ContextWindowTest {
                         restarted,
                         r -> {
                             String batch = json.writeValueAsString(r.messages());
+                            assertTrue(r.messages().getFirst().text().contains("Graph Harness"));
+                            assertTrue(r.messages().get(1).text().contains("Goal: Measure delay"));
                             assertTrue(json.writeValueAsBytes(r).length <= 2300);
                             assertTrue(batch.contains("Решили использовать SQLite WAL"));
                             assertTrue(batch.contains("Какой порог задержки?"));

@@ -53,6 +53,8 @@ class CommandSandboxTest {
         Gateway gateway =
                 request -> {
                     calls.incrementAndGet();
+                    assertTrue(request.messages().getFirst().text().contains("Graph Harness"));
+                    assertTrue(request.messages().get(1).text().contains("Reply only with review_command"));
                     assertNotEquals(run.entrySessionId(), request.scope().sessionId());
                     assertEquals(
                             List.of("review_command"),
