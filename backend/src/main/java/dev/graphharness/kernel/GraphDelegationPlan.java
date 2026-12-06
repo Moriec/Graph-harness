@@ -29,6 +29,17 @@ record GraphDelegationPlan(String developerId, String testerId, String expectedR
 
     static List<Candidate> candidates(Connection c, KernelStore store, KernelModels.Project project, KernelModels.Graph graph,
                                       String entry) throws SQLException {
+        var pairs = availablePairs(c, store, project, graph, entry);
+        requirePairs(pairs);
+        return pairs;
+    }
+
+    static void requirePairs(List<Candidate> pairs) {
+        if (pairs.isEmpty()) throw KernelProblem.conflict("no_eligible_team", "No authorized developer-to-tester path from the entry agent");
+    }
+
+    static List<Candidate> availablePairs(Connection c, KernelStore store, KernelModels.Project project, KernelModels.Graph graph,
+                                         String entry) throws SQLException {
         requireEntry(graph, entry);
         if (!store.canUsePresetReferences(c, project, graph, entry)) {
             throw KernelProblem.conflict("dispatcher_unavailable", "Entry agent has inaccessible project references");
@@ -60,7 +71,6 @@ record GraphDelegationPlan(String developerId, String testerId, String expectedR
                 result.add(new Candidate(developer, developers.get(developer), tester, testers.get(tester)));
             }
         }
-        if (result.isEmpty()) throw KernelProblem.conflict("no_eligible_team", "No authorized developer-to-tester path from the entry agent");
         return List.copyOf(result);
     }
 

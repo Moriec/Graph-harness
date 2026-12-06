@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Коллективное поручение и подтверждение проверки</title>
+<div id="root"></div><output id="result">Running</output>
+<script type="module">
+  import { act, createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { ProjectDelegation } from '../../src/project-delegation.tsx';
+
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.querySelector('#root'));
+  const query = selector => document.querySelector(selector);
+  const text = () => query('#root').textContent;
+  const check = (condition, message) => { if (!condition) throw Error(message); };
+  const click = selector => act(async () => query(selector).click());
+  const refresh = () => click('[aria-label="Ход поручения"] header button');
+  const member = (name, assignment) => ({ agentId: name, name, assignment, contribution: null, reason: null, vote: null });
+  const one = { ...member('Архитектор', 'Описать архив'), contribution: 'Архив содержит книги', sessionId: 'session-one' };
+  const two = { ...member('Редактор', 'Сверить список'), reason: 'provider_unavailable' };
+  let current = { state: 'collecting', attempt: 1, collective: { members: [one, two], summary: null, outcome: null } };
+  const retryIds = [], decisions = [], sessions = [];
+  let ticket;
+  const project = {
+    delegation: async () => current,
+    acceptance: async () => ({ patches: [{ version: 3, diff: '+line' }], reports: [] }),
+    retryGraphDelegation: async (runId, id) => {
+      check(runId === 'run', 'Wrong retry run');
+      retryIds.push(id);
+      if (retryIds.length === 1) throw Error('Связь прервана');
+      current = { ...current, state: 'collecting' };
+      return current;
+    },
+    commandReview: async id => { check(id === ticket.id, 'Wrong ticket read'); return ticket; },
+    decideCommand: async (id, approve) => {
+      decisions.push([id, approve]);
+      return ticket = { ...ticket, state: approve ? 'allowed' : 'denied' };
+    },
+  };
+  const props = { project, runId: 'run', ready: true, agentName: id => id, onSession: id => sessions.push(id) };
+  try {
+    await act(async () => root.render(createElement(ProjectDelegation, props)));
+    check(['Ответы участников · 1 из 2', one.assignment, two.assignment, one.contribution, 'Шлюз модели недоступен.']
+      .every(fragment => text().includes(fragment)), 'Missing assignments, answer or failure');
+    check(!text().includes('Голоса ·') && !text().includes('Попытка 1 из 2'), 'Voting or bounded software retry shown prematurely');
+    await click('button[aria-label="Открыть разговор: Архитектор"]');
+    check(sessions.join() === 'session-one', 'Wrong member session');
+    current = { ...current, state: 'waiting_for_members' };
+    await refresh();
+    const retryButton = () => [...query('[aria-label="Коллективное поручение"]').querySelectorAll('button')]
+      .find(button => button.textContent.includes('недостающие ответы'));
+    await act(async () => { retryButton().click(); retryButton().click(); });
+    check(retryIds.length === 1 && text().includes('Связь прервана'), 'Retry was duplicated or error lost');
+    await act(async () => retryButton().click());
+    check(retryIds.length === 2 && retryIds[0] && retryIds[0] === retryIds[1] && !retryButton(),
+      'Retry did not reuse identity after a lost response');
+    two.contribution = 'В списке пять книг';
+    two.reason = null;
+    current = { ...current, state: 'voting', collective: { ...current.collective, summary: 'Проверены пять книг' } };
+    one.vote = 'APPROVE';
+    await refresh();
+    check(text().includes('Голоса · 1 из 2') && text().includes(current.collective.summary) &&
+      text().includes('Голос пока не получен') && !text().includes('Результат одобрен'), 'Invented vote or outcome');
+    two.vote = 'REVISE';
+    current = { ...current, state: 'collective_completed', collective: { ...current.collective, outcome: 'tie' } };
+    await refresh();
+    check(text().includes('Голоса разделились поровну') && text().includes('Редактор · Доработать'), 'Lost real vote or persisted outcome');
+
+    current = { state: 'awaiting_check_approval', attempt: 2, patchVersion: 3, criteriaVersion: 1, taskId: 'task',
+      team: { testerId: 'Тестировщик', dispatcherId: 'Ведущий' }, checkTicketId: 'owner-ticket' };
+    ticket = { id: current.checkTicketId, state: 'owner', reason: 'owner_required', policyVersion: 2, graphRevision: 7,
+      scope: { runId: 'run', taskId: 'task', agentId: 'Тестировщик', sessionId: 'tester-session' },
+      verification: { attempt: 1, patchVersion: 3, criteriaVersion: 1 },
+      operation: { shell: 'bash', cwd: '.', script: 'bash verify.sh' } };
+    await refresh();
+    check(!query('.command-ticket') && !decisions.length, 'Previous attempt exposed an approval button');
+    ticket = { ...ticket, id: 'matching-ticket', verification: { ...ticket.verification, attempt: 2 } };
+    current = { ...current, checkTicketId: ticket.id };
+    await refresh();
+    check(text().includes('Команда тестировщика ожидает решения владельца') && query('[aria-label="Точная команда"]').textContent === 'bash verify.sh'
+      && text().includes('Патч 3 · критерии 1') && !decisions.length, 'Missing pending command, displayed version or unsolicited decision');
+    check(query('.command-ticket .primary').disabled, 'Enabled approval without confirming exact command');
+    await click('.command-ticket input[type=checkbox]');
+    await act(async () => { const approve = query('.command-ticket .primary'); approve.click(); approve.click(); });
+    check(decisions.length === 1 && decisions[0][0] === 'matching-ticket' && decisions[0][1] === true, 'Wrong owner decision');
+    await act(async () => root.unmount());
+    query('#result').textContent = 'PASS';
+  } catch (error) {
+    query('#result').textContent = 'FAIL: ' + error.message;
+    throw error;
+  }
+</script>

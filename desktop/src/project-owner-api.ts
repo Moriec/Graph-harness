@@ -29,6 +29,7 @@ export interface CommandReview {
     taskId?: string | null;
   };
   operation: { shell: string; cwd: string; script: string };
+  verification?: { attempt: number; patchVersion: number; criteriaVersion: number } | null;
   graphRevision: number;
   policyVersion: number;
   state: string;

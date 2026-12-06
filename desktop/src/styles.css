@@ -613,6 +613,9 @@ input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; a
 .work-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 .work-section > * { min-width: 0; }
 .delegation-prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.collective-members { margin: 0; padding: 0; list-style: none; }
+.collective-members > li { padding-block: 9px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.collective-members p { margin-block: 4px; }
 .work-section > h3 { font-size: 15px; }
 .work-rows { display: grid; gap: 5px; }
 .work-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 57px; padding: 9px 13px; border-color: var(--line); background: var(--raised); text-align: left; }

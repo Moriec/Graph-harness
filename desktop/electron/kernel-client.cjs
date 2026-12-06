@@ -282,6 +282,7 @@ function createKernelClient({ endpoint, token }) {
       return request('POST', team ? path + '/team' : path, input);
     },
     startGraphDelegation: (id, runId, input) => request('POST', `${projectPath(id)}/runs/${resourceId(runId)}/delegation/graph`, input),
+    retryGraphDelegation: (id, runId, commandId) => request('POST', `${projectPath(id)}/runs/${resourceId(runId)}/delegation/graph/retry`, { commandId }),
     delegation: (id, runId) => request('GET', `${projectPath(id)}/runs/${resourceId(runId)}/delegation`),
     startRun(id, commandId, goal, criteria = []) {
       if (typeof goal !== 'string' || !goal.trim() || goal.length > 1000) throw new Error('Укажите цель запуска.');

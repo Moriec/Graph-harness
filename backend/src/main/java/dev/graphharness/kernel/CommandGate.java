@@ -13,6 +13,9 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Durable gate in front of the sandbox. Model tools cannot grant owner approval. */
 final class CommandGate {
@@ -77,6 +80,10 @@ final class CommandGate {
 
     record Verdict(String decision, String reason) {}
 
+    // A verification ticket authorizes only this immutable acceptance candidate and attempt.
+    // Missing on historical tickets and ordinary run_command calls.
+    record Verification(int attempt, long patchVersion, long criteriaVersion) {}
+
     record Ticket(
             String id,
             Scope scope,
@@ -85,10 +92,10 @@ final class CommandGate {
             long policyVersion,
             String state,
             String reason,
-            String output) {
+            String output, Verification verification) {
         Ticket with(String next, String why, String result) {
             return new Ticket(
-                    id, scope, operation, graphRevision, policyVersion, next, why, result);
+                    id, scope, operation, graphRevision, policyVersion, next, why, result, verification);
         }
     }
 
@@ -111,6 +118,7 @@ final class CommandGate {
     private final Executor executor;
     private final Reviewer reviewer;
     private boolean initialized;
+    private final ConcurrentHashMap<String, CountDownLatch> decisionSignals = new ConcurrentHashMap<>();
 
     CommandGate(KernelStore store, Executor executor, Reviewer reviewer) {
         this.store = store;
@@ -141,7 +149,8 @@ final class CommandGate {
                                             c,
                                             """
                                             SELECT content FROM command_reviews WHERE worker<>?
-                                            AND json_extract(content,'$.state') IN ('executing','reviewing','allowed')
+                                            AND (json_extract(content,'$.state') IN ('executing','reviewing','allowed') OR
+                                                 (json_extract(content,'$.verification') IS NOT NULL AND json_extract(content,'$.state')='owner'))
                                             """,
                                             r -> JSON.readValue(r.getString(1), Ticket.class),
                                             WORKER)) {
@@ -149,7 +158,7 @@ final class CommandGate {
                                 save(
                                         c,
                                         ticket.with(
-                                                dispatched ? "outcome_unknown" : "owner",
+                                                dispatched ? "outcome_unknown" : ticket.verification() != null ? "stale" : "owner",
                                                 "worker_restarted",
                                                 null));
                             }
@@ -166,12 +175,6 @@ final class CommandGate {
                         r -> JSON.readValue(r.getString(1), Policy.class),
                         project);
         return config == null ? DEFAULT : config;
-    }
-
-    static void requireTesterCheckAllowed(Connection c, String project, String script) throws SQLException {
-        if (KernelRouting.hasTable(c, "command_policy") && policy(c, project).deny().contains(new Operation("BASH", ".", script))) {
-            throw KernelProblem.conflict("check_denied", "Project policy denies the selected Bash command");
-        }
     }
 
     Policy setPolicy(String project, Policy rules) {
@@ -223,6 +226,10 @@ final class CommandGate {
     }
 
     Ticket submit(AgentCapability.Context context, String callId, Operation op) {
+        return submit(context, callId, op, null);
+    }
+
+    private Ticket submit(AgentCapability.Context context, String callId, Operation op, Verification verification) {
         init();
         var scope = context.scope();
         String project = scope.projectId();
@@ -247,7 +254,7 @@ final class CommandGate {
                                                     scope.sessionId(),
                                                     callId);
                                     if (prior != null) {
-                                        if (!op.equals(prior.operation()))
+                                        if (!op.equals(prior.operation()) || !Objects.equals(verification, prior.verification()))
                                             throw KernelProblem.conflict(
                                                     "command_conflict", "Operation changed");
                                         return new Reservation(prior, null);
@@ -265,7 +272,8 @@ final class CommandGate {
                                                     .orElse(null);
                                     var rules = policy(c, project);
                                     String state, reason;
-                                    if (!permitted(agent) || rules.deny().contains(op)) {
+                                    if (verification != null) RunDelegation.requireVerification(c, scope, op, verification);
+                                    if ((verification == null && !permitted(agent)) || rules.deny().contains(op)) {
                                         state = "denied";
                                         reason = "policy_denied";
                                     } else if (one(
@@ -286,7 +294,8 @@ final class CommandGate {
                                         state = "allowed";
                                         reason = "exact_allow";
                                     } else if ("review".equals(rules.unknownRoute())
-                                            && rules.shareWithReviewer()) {
+                                            && rules.shareWithReviewer()
+                                            && (verification == null || !scope.agentId().equals(rules.reviewerAgentId()))) {
                                         state = "reviewing";
                                         reason = "delegated";
                                     } else {
@@ -302,7 +311,8 @@ final class CommandGate {
                                                     rules.version(),
                                                     state,
                                                     reason,
-                                                    null);
+                                                    null,
+                                                    verification);
                                     execute(
                                             c,
                                             "INSERT INTO command_reviews VALUES(?,?,?,?,?,?)",
@@ -313,6 +323,9 @@ final class CommandGate {
                                             WORKER,
                                             JSON.writeValueAsString(ticket));
                                     event(c, ticket);
+                                    if (verification != null) {
+                                        RunDelegation.linkVerification(c, ticket, "owner".equals(state));
+                                    }
                                     return new Reservation(ticket, rules);
                                 });
         var ticket = reservation.ticket();
@@ -333,7 +346,7 @@ final class CommandGate {
                                     : "owner";
             ticket = transition(project, ticket.id(), "reviewing", next, verdict.reason(), null);
         }
-        return "allowed".equals(ticket.state())
+        return verification == null && "allowed".equals(ticket.state())
                 ? dispatch(project, ticket.id(), "allowed")
                 : ticket;
     }
@@ -342,9 +355,98 @@ final class CommandGate {
 
     Ticket decide(String project, String id, boolean approve) {
         init();
-        return approve
-                ? dispatch(project, id, "owner")
+        var result = approve ? dispatch(project, id, "owner")
                 : transition(project, id, "owner", "denied", "owner_denied", null);
+        var signal = decisionSignals.get(id);
+        if (signal != null) signal.countDown();
+        return result;
+    }
+
+    /** The delegation worker waits without holding a workspace lock or a database transaction. */
+    Ticket authorizeVerification(AgentCapability.Context context, String callId, Operation op, Verification candidate)
+            throws InterruptedException {
+        var ticket = submit(context, callId, op, candidate);
+        String project = context.scope().projectId();
+        String id = ticket.id();
+        if ("owner".equals(ticket.state())) {
+            var signal = decisionSignals.computeIfAbsent(id, ignored -> new CountDownLatch(1));
+            try {
+                do {
+                    // Subscribe before reading so even an immediate owner decision wakes this worker.
+                    ticket = store.database().read(c -> {
+                        var latest = read(c, project, id);
+                        if (!"owner".equals(latest.state())) return latest;
+                        String issue = authorizationIssue(c, latest);
+                        return issue == null ? latest : latest.with("stale", issue, null);
+                    });
+                    if ("stale".equals(ticket.state())) {
+                        ticket = transition(project, id, "owner", "stale", ticket.reason(), null);
+                    }
+                    // Stop, external graph edits and superseding evidence can arrive without an owner decision.
+                    if ("owner".equals(ticket.state())) signal.await(2, TimeUnit.SECONDS);
+                } while ("owner".equals(ticket.state()));
+            } finally {
+                decisionSignals.remove(id, signal);
+            }
+        }
+        if (!"allowed".equals(ticket.state())) throw verificationFailure(ticket);
+        return ticket;
+    }
+
+    private static KernelProblem verificationFailure(Ticket ticket) {
+        String reason = switch (ticket.state()) {
+            case "denied" -> "check_denied";
+            case "stale" -> "run_stopped".equals(ticket.reason()) ? "run_stopped" : "check_authorization_changed";
+            default -> "check_already_dispatched";
+        };
+        return KernelProblem.conflict(reason, "Verification command is " + ticket.state());
+    }
+
+    /** Only the immutable checkout worker calls this, immediately before starting its sandbox. */
+    void claimVerification(Ticket ticket) {
+        var rejected = store.database().write(c -> {
+            var current = read(c, ticket.scope().projectId(), ticket.id());
+            if (!"allowed".equals(current.state()) || current.verification() == null) return current;
+            String invalid = authorizationIssue(c, current);
+            if (invalid != null) return save(c, current.with("stale", invalid, null));
+            RunDelegation.linkVerification(c, current, false);
+            save(c, current.with("executing", current.reason(), null));
+            return null;
+        });
+        if (rejected != null) throw verificationFailure(rejected);
+    }
+
+    void finishVerification(Ticket ticket, boolean observed) {
+        transition(ticket.scope().projectId(), ticket.id(), "executing", observed ? "done" : "outcome_unknown", "executor_result", null);
+    }
+
+    static void closeVerifications(Connection c, String project, String run) throws SQLException {
+        if (!KernelRouting.hasTable(c, "command_reviews")) return;
+        for (var ticket : list(c, """
+                SELECT content FROM command_reviews WHERE project_id=? AND json_extract(content,'$.scope.runId')=?
+                AND json_extract(content,'$.verification') IS NOT NULL AND json_extract(content,'$.state') IN ('owner','allowed','reviewing','executing')
+                """, row -> JSON.readValue(row.getString(1), Ticket.class), project, run)) {
+            save(c, ticket.with("executing".equals(ticket.state()) ? "outcome_unknown" : "stale", "delegation_ended", null));
+        }
+    }
+
+    private static String authorizationIssue(Connection c, Ticket ticket) throws SQLException {
+        var scope = ticket.scope();
+        String project = scope.projectId();
+        if (BoardSessions.stopped(c, project, scope.runId())) return "run_stopped";
+        var g = graph(c, project);
+        if (g.revision() != ticket.graphRevision() || policy(c, project).version() != ticket.policyVersion()) return "authorization_changed";
+        if (ticket.verification() != null) {
+            try {
+                RunDelegation.requireVerification(c, scope, ticket.operation(), ticket.verification());
+            } catch (KernelProblem changed) {
+                if (changed.status.is5xxServerError()) throw changed;
+                return "authorization_changed";
+            }
+        } else if (g.agents().stream().noneMatch(agent -> scope.agentId().equals(agent.path("id").asString()) && permitted(agent))) {
+            return "authorization_changed";
+        }
+        return null;
     }
 
     private Ticket dispatch(String project, String id, String required) {
@@ -355,32 +457,13 @@ final class CommandGate {
                                     var ticket = read(c, project, id);
                                     if (!required.equals(ticket.state()))
                                         return new Reservation(ticket, null);
-                                    var g = graph(c, project);
-                                    var rules = policy(c, project);
-                                    var agent =
-                                            g.agents().stream()
-                                                    .filter(
-                                                            a ->
-                                                                    ticket.scope()
-                                                                            .agentId()
-                                                                            .equals(
-                                                                                    a.path("id")
-                                                                                            .asString()))
-                                                    .findFirst()
-                                                    .orElse(null);
-                                    if (BoardSessions.stopped(c, project, ticket.scope().runId())
-                                            || g.revision() != ticket.graphRevision()
-                                            || rules.version() != ticket.policyVersion()
-                                            || !permitted(agent)) {
-                                        return new Reservation(
-                                                save(
-                                                        c,
-                                                        ticket.with(
-                                                                "stale",
-                                                                "authorization_changed",
-                                                                null)),
-                                                null);
+                                    String invalid = authorizationIssue(c, ticket);
+                                    if (invalid != null) return new Reservation(save(c, ticket.with("stale", invalid, null)), null);
+                                    // An owner decision grants this candidate to its worker. Never hand it to run_command.
+                                    if (ticket.verification() != null) {
+                                        return new Reservation(save(c, ticket.with("allowed", "owner_approved", null)), null);
                                     }
+                                    var rules = policy(c, project);
                                     return new Reservation(
                                             save(
                                                     c,
@@ -480,9 +563,13 @@ final class CommandGate {
                 .write(
                         c -> {
                             var prior = read(c, project, id);
-                            return from.equals(prior.state())
-                                    ? save(c, prior.with(to, reason, output))
-                                    : prior;
+                            if (!from.equals(prior.state())) return prior;
+                            if ("reviewing".equals(from) && prior.verification() != null) {
+                                String issue = authorizationIssue(c, prior);
+                                if (issue != null) return save(c, prior.with("stale", issue, null));
+                                if ("owner".equals(to)) RunDelegation.linkVerification(c, prior, true);
+                            }
+                            return save(c, prior.with(to, reason, output));
                         });
     }
 

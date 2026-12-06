@@ -216,6 +216,24 @@ class KernelEndpointTest {
         request("PUT", budget, runPolicy, 200);
         assertThat(request("GET", budget + "?projectId=" + repository + "&runId=" + run, null, 200)
             .path("policy").path("tokenLimit").isNull()).isTrue();
+        String scope = budget + "?projectId=" + repository + "&runId=" + run;
+        var policy = (tools.jackson.databind.node.ObjectNode) JSON.readTree(runPolicy);
+        policy.put("expectedVersion", 1).put("callLimit", 12);
+        request("PUT", budget, policy.toString(), 200);
+        var limited = request("GET", scope, null, 200);
+        assertThat(limited.at("/policy/callLimit").intValue()).isEqualTo(12);
+        assertThat(limited.at("/remaining/calls").intValue()).isEqualTo(12);
+        policy.put("expectedVersion", 2).put("tokenLimit", 600);
+        policy.remove("callLimit");
+        request("PUT", budget, policy.toString(), 200);
+        assertThat(request("GET", scope, null, 200).at("/policy/callLimit").intValue()).isEqualTo(12);
+        policy.put("expectedVersion", 3).put("callLimit", -1);
+        request("PUT", budget, policy.toString(), 400);
+        policy.put("callLimit", 12.5);
+        request("PUT", budget, policy.toString(), 400);
+        policy.putNull("callLimit");
+        request("PUT", budget, policy.toString(), 200);
+        assertThat(request("GET", scope, null, 200).at("/policy/callLimit").isNull()).isTrue();
         request("GET", "/gateway-usage/calls?projectId=" + repository, null, 200);
     }
 

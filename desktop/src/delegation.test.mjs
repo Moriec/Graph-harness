@@ -5,6 +5,7 @@ import { delegationTeam, singleDevelopers } from './delegation-api.ts';
 
 browserRegression('delegates from the work form and restores the verified patch and failure', 'delegation.html');
 browserRegression('wraps review feedback and keeps code scrolling inside the narrow run panel', 'delegation-layout.html');
+browserRegression('restores collective responses and only presents the bound tester approval', 'collective-work.html');
 
 const route = { connectionId: 'connection', model: 'model' };
 const agent = (id, permissions) => ({ id, name: id, route, permissions });

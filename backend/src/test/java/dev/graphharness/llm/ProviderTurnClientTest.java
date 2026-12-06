@@ -64,6 +64,40 @@ class ProviderTurnClientTest {
         }
     }
 
+    @Test void theThirteenthManagedRequestNeverReachesTheProvider() throws Exception {
+        var received = new java.util.concurrent.atomic.AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            received.incrementAndGet();
+            var bytes = """
+                {"choices":[{"message":{"role":"assistant","content":"ok"}}]}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        var ledger = new GatewayAccounting(new KernelStore(temp.resolve("call-limit.sqlite")));
+        ledger.register(new GatewayAccounting.BudgetPolicy("project", null, 0, null, null));
+        ledger.register(new GatewayAccounting.BudgetPolicy("project", "run", 0, null, null, 12L));
+        var client = new LiteLlmClient(ledger);
+        server.start();
+        try {
+            var endpoint = new ManagedLiteLlm.Endpoint(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/"), "local-test");
+            var messages = new JsonMapper().createArrayNode();
+            for (int i = 1; i <= 13; i++) {
+                var call = new LiteLlmClient.Invocation("request-" + i, "project", "run", "agent", "session", "provider", "model");
+                if (i <= 12) client.complete(endpoint, "alias", messages, null, null, null, call);
+                else assertEquals("budget_exhausted", assertThrows(LlmProblem.class,
+                    () -> client.complete(endpoint, "alias", messages, null, null, null, call)).code());
+            }
+            assertEquals(12, received.get());
+            assertEquals(12, ledger.entries().size());
+        } finally {
+            client.close();
+            server.stop(0);
+        }
+    }
+
     @Test void forwardsTurnLimitsAndReadsOnlyReportedMetadata() throws Exception {
         var json = new JsonMapper();
         var body = new AtomicReference<JsonNode>();

@@ -124,6 +124,7 @@ function registerHandlers(router) {
     'kernel:changes': 'changes',
     'kernel:start-run': 'startRun',
     'kernel:start-graph-delegation': 'startGraphDelegation',
+    'kernel:retry-graph-delegation': 'retryGraphDelegation',
     'kernel:start-delegation': 'startDelegation',
     'kernel:delegation': 'delegation',
     'kernel:acceptance': 'acceptance',

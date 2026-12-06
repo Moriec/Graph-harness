@@ -57,6 +57,7 @@ test('starts a supervised run with explicit criteria and reads its result withou
   await client.delegation(projectId, 'run');
   await client.startDelegation(projectId, 'solo', solo);
   await client.startGraphDelegation(projectId, 'graph', { commandId });
+  await client.retryGraphDelegation(projectId, 'graph', commandId);
   const runs = `/api/v1/kernel/projects/${projectId}/runs`;
   assert.deepEqual(calls, [
     ['POST', runs, { commandId, goal: 'Fix heading', criteria: ['Heading is correct'] }],
@@ -64,6 +65,7 @@ test('starts a supervised run with explicit criteria and reads its result withou
     ['GET', runs + '/run/delegation', null],
     ['POST', runs + '/solo/delegation', solo],
     ['POST', runs + '/graph/delegation/graph', { commandId }],
+    ['POST', runs + '/graph/delegation/graph/retry', { commandId }],
   ]);
 });
 

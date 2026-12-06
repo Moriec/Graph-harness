@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('harness', {
   startKernelRun: (targetId, id, commandId, goal, criteria) => ipcRenderer.invoke('kernel:start-run', targetId, id, commandId, goal, criteria),
   startDelegation: (targetId, id, runId, input) => ipcRenderer.invoke('kernel:start-delegation', targetId, id, runId, input),
   startGraphDelegation: (targetId, id, runId, input) => ipcRenderer.invoke('kernel:start-graph-delegation', targetId, id, runId, input),
+  retryGraphDelegation: (targetId, id, runId, commandId) => ipcRenderer.invoke('kernel:retry-graph-delegation', targetId, id, runId, commandId),
   getDelegation: (targetId, id, runId) => ipcRenderer.invoke('kernel:delegation', targetId, id, runId),
   getKernelAcceptance: (targetId, id, runId) => ipcRenderer.invoke('kernel:acceptance', targetId, id, runId),
   applyKernelPatch: (targetId, id, runId, body) => ipcRenderer.invoke('kernel:apply-patch', targetId, id, runId, body),

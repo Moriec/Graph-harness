@@ -5,6 +5,10 @@ import type { CommandReview } from './project-owner-api';
 
 interface Props {
   ticketId?: string;
+  verification?: {
+    runId: string; taskId: string | null; testerId: string; attempt: number;
+    patchVersion: number; criteriaVersion: number;
+  };
   project: ProjectResource;
   active: boolean;
   ready: boolean;
@@ -30,11 +34,12 @@ const reasons: Record<string, string> = {
   worker_restarted: 'Процесс службы перезапустился.',
 };
 
-export function ProjectCommandReview({ project, active, ready, agentName, ticketId }: Props) {
+export function ProjectCommandReview({ project, active, ready, agentName, ticketId, verification }: Props) {
   const [tickets, setTickets] = useState<CommandReview[]>([]);
   const [selected, setSelected] = useState('');
   const [confirmed, setConfirmed] = useState('');
   const [pending, setPending] = useState(false);
+  const deciding = useRef(false);
   const [readError, setReadError] = useState('');
   const [decisionError, setDecisionError] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -71,14 +76,20 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
     };
   }, [active, ready, refresh]);
 
-  const ticket = ticketId ? tickets.find(entry=>entry.id===ticketId) : tickets.find(({ id }) => id === selected) ?? tickets.find(({ state }) => state === 'owner') ?? tickets[0];
+  const relevant = verification ? tickets.filter(({ scope, verification: pair }) =>
+    scope.runId === verification.runId && scope.agentId === verification.testerId && scope.taskId === verification.taskId &&
+    pair?.attempt === verification.attempt && pair.patchVersion === verification.patchVersion &&
+    pair.criteriaVersion === verification.criteriaVersion) : tickets;
+  const ticket = ticketId ? relevant.find(entry => entry.id === ticketId) : relevant.find(({ id }) => id === selected)
+    ?? relevant.find(({ state }) => state === 'owner') ?? relevant[0];
   const approval = ticket?.state === 'owner' ? JSON.stringify([
     ticket.id, ticket.graphRevision, ticket.policyVersion, ticket.operation,
   ]) : '';
 
   async function decide(approve: boolean) {
-    if (!ticket || !ready || !active || readError || pending || ticket.state !== 'owner' || approve && confirmed !== approval) return;
+    if (!ticket || !ready || !active || readError || deciding.current || ticket.state !== 'owner' || approve && confirmed !== approval) return;
     const id = ticket.id;
+    deciding.current = true;
     setSelected(id);
     setPending(true);
     setDecisionError('');
@@ -90,6 +101,7 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
     } catch (failure) {
       setDecisionError(errorMessage(failure, 'Решение не подтверждено. Проверьте текущее состояние команды.'));
     } finally {
+      deciding.current = false;
       setPending(false);
       if (active && ready) void refresh();
     }
@@ -98,8 +110,8 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
   return <section className="command-review" aria-label="Решения по командам">
     <h3>Команды</h3>
     {readError && <p className="notice error" role="alert">{readError} <button disabled={!ready} onClick={()=>void refresh()}>Повторить</button></p>}
-    {loaded && tickets.length === 0 && <p>В этом проекте нет команд на проверку.</p>}
-    {ticketId && loaded && !ticket && <p role="status">Этот запрос больше не доступен.</p>}
+    {loaded && tickets.length === 0 && !ticketId && <p>В этом проекте нет команд на проверку.</p>}
+    {ticketId && loaded && !ticket && <p role="status">Запрос на подтверждение пока недоступен.</p>}
     {!ticketId && tickets.length > 0 && <label>Команда <select value={ticket?.id} onChange={(event) => {
       setSelected(event.target.value);
       setConfirmed('');
@@ -118,6 +130,10 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
         <dt>Запуск</dt><dd>{ticket.scope.runId}</dd>
         <dt>Сессия</dt><dd>{ticket.scope.sessionId}</dd>
         {ticket.scope.taskId && <><dt>Задача</dt><dd>{ticket.scope.taskId}</dd></>}
+        {ticket.verification && <>
+          <dt>Проверяемая версия</dt><dd>Патч {ticket.verification.patchVersion} · критерии {ticket.verification.criteriaVersion}</dd>
+          <dt>Попытка</dt><dd>{ticket.verification.attempt}</dd>
+        </>}
         <dt>Оболочка</dt><dd>{ticket.operation.shell}</dd>
         <dt>Рабочий каталог</dt><dd>{ticket.operation.cwd}</dd>
         <dt>Ревизия графа</dt><dd>{ticket.graphRevision}</dd>

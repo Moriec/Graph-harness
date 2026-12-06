@@ -5,6 +5,7 @@ import static dev.graphharness.kernel.KernelDatabase.list;
 import static dev.graphharness.kernel.KernelDatabase.one;
 
 import dev.graphharness.sandbox.ContainerRunner;
+import dev.graphharness.turn.TurnLoop.Scope;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -31,22 +32,35 @@ final class RunDelegation {
     }
     record Status(String state, String commandId, String agentId, String checkScript, String taskId, String sessionId,
                   int attempt, Long patchVersion, Long criteriaVersion, Integer exitCode, String output, String reason, DelegationTeam team,
-                  String checkSource, List<String> criteria) {
+                  String checkSource, List<String> criteria, String checkTicketId, CollectiveWork collective) {
+        Status(String state, String commandId, String agentId, String checkScript, String taskId, String sessionId,
+                  int attempt, Long patchVersion, Long criteriaVersion, Integer exitCode, String output, String reason, DelegationTeam team,
+                  String checkSource, List<String> criteria, String checkTicketId) {
+            this(state, commandId, agentId, checkScript, taskId, sessionId, attempt, patchVersion, criteriaVersion, exitCode,
+                output, reason, team, checkSource, criteria, checkTicketId, null);
+        }
+        Status collectiveStage(String stage, CollectiveWork work, String agent, String session, String detail) {
+            return new Status(stage, commandId, agent, null, null, session, attempt, null, null, null, null, detail, team, null, criteria, null, work);
+        }
         Status {
             // Previously persisted jobs always supplied their check explicitly.
             if (checkSource == null && checkScript != null) checkSource = "owner";
         }
         Status withTesterCheck(String script) {
             return new Status(state, commandId, agentId, script, taskId, sessionId, attempt, patchVersion,
-                1L, exitCode, output, reason, team, "tester", criteria);
+                1L, exitCode, output, reason, team, "tester", criteria, null);
         }
         Status phase(String next, int number, Long patch, Integer exit, String text, String detail) {
             return new Status(next, commandId, agentId, checkScript, taskId, sessionId, number, patch, criteriaVersion,
-                exit, text, detail, team, checkSource, criteria);
+                exit, text, detail, team, checkSource, criteria, number == attempt ? checkTicketId : null, collective);
         }
         Status withTeam(DelegationTeam value) {
             return new Status(state, commandId, agentId, checkScript, taskId, sessionId, attempt, patchVersion,
-                criteriaVersion, exitCode, output, reason, value, checkSource, criteria);
+                criteriaVersion, exitCode, output, reason, value, checkSource, criteria, checkTicketId);
+        }
+        Status checkPhase(String next, String ticketId) {
+            return new Status(next, commandId, agentId, checkScript, taskId, sessionId, attempt, patchVersion,
+                criteriaVersion, exitCode, output, reason, team, checkSource, criteria, ticketId);
         }
         String prompt(String message) {
             return criteria == null || criteria.isEmpty() ? message
@@ -72,25 +86,27 @@ final class RunDelegation {
     private final SessionTurns turns;
     private final RunWorkspace workspaces;
     private final Check check;
+    private final CommandGate gate;
     private final Executor workers;
     private boolean installed;
 
     @Autowired
     RunDelegation(KernelStore store, KernelBoard board, AcceptanceStore acceptance, SessionTurns turns,
-                  RunWorkspace workspaces) {
-        this(store, board, acceptance, turns, workspaces,
+                  RunWorkspace workspaces, CommandGate gate) {
+        this(store, board, acceptance, turns, workspaces, gate,
             (checkout, script) -> new ContainerRunner(checkout.directory()).check(checkout.copy(), script),
             Thread::startVirtualThread);
     }
 
     RunDelegation(KernelStore store, KernelBoard board, AcceptanceStore acceptance, SessionTurns turns,
-                  RunWorkspace workspaces, Check check, Executor workers) {
+                  RunWorkspace workspaces, CommandGate gate, Check check, Executor workers) {
         this.store = store;
         this.board = board;
         this.acceptance = acceptance;
         this.turns = turns;
         this.workspaces = workspaces;
         this.check = check;
+        this.gate = gate;
         this.workers = workers;
     }
 
@@ -106,12 +122,17 @@ final class RunDelegation {
                     PRIMARY KEY(project_id, run_id), UNIQUE(project_id, command_id),
                     FOREIGN KEY(project_id, run_id) REFERENCES runs(project_id, id))
                 """);
+            CollectiveExecution.install(c);
             var old = list(c, """
                 SELECT project_id, run_id, content FROM run_delegations WHERE worker <> ?
-                AND json_extract(content,'$.state') IN ('queued','dispatching','developing','planning_check','checking','reviewing')
+                AND json_extract(content,'$.state') IN ('queued','dispatching','developing','planning_check','awaiting_check_approval','checking','reviewing','collecting','aggregating','voting')
                 """, row -> new OldJob(row.getString(1), row.getString(2), JSON.readValue(row.getString(3), Status.class)), WORKER);
             for (var job : old) {
-                finish(c, job.project(), job.run(), job.status().finish("interrupted", "service_restarted"));
+                if (job.status().collective() == null) {
+                    finish(c, job.project(), job.run(), job.status().finish("interrupted", "service_restarted"));
+                } else {
+                    save(c, job.project(), job.run(), CollectiveExecution.interrupted(c, job.project(), job.run(), job.status()));
+                }
             }
             return null;
         });
@@ -123,7 +144,7 @@ final class RunDelegation {
         return store.database().read(c -> {
             KernelStore.run(c, project, run);
             var prior = read(c, project, run);
-            return prior == null ? new Status("idle", null, null, null, null, null, 0, null, null, null, null, null, null, null, null) : prior;
+            return prior == null ? new Status("idle", null, null, null, null, null, 0, null, null, null, null, null, null, null, null, null) : prior;
         });
     }
 
@@ -134,6 +155,34 @@ final class RunDelegation {
 
     Status start(String project, String runId, Start input) {
         return start(project, runId, input, false);
+    }
+
+    Status retryGraph(String project, String run, String command) {
+        initialize();
+        if (command == null || command.isBlank() || command.length() > 200) throw KernelProblem.invalid("Provide a retry command ID");
+        var reserved = store.database().write(c -> {
+            KernelStore.run(c, project, run);
+            var prior = read(c, project, run);
+            String owner = one(c, "SELECT run_id FROM collective_retries WHERE project_id=? AND command_id=?", r -> r.getString(1), project, command);
+            if (owner != null) {
+                if (owner.equals(run)) return new Reservation(prior, false);
+                throw KernelProblem.conflict("command_conflict", "Retry command already used");
+            }
+            if (prior == null || prior.collective() == null || !"waiting_for_members".equals(prior.state())) {
+                throw KernelProblem.conflict("collective_not_waiting", "Only a waiting collective can be resumed");
+            }
+            BoardSessions.requireRunning(c, project, run);
+            execute(c, "INSERT INTO collective_retries VALUES(?,?,?)", project, command, run);
+            execute(c, "UPDATE run_delegations SET worker=? WHERE project_id=? AND run_id=?", WORKER, project, run);
+            var next = prior.collectiveStage(prior.collective().phase(), prior.collective(), null, null, null);
+            save(c, project, run, next);
+            return new Reservation(next, true);
+        });
+        if (reserved.created()) {
+            try { workers.execute(() -> work(project, run, reserved.status())); }
+            catch (RuntimeException unavailable) { return fail(project, run, "worker_unavailable"); }
+        }
+        return reserved.status();
     }
 
     private Status start(String project, String runId, Start input, boolean graphSelected) {
@@ -166,7 +215,7 @@ final class RunDelegation {
                 var team = new DelegationTeam(entry, null, stageSession(c, project, runId, entry), null,
                     null, null, null, List.of(), List.of());
                 queued = new Status("queued", input.commandId(), null, input.checkScript(), null, null, 1, null,
-                    null, null, null, null, team, input.checkScript() == null ? "tester" : "owner", List.of());
+                    null, null, null, null, team, input.checkScript() == null ? "tester" : "owner", List.of(), null);
             } else {
                 DelegationTeam team = null;
                 if (input.teamRequested()) {
@@ -215,10 +264,10 @@ final class RunDelegation {
             List.of(new AcceptanceModels.Criterion(CRITERION, expected, input.checkScript())));
         return new Status(graphSelected ? "dispatching" : "queued", input.commandId(), input.agentId(), input.checkScript(), task.id(),
             assigned.sessionId(), 1, null, testerCheck ? null : 1L, null, null, null, team, testerCheck ? "tester" : "owner",
-            graphSelected ? List.of(expected) : null);
+            graphSelected ? List.of(expected) : null, null);
     }
 
-    private static String stageSession(Connection c, String project, String run, String agent) throws SQLException {
+    static String stageSession(Connection c, String project, String run, String agent) throws SQLException {
         var session = new KernelModels.Session(UUID.randomUUID().toString(), run, agent);
         KernelStore.insertSession(c, project, session);
         KernelStore.appendEvent(c, project, "session.opened", session);
@@ -246,6 +295,11 @@ final class RunDelegation {
         if (run == null || !KernelRouting.hasTable(c, "run_delegations")) return;
         var job = read(c, project, run);
         if (job == null || job.team() == null) return;
+        if (job.collective() != null) {
+            requireActiveWorker(c, project, run);
+            CollectiveExecution.requireTurn(c, project, run, job, session);
+            return;
+        }
         String expectedSession = switch (job.state()) {
             case "dispatching" -> job.team().dispatcherSessionId();
             case "developing" -> job.sessionId();
@@ -300,11 +354,31 @@ final class RunDelegation {
 
     private Status selectTeam(String project, String runId, Status job) {
         String entry = job.team().dispatcherId();
-        var offered = store.database().read(c -> GraphDelegationPlan.candidates(c, store, KernelStore.project(c, project),
+        var profiles = store.database().read(c -> CollectiveWork.profiles(KernelStore.graphForRun(c, project, runId)));
+        var offered = store.database().read(c -> GraphDelegationPlan.availablePairs(c, store, KernelStore.project(c, project),
             KernelStore.graphForRun(c, project, runId), entry));
+        if (job.checkScript() != null) GraphDelegationPlan.requirePairs(offered);
+        String prompt = job.checkScript() == null ? CollectiveWork.plannerPrompt(profiles, offered) : GraphDelegationPlan.prompt(offered);
         var decision = turns.executeDelegatedReadOnly(project, job.team().dispatcherSessionId(),
-            new SessionTurns.Input("delegation:" + job.team().dispatcherSessionId() + ":select", GraphDelegationPlan.prompt(offered)));
+            new SessionTurns.Input("delegation:" + job.team().dispatcherSessionId() + ":select", prompt));
         if (!"completed".equals(decision.state())) throw KernelProblem.conflict(decision.state(), "Dispatcher did not choose a team");
+        var collective = job.checkScript() == null ? CollectiveWork.parseIfCollective(decision.text(), profiles) : null;
+        if (collective != null) {
+            return store.database().write(c -> {
+                requireActiveWorker(c, project, runId);
+                requireFresh(c, project, KernelStore.run(c, project, runId), true);
+                var graph = KernelStore.graphForRun(c, project, runId);
+                GraphDelegationPlan.requireEntry(graph, entry);
+                if (!profiles.equals(CollectiveWork.profiles(graph))) {
+                    throw KernelProblem.conflict("collective_roster_changed", "Graph roster changed during planning");
+                }
+                var assigned = job.collectiveStage("collecting", collective, null, null, null);
+                BoardSessions.close(c, project, job.team().dispatcherSessionId());
+                save(c, project, runId, assigned);
+                return assigned;
+            });
+        }
+        GraphDelegationPlan.requirePairs(offered);
         var plan = GraphDelegationPlan.parse(decision.text());
         if (offered.stream().noneMatch(candidate -> candidate.matches(plan))) {
             throw KernelProblem.conflict("team_selection_denied", "Dispatcher selected a pair outside its authorized choices");
@@ -334,20 +408,28 @@ final class RunDelegation {
     private void work(String project, String runId, Status queued) {
         try {
             var run = store.getRun(project, runId);
+            var current = queued;
+            if (current.criteria() != null) {
+                if (current.collective() == null) {
+                    current = progress(project, runId, current.finish("dispatching", null));
+                    current = selectTeam(project, runId, current);
+                }
+                if (current.collective() != null) {
+                    new CollectiveExecution(store, turns, project, runId, current).run();
+                    return;
+                }
+            }
             var checkout = workspaces.prepare(store.snapshot(project).project(), run);
             byte[] previous = checkout.capturePatch();
             if (previous.length != 0) throw KernelProblem.conflict("workspace_dirty", "Workspace already contains changes");
             if (checkout.branch() == null) throw KernelProblem.conflict("branch_changed", "Source branch no longer identifies the base");
-            var current = queued;
             String prompt = "Implement the owner's goal in this isolated repository using file_read and file_edit. "
                 + "If a file needs to be created, call file_read on its intended path in an existing directory, "
                 + "then file_edit with the returned contextId, an empty before and the full contents in after. "
                 + "Read applicable instructions, make the smallest working change, and finish. The service runs the acceptance check.";
             if (current.team() != null) {
-                current = progress(project, runId, current.finish("dispatching", null));
-                if (current.criteria() != null) {
-                    current = selectTeam(project, runId, current);
-                } else {
+                if (current.criteria() == null) {
+                    current = progress(project, runId, current.finish("dispatching", null));
                     var dispatch = turns.executeDelegatedReadOnly(project, current.team().dispatcherSessionId(),
                         new SessionTurns.Input(key(current, "dispatch"),
                             "Act as dispatcher. Give the developer concise, actionable instructions for implementing the owner's goal "
@@ -424,6 +506,7 @@ final class RunDelegation {
                 } else {
                     current = progress(project, runId, current.phase("checking", attempt, patch.version(), null, null, null));
                 }
+                var ticket = "tester".equals(current.checkSource()) ? authorizeCheck(project, runId, current) : null;
                 synchronized (checkout.lock()) {
                     if (!Arrays.equals(bytes, checkout.capturePatch())) {
                         throw KernelProblem.conflict("workspace_changed", "Workspace changed before verification");
@@ -431,16 +514,27 @@ final class RunDelegation {
                     var pair = new AcceptanceModels.Pair(patch.version(), current.criteriaVersion());
                     ContainerRunner.Result result;
                     try (var verification = checkout.verificationCopy(bytes)) {
-                        var job = current;
-                        store.database().read(c -> {
-                            requireActiveWorker(c, project, runId);
-                            BoardSessions.requireRunning(c, project, runId);
-                            validateTeam(c, project, runId, job);
-                            AcceptanceStore.requireCheckCandidate(c, project, runId, patch.version(), job.criteriaVersion());
-                            if ("tester".equals(job.checkSource())) CommandGate.requireTesterCheckAllowed(c, project, job.checkScript());
-                            return null;
-                        });
-                        result = check.execute(verification, current.checkScript());
+                        if (ticket == null) {
+                            var job = current;
+                            store.database().read(c -> {
+                                requireActiveWorker(c, project, runId);
+                                BoardSessions.requireRunning(c, project, runId);
+                                validateTeam(c, project, runId, job);
+                                AcceptanceStore.requireCheckCandidate(c, project, runId, patch.version(), job.criteriaVersion());
+                                return null;
+                            });
+                            result = check.execute(verification, current.checkScript());
+                        } else {
+                            gate.claimVerification(ticket);
+                            current = current.checkPhase("checking", ticket.id());
+                            boolean observed = false;
+                            try {
+                                result = check.execute(verification, current.checkScript());
+                                observed = true;
+                            } finally {
+                                gate.finishVerification(ticket, observed);
+                            }
+                        }
                     } catch (IOException unavailable) {
                         report(project, runId, current, pair, "unavailable", "Sandbox check unavailable");
                         fail(project, runId, "check_unavailable");
@@ -514,6 +608,46 @@ final class RunDelegation {
         }
     }
 
+    private CommandGate.Ticket authorizeCheck(String project, String run, Status job) throws InterruptedException {
+        var scope = new Scope(project, run, job.team().testerId(), job.team().testerSessionId(), job.taskId());
+        var context = store.database().read(c -> new AgentCapability.Context(scope, KernelStore.project(c, project),
+            KernelStore.run(c, project, run), GraphPermissions.agent(KernelStore.graphForRun(c, project, run), scope.agentId()), null));
+        var op = new CommandGate.Operation("BASH", ".", job.checkScript());
+        return gate.authorizeVerification(context, key(job, "command"), op,
+            new CommandGate.Verification(job.attempt(), job.patchVersion(), job.criteriaVersion()));
+    }
+
+    static void requireVerification(Connection c, Scope scope, CommandGate.Operation op, CommandGate.Verification candidate)
+            throws SQLException {
+        var project = scope.projectId();
+        var run = scope.runId();
+        requireActiveWorker(c, project, run);
+        BoardSessions.requireRunning(c, project, run);
+        var job = read(c, project, run);
+        if (!List.of("checking", "awaiting_check_approval").contains(job.state()) || !"tester".equals(job.checkSource())
+                || job.team() == null || !job.team().testerSessionId().equals(scope.sessionId())
+                || !job.team().testerId().equals(scope.agentId()) || !job.taskId().equals(scope.taskId())
+                || job.attempt() != candidate.attempt() || !Objects.equals(job.patchVersion(), candidate.patchVersion())
+                || !Objects.equals(job.criteriaVersion(), candidate.criteriaVersion()) || !op.equals(new CommandGate.Operation("BASH", ".", job.checkScript()))) {
+            throw KernelProblem.conflict("check_authorization_changed", "Verification target changed");
+        }
+        validateTeam(c, project, run, job);
+        var task = KernelBoard.task(c, project, job.taskId());
+        if (!"accepted".equals(task.status()) || !Objects.equals(task.sessionId(), job.sessionId())) {
+            throw KernelProblem.conflict("task_unavailable", "Task assignment changed");
+        }
+        AcceptanceStore.requireCheckCandidate(c, project, run, candidate.patchVersion(), candidate.criteriaVersion());
+    }
+
+    static void linkVerification(Connection c, CommandGate.Ticket ticket, boolean awaitingOwner) throws SQLException {
+        String state = awaitingOwner ? "awaiting_check_approval" : "checking";
+        var scope = ticket.scope();
+        var job = read(c, scope.projectId(), scope.runId());
+        var updated = job.checkPhase(state, ticket.id());
+        if (state.equals(job.state())) persist(c, scope.projectId(), scope.runId(), updated);
+        else save(c, scope.projectId(), scope.runId(), updated);
+    }
+
     private Status planCheck(String project, String run, Status job, AcceptanceModels.Patch patch,
                              RunWorkspace.Checkout checkout, byte[] bytes) throws IOException, InterruptedException {
         String prompt;
@@ -521,9 +655,7 @@ final class RunDelegation {
             prompt = job.prompt(TesterCheckPlan.prompt(patch, material.copy()));
             if (prompt.length() > 32000) throw KernelProblem.conflict("check_plan_input_too_large", "Patch exceeds tester planning context");
         }
-        var result = turns.executeReview(project, job.team().testerSessionId(), new SessionTurns.Input(key(job, "plan-check"), prompt));
-        if (!"completed".equals(result.state())) throw KernelProblem.conflict(result.state(), "Tester did not choose a check");
-        String script = TesterCheckPlan.parse(result.text());
+        String script = requestCheckScript(project, job, prompt);
         if (!Arrays.equals(bytes, checkout.capturePatch())) throw KernelProblem.conflict("workspace_changed", "Workspace changed during planning");
         return store.database().write(c -> {
             AcceptanceStore.requireCheckCandidate(c, project, run, patch.version(), null);
@@ -531,6 +663,25 @@ final class RunDelegation {
             AcceptanceStore.seedCriteria(c, project, run, List.of(new AcceptanceModels.Criterion(CRITERION, expected, script)));
             return progress(c, project, run, job.withTesterCheck(script).finish("checking", null));
         });
+    }
+
+    private String requestCheckScript(String project, Status job, String prompt) {
+        var session = job.team().testerSessionId();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var input = attempt == 0 ? new SessionTurns.Input(key(job, "plan-check"), prompt)
+                : new SessionTurns.Input(key(job, "correct-check-format"),
+                    "Correct the format of your previous check plan. Return exactly one JSON object with one "
+                    + "string field checkScript containing the Bash script (1 to 4000 characters). "
+                    + "Use valid JSON escaping. Omit Markdown fences and all text outside the object.");
+            var result = turns.executeReview(project, session, input);
+            if (!"completed".equals(result.state())) throw KernelProblem.conflict(result.state(), "Tester did not choose a check");
+            try {
+                return TesterCheckPlan.parse(result.text());
+            } catch (KernelProblem problem) {
+                if (!"invalid_check_plan".equals(problem.code)) throw problem;
+            }
+        }
+        throw KernelProblem.conflict("invalid_check_plan_after_retry", "Tester returned an invalid check plan twice");
     }
 
     private Status review(String project, String run, Status job, AcceptanceModels.Patch patch) {
@@ -597,8 +748,9 @@ final class RunDelegation {
     static void requireWriter(Connection c, String project, String run, String fileSession) throws SQLException {
         if (run == null || !KernelRouting.hasTable(c, "run_delegations")) return;
         String owner = one(c, """
-            SELECT COALESCE(json_extract(content,'$.sessionId'),'') FROM run_delegations
-            WHERE project_id=? AND run_id=? AND json_extract(content,'$.state') IN ('queued','dispatching','developing','planning_check','checking','reviewing')
+            SELECT CASE WHEN json_extract(content,'$.collective') IS NULL THEN COALESCE(json_extract(content,'$.sessionId'),'') ELSE '' END
+            FROM run_delegations
+            WHERE project_id=? AND run_id=? AND json_extract(content,'$.state') IN ('queued','dispatching','developing','planning_check','awaiting_check_approval','checking','reviewing','collecting','aggregating','voting')
             """, r -> r.getString(1), project, run);
         if (owner != null && !owner.equals(fileSession)) {
             throw KernelProblem.conflict("workspace_reserved", "The delegation owns this run workspace");
@@ -639,7 +791,11 @@ final class RunDelegation {
     static void requireInteractiveSession(Connection c, String project, String sessionId, String run) throws SQLException {
         if (run == null || !KernelRouting.hasTable(c, "run_delegations")) return;
         var job = read(c, project, run);
-        if (ownsSession(job, sessionId) && List.of("queued", "dispatching", "developing", "planning_check", "checking", "reviewing").contains(job.state())) {
+        if (job != null && job.collective() != null && (sessionId.equals(job.team().dispatcherSessionId())
+                || CollectiveExecution.ownsSession(c, project, run, sessionId))) {
+            throw KernelProblem.conflict("session_reserved", "The collective owns this session");
+        }
+        if (ownsSession(job, sessionId) && List.of("queued", "dispatching", "developing", "planning_check", "awaiting_check_approval", "checking", "reviewing").contains(job.state())) {
             throw KernelProblem.conflict("session_reserved", "The delegation owns this session");
         }
     }
@@ -647,11 +803,11 @@ final class RunDelegation {
     private static boolean activeWorker(Connection c, String project, String run) throws SQLException {
         return one(c, """
             SELECT 1 FROM run_delegations WHERE project_id=? AND run_id=? AND worker=?
-            AND json_extract(content,'$.state') IN ('queued','dispatching','developing','planning_check','checking','reviewing')
+            AND json_extract(content,'$.state') IN ('queued','dispatching','developing','planning_check','awaiting_check_approval','checking','reviewing','collecting','aggregating','voting')
             """, r -> true, project, run, WORKER) != null;
     }
 
-    private static void requireActiveWorker(Connection c, String project, String run) throws SQLException {
+    static void requireActiveWorker(Connection c, String project, String run) throws SQLException {
         if (!activeWorker(c, project, run)) throw KernelProblem.conflict("delegation_interrupted", "Worker reservation expired");
     }
 
@@ -659,6 +815,12 @@ final class RunDelegation {
         return store.database().write(c -> {
             var prior = read(c, project, run);
             if (!activeWorker(c, project, run)) return prior;
+            if (prior.collective() != null) {
+                var paused = prior.collectiveStage("waiting_for_members", prior.collective(), null, null, reason);
+                if (prior.sessionId() != null) BoardSessions.close(c, project, prior.sessionId());
+                save(c, project, run, paused);
+                return paused;
+            }
             var status = prior.finish("failed", reason);
             finish(c, project, run, status);
             return status;
@@ -684,6 +846,7 @@ final class RunDelegation {
     }
 
     private static void finish(Connection c, String project, String run, Status status) throws SQLException {
+        CommandGate.closeVerifications(c, project, run);
         boolean passed = "passed".equals(status.state());
         if (passed) {
             BoardSessions.requireRunning(c, project, run);
@@ -707,12 +870,12 @@ final class RunDelegation {
         save(c, project, run, status);
     }
 
-    private static Status read(Connection c, String project, String run) throws SQLException {
+    static Status read(Connection c, String project, String run) throws SQLException {
         return one(c, "SELECT content FROM run_delegations WHERE project_id=? AND run_id=?",
             row -> JSON.readValue(row.getString(1), Status.class), project, run);
     }
 
-    private static void save(Connection c, String project, String run, Status status) throws SQLException {
+    static void save(Connection c, String project, String run, Status status) throws SQLException {
         String stage = status.state();
         if (status.team() != null && List.of("failed", "passed", "interrupted").contains(stage)) {
             stage = read(c, project, run).state();
@@ -734,7 +897,7 @@ final class RunDelegation {
             event.put("agentId", status.agentId());
             switch (stage) {
                 case "dispatching" -> event.put("agentId", team.dispatcherId()).put("sessionId", team.dispatcherSessionId());
-                case "planning_check", "reviewing" -> event.put("agentId", team.testerId()).put("sessionId", team.testerSessionId());
+                case "planning_check", "awaiting_check_approval", "checking", "reviewing" -> event.put("agentId", team.testerId()).put("sessionId", team.testerSessionId());
             }
             if ("developing".equals(status.state()) && status.attempt() == 1) {
                 event.put("fromAgentId", team.dispatcherId()).put("toAgentId", status.agentId());

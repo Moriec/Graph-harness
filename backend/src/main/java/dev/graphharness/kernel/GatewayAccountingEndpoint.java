@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 /** Owner API. The dedicated inference credential is not accepted by the kernel auth filter. */
 @RestController
@@ -40,10 +41,19 @@ final class GatewayAccountingEndpoint {
         return view == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(view);
     }
 
+    record BudgetEdit(String projectId, String runId, long expectedVersion, Long tokenLimit,
+                      GatewayAccounting.MoneyLimit moneyLimit, JsonNode callLimit) {}
+
     @PutMapping("/budget")
-    Map<String, Long> budget(@RequestBody BudgetPolicy body) {
+    Map<String, Long> budget(@RequestBody BudgetEdit body) {
         verifyScope(body.projectId(), body.runId());
-        return Map.of("version", accounting.register(body));
+        // A missing field is a legacy edit. Explicit JSON null clears the call limit.
+        var calls = body.callLimit();
+        if (calls != null && !calls.isNull() && (!calls.isIntegralNumber() || !calls.canConvertToLong()))
+            throw KernelProblem.invalid("Call limit must be a nonnegative integer or null");
+        var policy = new BudgetPolicy(body.projectId(), body.runId(), body.expectedVersion(), body.tokenLimit(),
+            body.moneyLimit(), calls == null || calls.isNull() ? null : calls.longValue());
+        return Map.of("version", accounting.register(policy, calls != null));
     }
 
     private void verifyScope(String projectId, String runId) {

@@ -59,11 +59,16 @@ public final class GatewayAccounting implements ComparisonBudgetAccess {
         }
     }
 
-    public record BudgetPolicy(String projectId, String runId, long expectedVersion, Long tokenLimit, MoneyLimit moneyLimit) {
+    public record BudgetPolicy(String projectId, String runId, long expectedVersion, Long tokenLimit, MoneyLimit moneyLimit,
+                               Long callLimit) {
+        public BudgetPolicy(String projectId, String runId, long expectedVersion, Long tokenLimit, MoneyLimit moneyLimit) {
+            this(projectId, runId, expectedVersion, tokenLimit, moneyLimit, null);
+        }
         public BudgetPolicy {
             requireText(projectId);
             if (runId != null) requireText(runId);
-            if (expectedVersion < 0 || negative(tokenLimit)) throw new IllegalArgumentException("Negative budget or version");
+            if (expectedVersion < 0 || negative(tokenLimit) || negative(callLimit)) throw new IllegalArgumentException("Negative budget or version");
+            if (runId == null && callLimit != null) throw new IllegalArgumentException("A call limit requires a run");
         }
     }
 
@@ -205,12 +210,16 @@ public final class GatewayAccounting implements ComparisonBudgetAccess {
     }
 
     public long register(BudgetPolicy policy) {
+        return register(policy, policy.callLimit() != null);
+    }
+
+    long register(BudgetPolicy policy, boolean replaceCallLimit) {
         return database().write(connection -> {
             var current = policy(connection, policy.projectId(), policy.runId());
             long version = current == null ? 0 : current.expectedVersion();
             if (policy.expectedVersion() != version) throw new Refusal("budget_version_conflict");
             var update = new BudgetPolicy(policy.projectId(), policy.runId(), Math.addExact(version, 1),
-                policy.tokenLimit(), policy.moneyLimit());
+                policy.tokenLimit(), policy.moneyLimit(), replaceCallLimit || current == null ? policy.callLimit() : current.callLimit());
             execute(connection, """
                 INSERT INTO gateway_budgets(project_id, run_id, content) VALUES (?, ?, ?)
                 ON CONFLICT(project_id, run_id) DO UPDATE SET content=excluded.content
@@ -417,11 +426,12 @@ public final class GatewayAccounting implements ComparisonBudgetAccess {
                               BigDecimal money, Tariff tariff) throws SQLException {
         var policy = policy(connection, project, run);
         if (policy == null) throw new Refusal("budget_policy_missing");
-        if (policy.tokenLimit() == null && policy.moneyLimit() == null) return;
+        if (policy.tokenLimit() == null && policy.moneyLimit() == null && policy.callLimit() == null) return;
         validate(policy, remaining(connection, policy), tokens, money, tariff);
     }
 
     private static void validate(BudgetPolicy policy, Remaining available, long tokens, BigDecimal money, Tariff tariff) {
+        if (available.calls() != null && available.calls() == 0) throw new Refusal("budget_exhausted");
         if (policy.tokenLimit() != null) {
             if (available.tokens() != null && available.tokens().signum() == 0) throw new Refusal("budget_exhausted");
             if (available.tokens() == null || tokens == 0) throw new Refusal("budget_unverifiable");
@@ -436,7 +446,9 @@ public final class GatewayAccounting implements ComparisonBudgetAccess {
         }
     }
 
-    public record Remaining(BigDecimal tokens, BigDecimal money) {}
+    public record Remaining(BigDecimal tokens, BigDecimal money, Long calls) {
+        public Remaining(BigDecimal tokens, BigDecimal money) { this(tokens, money, null); }
+    }
     public record BudgetView(BudgetPolicy policy, Remaining remaining) {}
 
     public BudgetView budget(String project, String run) {
@@ -470,7 +482,8 @@ public final class GatewayAccounting implements ComparisonBudgetAccess {
             if (tokens != null) tokens = subtract(tokens, debitTokens(row));
             if (money != null) money = subtract(money, debitMoney(row, limit.currency()));
         }
-        return new Remaining(tokens, money);
+        Long calls = policy.callLimit() == null ? null : Math.max(0, policy.callLimit() - attempts(rows));
+        return new Remaining(tokens, money, calls);
     }
 
     @Override
