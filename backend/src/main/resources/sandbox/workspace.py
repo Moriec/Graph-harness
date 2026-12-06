@@ -54,7 +54,25 @@ def document(names):
 
 
 def read_file(names, skills, scope_root):
-    value = document(names)
+    path = "/".join(names) or "."
+    hint = {"path": path, "kind": "directory",
+            "guidance": "Use file_tree to list this directory, or file_read on a specific file path. "
+                        "To create a file, read its intended path first."}
+    if not names:
+        return hint
+    with directory(names[:-1]) as fd:
+        try:
+            mode = os.stat(names[-1], dir_fd=fd, follow_symlinks=False).st_mode
+        except FileNotFoundError:
+            if path == scope_root:
+                raise ValueError("Parent directory is outside the file grant")
+            value = {"path": path, "kind": "missing", "text": "",
+                     "guidance": "Use this contextId with file_edit and an empty before to create this file."}
+        else:
+            if stat.S_ISDIR(mode):
+                return hint
+            text, _ = read_at(fd, names[-1])
+            value = {"path": path, "text": text}
     instructions = []
     for depth in range(len(parts(scope_root)), len(names)):
         try:
@@ -86,25 +104,31 @@ def children(names):
         return sorted(found, key=lambda e: e["name"])
 
 
-def edit_file(names, before, after, expected_digest=None):
+def edit_file(names, before, after, expected_digest=None, expect_missing=False):
     if len(after.encode("utf-8")) > MAX_TEXT:
         raise ValueError("Replacement exceeds text limit")
     with directory(names[:-1]) as fd:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        current, mode = read_at(fd, names[-1])
-        if expected_digest is not None and hashlib.sha256(current.encode("utf-8")).hexdigest() != expected_digest:
-            raise ValueError("File contents changed")
-        if before == current:
+        if expect_missing:
+            if before != "":
+                raise ValueError("Creating a file requires an empty before")
             updated = after
-        elif expected_digest is not None and before:
-            first = current.find(before)
-            if first < 0:
-                raise ValueError("Fragment not found in the file")
-            if current.find(before, first + 1) >= 0:
-                raise ValueError("Fragment must occur exactly once")
-            updated = current[:first] + after + current[first + len(before):]
+            mode = 0o644
         else:
-            raise ValueError("File contents changed")
+            current, mode = read_at(fd, names[-1])
+            if expected_digest is not None and hashlib.sha256(current.encode("utf-8")).hexdigest() != expected_digest:
+                raise ValueError("File contents changed")
+            if before == current:
+                updated = after
+            elif expected_digest is not None and before:
+                first = current.find(before)
+                if first < 0:
+                    raise ValueError("Fragment not found in the file")
+                if current.find(before, first + 1) >= 0:
+                    raise ValueError("Fragment must occur exactly once")
+                updated = current[:first] + after + current[first + len(before):]
+            else:
+                raise ValueError("File contents changed")
         encoded = updated.encode("utf-8")
         if len(encoded) > MAX_TEXT:
             raise ValueError("Updated file exceeds text limit")
@@ -114,7 +138,11 @@ def edit_file(names, before, after, expected_digest=None):
             with os.fdopen(tmp, "wb") as stream:
                 stream.write(encoded)
                 os.fchmod(stream.fileno(), stat.S_IMODE(mode) & 0o777)
-            os.replace(temporary, names[-1], src_dir_fd=fd, dst_dir_fd=fd)
+            if expect_missing:
+                # Publish complete bytes only if the destination still does not exist.
+                os.link(temporary, names[-1], src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+            else:
+                os.replace(temporary, names[-1], src_dir_fd=fd, dst_dir_fd=fd)
         finally:
             try:
                 os.unlink(temporary, dir_fd=fd)
@@ -129,12 +157,12 @@ try:
     path = parts(args["path"])
     if operation == "file_tree":
         result = children(path)
-    elif not path:
-        raise ValueError("Expected a file path")
     elif operation == "file_read":
         result = read_file(path, args["skills"], args["scopeRoot"])
     elif operation == "file_edit":
-        result = edit_file(path, args["before"], args["after"], args.get("expectedDigest"))
+        if not path:
+            raise ValueError("Expected a file path")
+        result = edit_file(path, args["before"], args["after"], args.get("expectedDigest"), args.get("expectMissing", False))
     else:
         raise ValueError("Unknown operation")
     output = json.dumps(result, ensure_ascii=False)

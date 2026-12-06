@@ -163,6 +163,8 @@ final class RunDelegation {
             if (checkout.branch() == null) throw KernelProblem.conflict("branch_changed", "Source branch no longer identifies the base");
             var current = queued;
             String prompt = "Implement the owner's goal in this isolated repository using file_read and file_edit. "
+                + "If a file needs to be created, call file_read on its intended path in an existing directory, "
+                + "then file_edit with the returned contextId, an empty before and the full contents in after. "
                 + "Read applicable instructions, make the smallest working change, and finish. The service runs the owner's check.";
             for (int attempt = 1; attempt <= 2; attempt++) {
                 current = progress(project, runId, current.phase("developing", attempt, current.patchVersion(),

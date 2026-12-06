@@ -57,6 +57,12 @@ public final class WorkspaceTools {
             "expectedDigest", expectedDigest));
     }
 
+    public JsonNode create(String file, String before, String contents) throws IOException, InterruptedException {
+        int separator = file.lastIndexOf('/');
+        scopeRoot(separator < 0 ? "." : file.substring(0, separator));
+        return invoke("file_edit", Map.of("path", file, "before", before, "after", contents, "expectMissing", true));
+    }
+
     public static boolean hasProjectSkill(Path project, String name) {
         if (!name.matches("[a-z0-9][a-z0-9-]{0,63}")) return false;
         try {
