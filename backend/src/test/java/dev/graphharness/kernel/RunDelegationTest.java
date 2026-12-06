@@ -17,6 +17,9 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import tools.jackson.databind.json.JsonMapper;
 
 class RunDelegationTest {
@@ -184,6 +187,134 @@ class RunDelegationTest {
 
     private void newTeamRun() {
         run = store.startRun(project, new KernelModels.StartRun("team-run", "Repair answer", List.of("answer is correct"), null)).id();
+    }
+
+    private void startGraph(RunDelegation service, String command) throws Exception {
+        MockMvcBuilders.standaloneSetup(new RunDelegationController(service)).build()
+            .perform(post("/api/v1/kernel/projects/{p}/runs/{r}/delegation/graph", project, run)
+                .contentType("application/json").content(json.writeValueAsString(Map.of("commandId", command))))
+            .andExpect(status().isAccepted());
+    }
+
+    private void newGraphRun() {
+        run = store.startRun(project, new KernelModels.StartRun("graph-run", "Repair answer", List.of(), null)).id();
+    }
+
+    private void addSecondDeveloper() {
+        var graph = store.snapshot(project).graph();
+        var agents = new ArrayList<>(graph.agents());
+        var another = json.createObjectNode().put("id", "alternate").put("name", "Alternate developer");
+        another.putObject("route").put("connectionId", "test").put("model", "alternate-model");
+        another.putArray("permissions").add("file_read").add("file_edit");
+        agents.add(another);
+        var links = new ArrayList<>(graph.links());
+        for (var pair : List.of(List.of("dispatcher", "alternate"), List.of("alternate", "tester"), List.of("tester", "alternate"))) {
+            var link = json.createObjectNode().put("fromAgentId", pair.getFirst()).put("toAgentId", pair.getLast());
+            link.putArray("permissions").add("handoff");
+            links.add(link);
+        }
+        store.saveGraph(project, new KernelModels.SaveGraph("more-developers", graph.revision(), graph.entryAgentId(), agents, links));
+    }
+
+    private static String graphDecision(String developer) {
+        return new JsonMapper().writeValueAsString(Map.of("developerId", developer, "testerId", "tester",
+            "expectedResult", "answer contains fixed", "handoff", "Change the answer file"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"phantom", "malformed", "revoked", "unreachable", "interrupted"})
+    void graphAssignmentNeedsAnAuthorizedDispatcherDecision(String scenario) throws Exception {
+        saveTeamGraph(!scenario.equals("unreachable"), false);
+        newGraphRun();
+        var work = new ArrayList<Runnable>();
+        var requests = new ArrayList<String>();
+        var gateway = turns(req -> {
+            requests.add(req.scope().agentId());
+            assertEquals("dispatcher", req.scope().agentId());
+            assertTrue(req.tools().isEmpty());
+            assertTrue(board.snapshot(project).tasks().isEmpty());
+            if (scenario.equals("revoked")) saveTeamGraph(false, false);
+            var text = scenario.equals("malformed") ? "Pretend it passed" : graphDecision(scenario.equals("phantom") ? "other" : "developer");
+            return new Reply(req.requestId(), Message.assistant(text, List.of(), null), Telemetry.unknown());
+        });
+        var service = new RunDelegation(store, board, acceptance, gateway, workspaces,
+            (checkout, script) -> { throw new AssertionError(); }, work::add);
+        startGraph(service, "select");
+        var queued = service.status(project, run);
+        assertNull(queued.taskId());
+        assertNull(queued.agentId());
+        assertEquals("dispatcher", queued.team().dispatcherId());
+        assertEquals("workspace_reserved", assertThrows(KernelProblem.class, () ->
+            store.database().read(c -> { RunDelegation.requireWriter(c, project, run, "outsider"); return null; })).code);
+        assertEquals("session_reserved", assertThrows(KernelProblem.class, () ->
+            store.appendMessage(project, queued.team().dispatcherSessionId(), new KernelModels.AppendMessage("outside", "user", "Alter the plan"))).code);
+        if (scenario.equals("interrupted")) {
+            store.database().write(c -> { KernelDatabase.execute(c, "UPDATE run_delegations SET worker='previous-process'"); return null; });
+            new RunDelegation(store, board, acceptance, gateway, workspaces, null, null).status(project, run);
+        }
+        work.getFirst().run();
+        var result = service.status(project, run);
+        assertEquals(scenario.equals("interrupted") ? "interrupted" : "failed", result.state());
+        assertEquals(switch (scenario) {
+            case "malformed" -> "invalid_graph_plan";
+            case "phantom" -> "team_selection_denied";
+            case "interrupted" -> "service_restarted";
+            default -> "no_eligible_team";
+        }, result.reason());
+        assertEquals(List.of("unreachable", "interrupted").contains(scenario) ? List.of() : List.of("dispatcher"), requests);
+        assertTrue(board.snapshot(project).tasks().isEmpty());
+        assertTrue(acceptance.snapshot(project, run).patches().isEmpty());
+        startGraph(service, "select");
+        assertEquals(1, work.size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"unresolved_copy", "occupied", "zero_limit", "grant_revoked"})
+    void offersOnlyCurrentlyUsableTeamsAndRechecksTheDecisionBeforeClaim(String scenario) throws Exception {
+        saveTeamGraph(true, false);
+        addSecondDeveloper();
+        String otherRun = run;
+        newGraphRun();
+        if (scenario.equals("zero_limit")) {
+            var graph = store.snapshot(project).graph();
+            ((tools.jackson.databind.node.ObjectNode) GraphPermissions.agent(graph, "developer")).put("taskLimit", 0);
+            store.saveGraph(project, new KernelModels.SaveGraph("zero", graph.revision(), graph.entryAgentId(), graph.agents(), graph.links()));
+        }
+        board.initialize();
+        store.database().write(c -> {
+            if (scenario.equals("occupied")) {
+                var task = KernelBoard.insertTask(c, project, otherRun, null, "Another task", "Different result", "developer", List.of());
+                KernelBoard.claim(c, project, task.id(), "developer");
+            }
+            if (scenario.equals("unresolved_copy")) AgentTemplateLibrary.recordCopy(c, project, "developer");
+            return null;
+        });
+        var calls = new ArrayList<String>();
+        var service = new RunDelegation(store, board, acceptance, turns(req -> {
+            calls.add(req.scope().agentId());
+            String response = "done";
+            if ("dispatcher".equals(req.scope().agentId())) {
+                String options = req.messages().getLast().text();
+                assertEquals(scenario.equals("grant_revoked"), options.contains("\"developerId\":\"developer\""));
+                assertTrue(options.contains("\"developerId\":\"alternate\""));
+                if (scenario.equals("grant_revoked")) {
+                    store.database().write(c -> { AgentTemplateLibrary.recordCopy(c, project, "developer"); return null; });
+                }
+                response = graphDecision(scenario.equals("grant_revoked") ? "developer" : "alternate");
+            }
+            return new Reply(req.requestId(), Message.assistant(response, List.of(), null), Telemetry.unknown());
+        }), workspaces, null, Runnable::run);
+        startGraph(service, "selection");
+        var result = service.status(project, run);
+        if (scenario.equals("grant_revoked")) {
+            assertEquals("team_selection_denied", result.reason());
+            assertNull(result.taskId());
+            assertEquals(List.of("dispatcher"), calls);
+        } else {
+            assertEquals("no_file_edit", result.reason());
+            assertEquals("alternate", result.agentId());
+            assertEquals(List.of("dispatcher", "alternate"), calls);
+        }
     }
 
     @Test void refusesTeamForWrongEntryOrEdgesOrRestrictedReview() {
@@ -556,11 +687,19 @@ class RunDelegationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"accepted", "revise", "nonzero", "invalid", "timeout", "stale_criteria", "dirty", "revoked",
-        "explicit_deny"})
+        "explicit_deny", "graph_revise"})
     void testerChoosesOneCheckForTheImmutableCandidate(String scenario) throws Exception {
         saveTeamGraph(true, false);
         saveFeedbackGraph(true, false);
-        newTeamRun();
+        boolean graph = scenario.equals("graph_revise");
+        boolean revise = graph || scenario.equals("revise");
+        boolean succeeds = scenario.equals("accepted") || revise;
+        if (graph) {
+            addSecondDeveloper();
+            newGraphRun();
+        } else {
+            newTeamRun();
+        }
         var copy = workspaces.prepare(store.snapshot(project).project(), store.getRun(project, run)).copy();
         Files.writeString(copy.resolve("private-marker"), "never in verifier context");
         var planCalls = new AtomicInteger();
@@ -583,8 +722,15 @@ class RunDelegationTest {
             String id = req.scope().agentId();
             var last = req.messages().getLast();
             Message reply;
-            if (id.equals("dispatcher")) reply = Message.assistant("Fix the answer", List.of(), null);
-            else if (id.equals("developer")) reply = "tool".equals(last.role()) ? Message.assistant("Saved", List.of(), null)
+            if (graph && !id.equals("dispatcher")) assertTrue(req.messages().stream()
+                .anyMatch(m -> m.text() != null && m.text().contains("answer contains fixed")));
+            if (id.equals("dispatcher")) {
+                if (graph) {
+                    assertTrue(last.text().contains("\"developerId\":\"developer\""));
+                    assertTrue(last.text().contains("\"developerId\":\"alternate\""));
+                }
+                reply = Message.assistant(graph ? graphDecision("alternate") : "Fix the answer", List.of(), null);
+            } else if (id.equals(graph ? "alternate" : "developer")) reply = "tool".equals(last.role()) ? Message.assistant("Saved", List.of(), null)
                 : Message.assistant("", List.of(new Call("edit" + edits.get(), "file_edit", Map.of("path", "answer",
                     "before", edits.get() == 0 ? "pending\n" : "fixed1\n", "after", "fixed" + (edits.get() + 1) + "\n"))), null);
             else if (planCalls.get() == 0) {
@@ -594,7 +740,7 @@ class RunDelegationTest {
                 assertTrue(last.text().contains("+fixed1"));
                 assertTrue(last.text().contains(".gitignore"));
                 assertFalse(last.text().contains("private-marker"));
-                assertTrue(req.messages().stream().anyMatch(m -> m.text() != null && m.text().contains("answer is correct")));
+                assertTrue(req.messages().stream().anyMatch(m -> m.text() != null && m.text().contains(graph ? "answer contains fixed" : "answer is correct")));
                 if (scenario.equals("dirty")) writeForeignEdit(copy);
                 if (scenario.equals("revoked")) saveTeamGraph(true, true);
                 if (scenario.equals("stale_criteria")) {
@@ -615,7 +761,7 @@ class RunDelegationTest {
                 int review = reviewCalls.incrementAndGet();
                 assertTrue(last.text().contains(script));
                 assertTrue(last.text().contains("observed fixed" + edits.get()));
-                String vote = scenario.equals("revise") && review == 1 ? "REVISE" : "PASS";
+                String vote = revise && review == 1 ? "REVISE" : "PASS";
                 reply = Message.assistant(json.writeValueAsString(Map.of("verdict", vote, "review", "Reviewed answer")), List.of(), null);
             }
             return new Reply(req.requestId(), reply, Telemetry.unknown());
@@ -628,19 +774,31 @@ class RunDelegationTest {
                     "observed " + Files.readString(verification.copy().resolve("answer")), false);
             }, Runnable::run);
         var input = new RunDelegation.Start("auto", "developer", null, "dispatcher", "tester");
-        var queued = service.start(project, run, input);
+        if (graph) startGraph(service, "auto");
+        var queued = graph ? null : service.start(project, run, input);
         var result = service.status(project, run);
-        assertEquals("tester", json.valueToTree(queued).path("checkSource").asString());
-        assertNull(queued.checkScript());
-        assertEquals(result, service.start(project, run, new RunDelegation.Start("auto", "developer", "  ", "dispatcher", "tester")));
-        assertEquals("delegation_exists", assertThrows(KernelProblem.class, () -> service.start(project, run,
-            new RunDelegation.Start("auto", "developer", script, "dispatcher", "tester"))).code);
+        if (graph) {
+            assertEquals("passed", result.state(), result.toString());
+            assertEquals("alternate", result.agentId());
+            assertEquals(List.of("answer contains fixed"), result.criteria());
+            assertEquals("answer contains fixed", board.snapshot(project).tasks().getFirst().expectedResult());
+            assertEquals("answer contains fixed", acceptance.snapshot(project, run).criteria().getFirst().items().getFirst().expected());
+            assertEquals("Change the answer file", result.team().handoff());
+            assertEquals(1, store.events(project, null).events().stream().filter(e -> e.type().equals("delegation.dispatching")).count());
+            startGraph(service, "auto");
+        } else {
+            assertEquals("tester", json.valueToTree(queued).path("checkSource").asString());
+            assertNull(queued.checkScript());
+            assertEquals(result, service.start(project, run, new RunDelegation.Start("auto", "developer", "  ", "dispatcher", "tester")));
+            assertEquals("delegation_exists", assertThrows(KernelProblem.class, () -> service.start(project, run,
+                new RunDelegation.Start("auto", "developer", script, "dispatcher", "tester"))).code);
+        }
         assertEquals(1, planCalls.get());
-        boolean ran = List.of("accepted", "revise", "nonzero", "timeout").contains(scenario);
-        int checks = !ran ? 0 : List.of("revise", "nonzero").contains(scenario) ? 2 : 1;
+        boolean ran = succeeds || List.of("nonzero", "timeout").contains(scenario);
+        int checks = !ran ? 0 : revise || scenario.equals("nonzero") ? 2 : 1;
         assertEquals(java.util.Collections.nCopies(checks, script), scripts, result.toString());
-        assertEquals(scenario.equals("revise") ? 2 : List.of("accepted", "nonzero").contains(scenario) ? 1 : 0, reviewCalls.get());
-        assertEquals(List.of("accepted", "revise").contains(scenario) ? "passed" : "failed", result.state(), result.toString());
+        assertEquals(revise ? 2 : List.of("accepted", "nonzero").contains(scenario) ? 1 : 0, reviewCalls.get());
+        assertEquals(succeeds ? "passed" : "failed", result.state(), result.toString());
         assertEquals(switch (scenario) {
             case "invalid" -> "invalid_check_plan";
             case "nonzero" -> "check_failed";

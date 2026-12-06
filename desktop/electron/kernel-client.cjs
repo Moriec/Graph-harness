@@ -66,8 +66,8 @@ function createKernelClient({ endpoint, token }) {
     if (allowEmpty && response.status === 204) return null;
     const value = await response.json().catch(() => null);
     if (!response.ok || value === null) {
-      if (response.status === 404 && path.endsWith('/delegation/team')) {
-        throw new Error('Командный запуск недоступен (HTTP 404). Проверьте, что запуск существует, и обновите службу Graph Harness до версии с поддержкой командных поручений.');
+      if (response.status === 404 && (path.endsWith('/delegation/team') || path.endsWith('/delegation/graph'))) {
+        throw new Error('Командный запуск недоступен (HTTP 404). Проверьте, что запуск существует, и обновите службу Graph Harness до версии с поддержкой этого режима поручений.');
       }
       if (value?.code === 'preset_grants_managed') {
         throw new Error('Доступом к подключениям управляет администратор службы. Попросите его разрешить подключение для этого проекта.');
@@ -281,6 +281,7 @@ function createKernelClient({ endpoint, token }) {
       const team = input.dispatcherId != null || input.testerId != null;
       return request('POST', team ? path + '/team' : path, input);
     },
+    startGraphDelegation: (id, runId, input) => request('POST', `${projectPath(id)}/runs/${resourceId(runId)}/delegation/graph`, input),
     delegation: (id, runId) => request('GET', `${projectPath(id)}/runs/${resourceId(runId)}/delegation`),
     startRun(id, commandId, goal, criteria = []) {
       if (typeof goal !== 'string' || !goal.trim() || goal.length > 1000) throw new Error('Укажите цель запуска.');

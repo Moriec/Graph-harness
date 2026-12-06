@@ -813,6 +813,30 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RunDelegation' }
         default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/delegation/graph:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: startGraphRunDelegation
+      summary: Ask the entry agent to select a permitted developer and tester and derive acceptance criteria from the run goal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandId]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                checkScript: { type: [string, 'null'], maxLength: 4000, description: Optional owner-provided check }
+      responses:
+        '202':
+          description: Queued graph delegation or the persisted result of the same command
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunDelegation' }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/projects/{projectId}/runs/{runId}/acceptance:
     parameters:
       - $ref: '#/components/parameters/KernelProjectId'
@@ -2441,6 +2465,10 @@ components:
       properties:
         state: { enum: [idle, queued, dispatching, developing, planning_check, checking, reviewing, passed, failed, interrupted] }
         commandId: { type: [string, 'null'] }
+        criteria:
+          type: [array, 'null']
+          items: { type: string }
+          description: For graph-selected delegation, empty until the entry agent supplies the acceptance criterion
         agentId: { type: [string, 'null'] }
         checkScript: { type: [string, 'null'] }
         checkSource: { enum: [owner, tester, null] }
@@ -2456,9 +2484,9 @@ components:
           type: [object, 'null']
           properties:
             dispatcherId: { type: string }
-            testerId: { type: string }
+            testerId: { type: [string, 'null'] }
             dispatcherSessionId: { type: string, format: uuid }
-            testerSessionId: { type: string, format: uuid }
+            testerSessionId: { type: [string, 'null'], format: uuid }
             developerFileRoots:
               type: array
               items: { type: string }

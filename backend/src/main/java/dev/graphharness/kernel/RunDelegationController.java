@@ -30,6 +30,12 @@ final class RunDelegationController {
         return delegation.start(projectId, runId, request);
     }
 
+    @PostMapping("/graph") @ResponseStatus(HttpStatus.ACCEPTED)
+    RunDelegation.Status startGraph(@PathVariable String projectId, @PathVariable String runId,
+                                    @RequestBody RunDelegation.GraphStart request) {
+        return delegation.startGraph(projectId, runId, request);
+    }
+
     @ExceptionHandler(KernelProblem.class) ResponseEntity<KernelController.Problem> problem(KernelProblem failure) {
         return KernelController.problem(failure);
     }

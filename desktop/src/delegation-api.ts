@@ -8,7 +8,10 @@ export type DelegationInput = {
   | { dispatcherId?: never; testerId?: never; checkScript: string }
 );
 
+export interface GraphDelegationInput { commandId: string; checkScript?: string; }
+
 export interface Delegation {
+  criteria?: string[] | null;
   state: 'idle' | 'queued' | 'dispatching' | 'developing' | 'planning_check' | 'checking' | 'reviewing' | 'passed' | 'failed' | 'interrupted';
   commandId: string | null;
   agentId: string | null;
@@ -24,7 +27,7 @@ export interface Delegation {
   reason: string | null;
   team?: {
     dispatcherId: string;
-    testerId: string;
+    testerId: string | null;
     dispatcherSessionId: string | null;
     testerSessionId: string | null;
     handoff: string | null;

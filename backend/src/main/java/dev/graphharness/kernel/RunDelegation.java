@@ -21,6 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Owner-requested development and verification of a single repository run. */
 @Component
 final class RunDelegation {
+    record GraphStart(String commandId, String checkScript) {}
     record Start(String commandId, String agentId, String checkScript, String dispatcherId, String testerId) {
         Start(String commandId, String agentId, String checkScript) { this(commandId, agentId, checkScript, null, null); }
         Start {
@@ -30,22 +31,26 @@ final class RunDelegation {
     }
     record Status(String state, String commandId, String agentId, String checkScript, String taskId, String sessionId,
                   int attempt, Long patchVersion, Long criteriaVersion, Integer exitCode, String output, String reason, DelegationTeam team,
-                  String checkSource) {
+                  String checkSource, List<String> criteria) {
         Status {
             // Previously persisted jobs always supplied their check explicitly.
             if (checkSource == null && checkScript != null) checkSource = "owner";
         }
         Status withTesterCheck(String script) {
             return new Status(state, commandId, agentId, script, taskId, sessionId, attempt, patchVersion,
-                1L, exitCode, output, reason, team, "tester");
+                1L, exitCode, output, reason, team, "tester", criteria);
         }
         Status phase(String next, int number, Long patch, Integer exit, String text, String detail) {
             return new Status(next, commandId, agentId, checkScript, taskId, sessionId, number, patch, criteriaVersion,
-                exit, text, detail, team, checkSource);
+                exit, text, detail, team, checkSource, criteria);
         }
         Status withTeam(DelegationTeam value) {
             return new Status(state, commandId, agentId, checkScript, taskId, sessionId, attempt, patchVersion,
-                criteriaVersion, exitCode, output, reason, value, checkSource);
+                criteriaVersion, exitCode, output, reason, value, checkSource, criteria);
+        }
+        String prompt(String message) {
+            return criteria == null || criteria.isEmpty() ? message
+                : "Expected result chosen by the entry agent: " + criteria.getFirst() + "\n" + message;
         }
         Status finish(String next, String detail) {
             return phase(next, attempt, patchVersion, exitCode, output, detail);
@@ -118,15 +123,24 @@ final class RunDelegation {
         return store.database().read(c -> {
             KernelStore.run(c, project, run);
             var prior = read(c, project, run);
-            return prior == null ? new Status("idle", null, null, null, null, null, 0, null, null, null, null, null, null, null) : prior;
+            return prior == null ? new Status("idle", null, null, null, null, null, 0, null, null, null, null, null, null, null, null) : prior;
         });
     }
 
+    Status startGraph(String project, String runId, GraphStart input) {
+        if (input == null) throw KernelProblem.invalid("Provide a command ID");
+        return start(project, runId, new Start(input.commandId(), null, input.checkScript()), true);
+    }
+
     Status start(String project, String runId, Start input) {
+        return start(project, runId, input, false);
+    }
+
+    private Status start(String project, String runId, Start input, boolean graphSelected) {
         initialize();
         if (input == null || input.commandId() == null || input.commandId().isBlank() || input.commandId().length() > 200
-                || input.agentId() == null || input.agentId().isBlank()
-                || input.checkScript() == null && !input.teamRequested()
+                || !graphSelected && (input.agentId() == null || input.agentId().isBlank()
+                    || input.checkScript() == null && !input.teamRequested())
                 || input.checkScript() != null && (input.checkScript().length() > 4000 || input.checkScript().contains("\0"))) {
             throw KernelProblem.invalid("Provide a command ID, developer and a Bash check of up to 4000 characters");
         }
@@ -134,38 +148,37 @@ final class RunDelegation {
             var run = KernelStore.run(c, project, runId);
             var prior = read(c, project, runId);
             if (prior != null) {
-                if (prior.commandId().equals(input.commandId()) && prior.agentId().equals(input.agentId())
+                if (prior.commandId().equals(input.commandId()) && graphSelected == (prior.criteria() != null)
                         && Objects.equals("tester".equals(prior.checkSource()) ? null : prior.checkScript(), input.checkScript())
-                        && (prior.team() == null ? !input.teamRequested() : prior.team().matches(input.dispatcherId(), input.testerId()))) return new Reservation(prior, false);
+                        && (graphSelected || Objects.equals(prior.agentId(), input.agentId())
+                            && (prior.team() == null ? !input.teamRequested() : prior.team().matches(input.dispatcherId(), input.testerId())))) {
+                    return new Reservation(prior, false);
+                }
                 throw KernelProblem.conflict("delegation_exists", "This run already has a delegation");
             }
             if (one(c, "SELECT 1 FROM run_delegations WHERE project_id=? AND command_id=?", r -> true,
                     project, input.commandId()) != null) throw KernelProblem.conflict("command_conflict", "Command ID already used");
-            if (run.gitBase() == null || !"repository".equals(KernelStore.project(c, project).kind()) || run.criteria().size() != 1
-                    || ComparisonStore.pinnedGraph(c, project, runId) != null
-                    || one(c, "SELECT 1 FROM acceptance_runs WHERE project_id=? AND run_id=?", r -> true, project, runId) != null
-                    || one(c, "SELECT 1 FROM board_tasks WHERE project_id=? AND run_id=?", r -> true, project, runId) != null) {
-                throw KernelProblem.conflict("fresh_run_required", "Choose a fresh repository run with one expected result");
-            }
+            requireFresh(c, project, run, graphSelected);
             var graph = KernelStore.graphForRun(c, project, runId);
-            DelegationTeam team = null;
-            if (input.teamRequested()) {
-                var entry = KernelStore.session(c, project, run.entrySessionId());
-                DelegationTeam.require(graph, entry.agentId(), input.dispatcherId(), input.agentId(), input.testerId());
-                team = new DelegationTeam(input.dispatcherId(), input.testerId(),
-                    stageSession(c, project, runId, input.dispatcherId()), stageSession(c, project, runId, input.testerId()),
-                    null, null, null, DelegationTeam.fileRoots(GraphPermissions.agent(graph, input.agentId())), List.of());
+            Status queued;
+            if (graphSelected) {
+                String entry = run.responsibleAgentId();
+                var team = new DelegationTeam(entry, null, stageSession(c, project, runId, entry), null,
+                    null, null, null, List.of(), List.of());
+                queued = new Status("queued", input.commandId(), null, input.checkScript(), null, null, 1, null,
+                    null, null, null, null, team, input.checkScript() == null ? "tester" : "owner", List.of());
             } else {
-                DelegationTeam.requireDeveloper(GraphPermissions.agent(graph, input.agentId()));
+                DelegationTeam team = null;
+                if (input.teamRequested()) {
+                    DelegationTeam.require(graph, run.responsibleAgentId(), input.dispatcherId(), input.agentId(), input.testerId());
+                    team = new DelegationTeam(input.dispatcherId(), input.testerId(),
+                        stageSession(c, project, runId, input.dispatcherId()), stageSession(c, project, runId, input.testerId()),
+                        null, null, null, DelegationTeam.fileRoots(GraphPermissions.agent(graph, input.agentId())), List.of());
+                } else {
+                    DelegationTeam.requireDeveloper(GraphPermissions.agent(graph, input.agentId()));
+                }
+                queued = assign(c, project, run, input, team, run.criteria().getFirst(), false);
             }
-            var expected = run.criteria().getFirst();
-            var task = KernelBoard.insertTask(c, project, runId, null, run.goal(), expected, input.agentId(), List.of());
-            var assigned = KernelBoard.claim(c, project, task.id(), input.agentId());
-            boolean testerCheck = input.checkScript() == null;
-            if (!testerCheck) AcceptanceStore.seedCriteria(c, project, runId,
-                List.of(new AcceptanceModels.Criterion(CRITERION, expected, input.checkScript())));
-            var queued = new Status("queued", input.commandId(), input.agentId(), input.checkScript(), task.id(),
-                assigned.sessionId(), 1, null, testerCheck ? null : 1L, null, null, null, team, testerCheck ? "tester" : "owner");
             execute(c, "INSERT INTO run_delegations VALUES(?,?,?,?,?)", project, runId, input.commandId(), WORKER,
                 JSON.writeValueAsString(queued));
             event(c, project, runId, queued, "queued");
@@ -181,6 +194,30 @@ final class RunDelegation {
         return reserved.status();
     }
 
+    private static void requireFresh(Connection c, String project, KernelModels.Run run, boolean graphSelected) throws SQLException {
+        BoardSessions.requireRunning(c, project, run.id());
+        if (run.gitBase() == null || !"repository".equals(KernelStore.project(c, project).kind())
+                || run.criteria().size() != (graphSelected ? 0 : 1)
+                || ComparisonStore.pinnedGraph(c, project, run.id()) != null
+                || one(c, "SELECT 1 FROM acceptance_runs WHERE project_id=? AND run_id=?", r -> true, project, run.id()) != null
+                || one(c, "SELECT 1 FROM board_tasks WHERE project_id=? AND run_id=?", r -> true, project, run.id()) != null) {
+            throw KernelProblem.conflict("fresh_run_required", graphSelected
+                ? "Choose a fresh repository run with just the owner's goal" : "Choose a fresh repository run with one expected result");
+        }
+    }
+
+    private static Status assign(Connection c, String project, KernelModels.Run run, Start input, DelegationTeam team,
+                                 String expected, boolean graphSelected) throws SQLException {
+        var task = KernelBoard.insertTask(c, project, run.id(), null, run.goal(), expected, input.agentId(), List.of());
+        var assigned = KernelBoard.claim(c, project, task.id(), input.agentId());
+        boolean testerCheck = input.checkScript() == null;
+        if (!testerCheck) AcceptanceStore.seedCriteria(c, project, run.id(),
+            List.of(new AcceptanceModels.Criterion(CRITERION, expected, input.checkScript())));
+        return new Status(graphSelected ? "dispatching" : "queued", input.commandId(), input.agentId(), input.checkScript(), task.id(),
+            assigned.sessionId(), 1, null, testerCheck ? null : 1L, null, null, null, team, testerCheck ? "tester" : "owner",
+            graphSelected ? List.of(expected) : null);
+    }
+
     private static String stageSession(Connection c, String project, String run, String agent) throws SQLException {
         var session = new KernelModels.Session(UUID.randomUUID().toString(), run, agent);
         KernelStore.insertSession(c, project, session);
@@ -193,6 +230,10 @@ final class RunDelegation {
         var entry = KernelStore.run(c, project, run).responsibleAgentId();
         var graph = KernelStore.graphForRun(c, project, run);
         var team = job.team();
+        if (job.criteria() != null && job.taskId() == null) {
+            GraphDelegationPlan.requireEntry(graph, entry);
+            return;
+        }
         DelegationTeam.require(graph, entry, team.dispatcherId(), job.agentId(), team.testerId());
         // Prior developer turns may contain file contents and, for full-repository grants, raw check output.
         if (!java.util.Set.copyOf(team.developerFileRoots()).equals(
@@ -238,6 +279,39 @@ final class RunDelegation {
             CRITERION, key(job, attempt, "report"));
     }
 
+    private Status selectTeam(String project, String runId, Status job) {
+        String entry = job.team().dispatcherId();
+        var offered = store.database().read(c -> GraphDelegationPlan.candidates(c, store, KernelStore.project(c, project),
+            KernelStore.graphForRun(c, project, runId), entry));
+        var decision = turns.executeDelegatedReadOnly(project, job.team().dispatcherSessionId(),
+            new SessionTurns.Input("delegation:" + job.team().dispatcherSessionId() + ":select", GraphDelegationPlan.prompt(offered)));
+        if (!"completed".equals(decision.state())) throw KernelProblem.conflict(decision.state(), "Dispatcher did not choose a team");
+        var plan = GraphDelegationPlan.parse(decision.text());
+        if (offered.stream().noneMatch(candidate -> candidate.matches(plan))) {
+            throw KernelProblem.conflict("team_selection_denied", "Dispatcher selected a pair outside its authorized choices");
+        }
+        return store.database().write(c -> {
+            requireActiveWorker(c, project, runId);
+            var run = KernelStore.run(c, project, runId);
+            requireFresh(c, project, run, true);
+            var graph = KernelStore.graphForRun(c, project, runId);
+            var eligible = GraphDelegationPlan.candidates(c, store, KernelStore.project(c, project), graph, entry);
+            if (eligible.stream().noneMatch(candidate -> candidate.matches(plan))) {
+                throw KernelProblem.conflict("team_selection_denied", "Selected team is no longer available");
+            }
+            var team = new DelegationTeam(entry, plan.testerId(), job.team().dispatcherSessionId(),
+                stageSession(c, project, runId, plan.testerId()), plan.handoff(), null, null,
+                DelegationTeam.fileRoots(GraphPermissions.agent(graph, plan.developerId())), List.of());
+            var assigned = assign(c, project, run, new Start(job.commandId(), plan.developerId(), job.checkScript()),
+                team, plan.expectedResult(), true);
+            persist(c, project, runId, assigned);
+            KernelStore.appendEvent(c, project, "delegation.team_selected", java.util.Map.of(
+                "runId", runId, "taskId", assigned.taskId(), "sessionId", team.dispatcherSessionId(),
+                "agentId", entry, "developerId", plan.developerId(), "testerId", plan.testerId(), "criteria", assigned.criteria()));
+            return assigned;
+        });
+    }
+
     private void work(String project, String runId, Status queued) {
         try {
             var run = store.getRun(project, runId);
@@ -252,20 +326,24 @@ final class RunDelegation {
                 + "Read applicable instructions, make the smallest working change, and finish. The service runs the acceptance check.";
             if (current.team() != null) {
                 current = progress(project, runId, current.finish("dispatching", null));
-                var dispatch = turns.executeDelegatedReadOnly(project, current.team().dispatcherSessionId(),
-                    new SessionTurns.Input(key(current, "dispatch"),
-                        "Act as dispatcher. Give the developer concise, actionable instructions for implementing the owner's goal "
-                        + "and meeting the acceptance criteria. Return only your handoff in the owner's language."));
-                if (!"completed".equals(dispatch.state())) {
-                    fail(project, runId, dispatch.state());
-                    return;
+                if (current.criteria() != null) {
+                    current = selectTeam(project, runId, current);
+                } else {
+                    var dispatch = turns.executeDelegatedReadOnly(project, current.team().dispatcherSessionId(),
+                        new SessionTurns.Input(key(current, "dispatch"),
+                            "Act as dispatcher. Give the developer concise, actionable instructions for implementing the owner's goal "
+                            + "and meeting the acceptance criteria. Return only your handoff in the owner's language."));
+                    if (!"completed".equals(dispatch.state())) {
+                        fail(project, runId, dispatch.state());
+                        return;
+                    }
+                    if (dispatch.text() == null || dispatch.text().isBlank() || dispatch.text().length() > 28000) {
+                        fail(project, runId, "invalid_handoff");
+                        return;
+                    }
+                    current = current.withTeam(current.team().withHandoff(dispatch.text()));
                 }
-                if (dispatch.text() == null || dispatch.text().isBlank() || dispatch.text().length() > 28000) {
-                    fail(project, runId, "invalid_handoff");
-                    return;
-                }
-                current = current.withTeam(current.team().withHandoff(dispatch.text()));
-                prompt += "\nDispatcher's handoff:\n" + dispatch.text();
+                prompt += "\nDispatcher's handoff:\n" + current.team().handoff();
             }
             for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
                 var developing = current.phase("developing", attempt, current.patchVersion(), current.exitCode(), current.output(), null);
@@ -288,7 +366,7 @@ final class RunDelegation {
                 SessionTurns.DelegatedOutcome turn;
                 try (var edits = revision) {
                     turn = turns.executeDelegated(project, current.sessionId(),
-                        new SessionTurns.Input(key(current, "turn"), prompt), authorizeHandoff, edits);
+                        new SessionTurns.Input(key(current, "turn"), current.prompt(prompt)), authorizeHandoff, edits);
                 }
                 if (!"completed".equals(turn.outcome().state())) {
                     fail(project, runId, turn.outcome().state());
@@ -400,7 +478,7 @@ final class RunDelegation {
                     + "\nTester's feedback:\n" + current.team().review()
                     + "\nCheck script:\n" + current.checkScript() + "\nExit code " + current.exitCode()
                     + "\nRecorded output:\n" + current.output();
-                if (prompt.length() > 32000) {
+                if (current.prompt(prompt).length() > 32000) {
                     throw KernelProblem.conflict("review_input_too_large", "Feedback and check evidence exceed the context limit");
                 }
             }
@@ -421,7 +499,8 @@ final class RunDelegation {
                              RunWorkspace.Checkout checkout, byte[] bytes) throws IOException, InterruptedException {
         String prompt;
         try (var material = checkout.verificationCopy(bytes)) {
-            prompt = TesterCheckPlan.prompt(patch, material.copy());
+            prompt = job.prompt(TesterCheckPlan.prompt(patch, material.copy()));
+            if (prompt.length() > 32000) throw KernelProblem.conflict("check_plan_input_too_large", "Patch exceeds tester planning context");
         }
         var result = turns.executeReview(project, job.team().testerSessionId(), new SessionTurns.Input(key(job, "plan-check"), prompt));
         if (!"completed".equals(result.state())) throw KernelProblem.conflict(result.state(), "Tester did not choose a check");
@@ -429,7 +508,7 @@ final class RunDelegation {
         if (!Arrays.equals(bytes, checkout.capturePatch())) throw KernelProblem.conflict("workspace_changed", "Workspace changed during planning");
         return store.database().write(c -> {
             AcceptanceStore.requireCheckCandidate(c, project, run, patch.version(), null);
-            var expected = KernelStore.run(c, project, run).criteria().getFirst();
+            var expected = KernelBoard.task(c, project, job.taskId()).expectedResult();
             AcceptanceStore.seedCriteria(c, project, run, List.of(new AcceptanceModels.Criterion(CRITERION, expected, script)));
             return progress(c, project, run, job.withTesterCheck(script).finish("checking", null));
         });
@@ -445,6 +524,7 @@ final class RunDelegation {
             + "Patch version " + patch.version() + ", criteria version " + job.criteriaVersion()
             + ", hash " + patch.contentHash() + "\nAcceptance check (" + job.checkSource() + "):\n" + job.checkScript()
             + "\nExit code " + job.exitCode() + "\nRecorded output:\n" + job.output() + "\nGit diff:\n" + patch.diff();
+        prompt = job.prompt(prompt);
         if (prompt.length() > 32000) {
             throw KernelProblem.conflict("review_input_too_large", "Review exceeds the context limit");
         }
@@ -498,7 +578,7 @@ final class RunDelegation {
     static void requireWriter(Connection c, String project, String run, String fileSession) throws SQLException {
         if (run == null || !KernelRouting.hasTable(c, "run_delegations")) return;
         String owner = one(c, """
-            SELECT json_extract(content,'$.sessionId') FROM run_delegations
+            SELECT COALESCE(json_extract(content,'$.sessionId'),'') FROM run_delegations
             WHERE project_id=? AND run_id=? AND json_extract(content,'$.state') IN ('queued','dispatching','developing','planning_check','checking','reviewing')
             """, r -> r.getString(1), project, run);
         if (owner != null && !owner.equals(fileSession)) {
@@ -545,9 +625,11 @@ final class RunDelegation {
         requireActiveWorker(c, project, run);
         BoardSessions.requireRunning(c, project, run);
         validateTeam(c, project, run, status);
-        var task = KernelBoard.task(c, project, status.taskId());
-        if (!"accepted".equals(task.status()) || !Objects.equals(task.sessionId(), status.sessionId())) {
-            throw KernelProblem.conflict("task_unavailable", "Task assignment changed");
+        if (status.taskId() != null) {
+            var task = KernelBoard.task(c, project, status.taskId());
+            if (!"accepted".equals(task.status()) || !Objects.equals(task.sessionId(), status.sessionId())) {
+                throw KernelProblem.conflict("task_unavailable", "Task assignment changed");
+            }
         }
         save(c, project, run, status);
         return status;
@@ -561,10 +643,12 @@ final class RunDelegation {
         }
         if (status.team() != null) {
             BoardSessions.close(c, project, status.team().dispatcherSessionId());
-            BoardSessions.close(c, project, status.team().testerSessionId());
+            if (status.team().testerSessionId() != null) BoardSessions.close(c, project, status.team().testerSessionId());
         }
-        KernelBoard.finishDelegation(c, project, status.taskId(), status.sessionId(), passed,
-            passed ? "Acceptance check passed for patch v" + status.patchVersion() : status.reason());
+        if (status.taskId() != null) {
+            KernelBoard.finishDelegation(c, project, status.taskId(), status.sessionId(), passed,
+                passed ? "Acceptance check passed for patch v" + status.patchVersion() : status.reason());
+        }
         save(c, project, run, status);
     }
 

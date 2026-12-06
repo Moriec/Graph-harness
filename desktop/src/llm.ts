@@ -2,7 +2,7 @@ import type {
   AgentConfiguration, AgentTemplate, AgentTemplateAdd, AgentTemplateEdit, AgentTemplatePreview, AgentTemplateSelection,
 } from './agent-template-api';
 import type { McpServer, McpTool } from './project-mcp-api';
-import type { Delegation, DelegationInput } from './delegation-api';
+import type { Delegation, DelegationInput, GraphDelegationInput } from './delegation-api';
 import type { DocumentCatalog, DocumentEdit, DocumentVersion } from './project-document-api';
 import type { WorkDecisions } from './project-owner-api';
 import type { SessionWork } from './graph-activity';
@@ -156,6 +156,7 @@ export interface Harness {
   getKernelMessages(targetId: number, id: string, sessionId: string): Promise<KernelMessage[]>;
   startKernelRun(targetId: number, id: string, commandId: string, goal: string, criteria?: string[]): Promise<KernelRun>;
   startDelegation(targetId: number, id: string, runId: string, input: DelegationInput): Promise<Delegation>;
+  startGraphDelegation(targetId: number, id: string, runId: string, input: GraphDelegationInput): Promise<Delegation>;
   getDelegation(targetId: number, id: string, runId: string): Promise<Delegation>;
   getKernelAcceptance(targetId: number, id: string, runId: string): Promise<RunAcceptance>;
   applyKernelPatch(targetId: number, id: string, runId: string, body: ApplyPatch): Promise<{ state: string; message?: string }>;
