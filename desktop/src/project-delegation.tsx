@@ -7,7 +7,7 @@ import type { ProjectResource, RunAcceptance } from './project-api';
 const stateLabel: Record<Delegation['state'], string> = {
   idle: '', queued: 'В очереди', developing: 'Агент работает над изменениями',
   dispatching: 'Диспетчер готовит задание', reviewing: 'Тестировщик проверяет результат',
-  checking: 'Выполняется проверка', passed: 'Проверка пройдена',
+  planning_check: 'Тестировщик выбирает команду проверки', checking: 'Выполняется проверка', passed: 'Проверка пройдена',
   failed: 'Поручение не выполнено', interrupted: 'Работа прервана',
 };
 
@@ -18,6 +18,9 @@ const reasonLabel: Record<string, string> = {
   check_failed: 'Команда проверки завершилась с ошибкой.',
   check_timeout: 'Истекло время выполнения команды проверки.',
   check_unavailable: 'Не удалось запустить проверку в контейнере.',
+  invalid_check_plan: 'Тестировщик не вернул допустимую команду проверки.',
+  check_denied: 'Правила проекта запрещают выбранную команду проверки.',
+  check_plan_input_too_large: 'Материалы для выбора команды проверки превышают допустимый объём.',
   output_limit: 'Модель исчерпала лимит токенов ответа, прежде чем завершила ход.',
   tool_error: 'Один из инструментов агента завершился ошибкой, поэтому поручение остановилось.',
   no_file_edit: 'Агент завершил ход без изменения файлов.',
@@ -123,7 +126,10 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
         <summary>Изменения · патч {patch.version}</summary>
         <pre className="patch-diff">{patch.diff}</pre>
       </details>}
-      {data.checkScript && <><h4>Команда проверки</h4><pre className="patch-diff">{data.checkScript}</pre></>}
+      {data.checkScript && <><h4>Команда проверки
+        {data.checkSource === 'owner' && ' · владелец'}
+        {data.checkSource === 'tester' && team && ` · тестировщик ${agentName(team.testerId)}`}
+      </h4><pre className="patch-diff">{data.checkScript}</pre></>}
       {data.exitCode != null && !currentReview?.report && <p>Код выхода проверки: <strong>{data.exitCode}</strong></p>}
       {data.output && !currentReview?.report && <><h4>Вывод проверки</h4><pre className="patch-diff">{data.output}</pre></>}
       {team && reviews?.length ? <section aria-label="История ревью">

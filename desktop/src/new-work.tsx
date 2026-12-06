@@ -53,7 +53,8 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
     try {
       if (delegated) {
         const script = checkScript.trim();
-        if (!developer || !configured || !script) throw Error('Настройте участников и укажите команду проверки.');
+        if (!developer || !configured) throw Error('Настройте участников поручения.');
+        if (mode === 'single' && !script) throw Error('Укажите команду проверки.');
         const tokenLimit = tokens ? Number(tokens) : null;
         if (tokenLimit !== null && (!/^\d+$/.test(tokens) || !Number.isSafeInteger(tokenLimit) || tokenLimit < 1))
           throw Error('Введите положительное целое число токенов.');
@@ -61,15 +62,17 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
           setNeedsProjectBudget(true);
           return;
         }
-        const participants = mode === 'team' ? { dispatcherId: team.dispatcher!.id, testerId: team.tester!.id } : {};
-        const key = JSON.stringify([goal, result, developer.id, participants, script, tokenLimit]);
+        const options = mode === 'team'
+          ? { dispatcherId: team.dispatcher!.id, testerId: team.tester!.id, ...(script && { checkScript: script }) }
+          : { checkScript: script };
+        const key = JSON.stringify([goal, result, developer.id, options, tokenLimit]);
         if (delegation.current?.key !== key)
           delegation.current = { key, createId: crypto.randomUUID(), startId: crypto.randomUUID() };
         const { createId, startId } = delegation.current;
         const run = await api.startRun(createId, goal, [result]);
         if (!await api.readBudget(run.id))
           await api.saveBudget(run.id, { expectedVersion: 0, tokenLimit, moneyLimit: null });
-        const started = await api.startDelegation(run.id, { commandId: startId, agentId: developer.id, checkScript: script, ...participants });
+        const started = await api.startDelegation(run.id, { commandId: startId, agentId: developer.id, ...options });
         onStarted(run, started.sessionId);
         return;
       }
@@ -99,6 +102,11 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
       setPending(false);
     }
   }
+  const commandField = <label>Команда проверки (Bash)
+    <textarea name="checkScript" required={mode === 'single'} maxLength={4000} value={checkScript}
+      onChange={event => setCheckScript(event.target.value)} />
+  </label>;
+
   return (
     <section className="work-section new-work">
       <h2 tabIndex={-1}>Новое поручение</h2>
@@ -164,13 +172,14 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
               </>}
               {mode === 'single' && !configured && <p className="notice">Выберите подключение и модель в настройках агента,
                 разрешите чтение и изменение файлов. <button type="button" onClick={onGraph}>Открыть граф</button></p>}
-              <label>Команда проверки (Bash)
-                <textarea name="checkScript" required maxLength={4000} value={checkScript}
-                  onChange={event => setCheckScript(event.target.value)} />
-              </label>
-              <p className="field-note">Команда выполняется в контейнере без сети. Рабочая копия доступна для чтения,
-                временные файлы можно писать в /tmp. При ненулевом коде выхода у разработчика есть одна попытка доработки.
-                {mode === 'team' && ' После проверки тестировщик получает патч и результат команды.'}</p>
+              {mode === 'team' ? <>
+                <p className="field-note">{checkScript.trim() ? 'В изолированной копии будет выполнена ваша команда проверки.'
+                  : 'Тестировщик подберёт команду и запустит проверку в изолированной копии проекта.'}</p>
+                <details><summary>Дополнительно</summary>{commandField}</details>
+              </> : <>{commandField}
+                <p className="field-note">Команда выполняется в контейнере без сети. Рабочая копия доступна для чтения,
+                  временные файлы можно писать в /tmp. При ненулевом коде выхода у разработчика есть одна попытка доработки.</p>
+              </>}
               <label>Лимит токенов запуска
                 <input name="runTokens" inputMode="numeric" pattern="[0-9]+" value={tokens} onChange={event => setTokens(event.target.value)} />
               </label>

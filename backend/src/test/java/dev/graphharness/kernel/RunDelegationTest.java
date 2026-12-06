@@ -233,7 +233,7 @@ class RunDelegationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"dispatching", "reviewing"})
+    @ValueSource(strings = {"dispatching", "planning_check", "reviewing"})
     void restartCannotResurrectAnInterruptedTeamJob(String phase) {
         saveTeamGraph(true, false);
         newTeamRun();
@@ -326,6 +326,7 @@ class RunDelegationTest {
                 scenario.equals("oversize") ? "x".repeat(33000) : "checked " + Files.readString(checkout.copy().resolve("answer")), false), work::add);
         var input = teamStart();
         var queued = service.start(project, run, input);
+        assertEquals("owner", json.valueToTree(queued).path("checkSource").asString());
         var team = json.valueToTree(queued).path("team");
         assertEquals(queued, service.start(project, run, input));
         assertEquals("delegation_exists", assertThrows(KernelProblem.class, () -> service.start(project, run,
@@ -551,6 +552,170 @@ class RunDelegationTest {
                 revision.requireCurrent(checkout.capturePatch());
             }
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"accepted", "revise", "nonzero", "invalid", "timeout", "stale_criteria", "dirty", "revoked",
+        "explicit_deny"})
+    void testerChoosesOneCheckForTheImmutableCandidate(String scenario) throws Exception {
+        saveTeamGraph(true, false);
+        saveFeedbackGraph(true, false);
+        newTeamRun();
+        var copy = workspaces.prepare(store.snapshot(project).project(), store.getRun(project, run)).copy();
+        Files.writeString(copy.resolve("private-marker"), "never in verifier context");
+        var planCalls = new AtomicInteger();
+        var reviewCalls = new AtomicInteger();
+        var edits = new AtomicInteger();
+        var scripts = new ArrayList<String>();
+        String script = "[[ $(cat answer) == fixed* ]]";
+        var edit = new AgentCapability() {
+            public List<Tool> tools(Context context) {
+                return List.of(new Tool("file_edit", "Edit answer", Map.of("type", "object")));
+            }
+            public String execute(Context context, Call call) {
+                edits.incrementAndGet();
+                try { Files.writeString(copy.resolve("answer"), (String)call.arguments().get("after")); }
+                catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                return "edited";
+            }
+        };
+        Gateway gateway = req -> {
+            String id = req.scope().agentId();
+            var last = req.messages().getLast();
+            Message reply;
+            if (id.equals("dispatcher")) reply = Message.assistant("Fix the answer", List.of(), null);
+            else if (id.equals("developer")) reply = "tool".equals(last.role()) ? Message.assistant("Saved", List.of(), null)
+                : Message.assistant("", List.of(new Call("edit" + edits.get(), "file_edit", Map.of("path", "answer",
+                    "before", edits.get() == 0 ? "pending\n" : "fixed1\n", "after", "fixed" + (edits.get() + 1) + "\n"))), null);
+            else if (planCalls.get() == 0) {
+                planCalls.incrementAndGet();
+                assertEquals("tester", id);
+                assertTrue(req.tools().isEmpty());
+                assertTrue(last.text().contains("+fixed1"));
+                assertTrue(last.text().contains(".gitignore"));
+                assertFalse(last.text().contains("private-marker"));
+                assertTrue(req.messages().stream().anyMatch(m -> m.text() != null && m.text().contains("answer is correct")));
+                if (scenario.equals("dirty")) writeForeignEdit(copy);
+                if (scenario.equals("revoked")) saveTeamGraph(true, true);
+                if (scenario.equals("stale_criteria")) {
+                    var existing = acceptance.snapshot(project, run).criteria();
+                    long version = existing.isEmpty() ? 0L : existing.getLast().version();
+                    acceptance.setCriteria(project, run, new AcceptanceModels.SetCriteria("replace", version,
+                        List.of(new AcceptanceModels.Criterion("other", "different", "manual"))));
+                }
+                if (scenario.equals("explicit_deny")) {
+                    var gate = new CommandGate(store, (scope, op, check) -> { throw new AssertionError(); }, (ctx, policy, op) -> null);
+                    gate.setPolicy(project, new CommandGate.Policy(0, List.of(),
+                        List.of(new CommandGate.Operation("BASH", ".", script)), List.of(), "owner", null, false, false));
+                }
+                String response = scenario.equals("invalid") ? "{\"verdict\":\"PASS\"}"
+                    : json.writeValueAsString(Map.of("checkScript", script));
+                reply = Message.assistant(response, List.of(), null);
+            } else {
+                int review = reviewCalls.incrementAndGet();
+                assertTrue(last.text().contains(script));
+                assertTrue(last.text().contains("observed fixed" + edits.get()));
+                String vote = scenario.equals("revise") && review == 1 ? "REVISE" : "PASS";
+                reply = Message.assistant(json.writeValueAsString(Map.of("verdict", vote, "review", "Reviewed answer")), List.of(), null);
+            }
+            return new Reply(req.requestId(), reply, Telemetry.unknown());
+        };
+        var service = new RunDelegation(store, board, acceptance, new SessionTurns(store, gateway, List.of(edit)), workspaces,
+            (verification, selected) -> {
+                assertFalse(Files.exists(verification.copy().resolve("private-marker")));
+                scripts.add(selected);
+                return new ContainerRunner.Result(scenario.equals("nonzero") ? 4 : 0, scenario.equals("timeout"),
+                    "observed " + Files.readString(verification.copy().resolve("answer")), false);
+            }, Runnable::run);
+        var input = new RunDelegation.Start("auto", "developer", null, "dispatcher", "tester");
+        var queued = service.start(project, run, input);
+        var result = service.status(project, run);
+        assertEquals("tester", json.valueToTree(queued).path("checkSource").asString());
+        assertNull(queued.checkScript());
+        assertEquals(result, service.start(project, run, new RunDelegation.Start("auto", "developer", "  ", "dispatcher", "tester")));
+        assertEquals("delegation_exists", assertThrows(KernelProblem.class, () -> service.start(project, run,
+            new RunDelegation.Start("auto", "developer", script, "dispatcher", "tester"))).code);
+        assertEquals(1, planCalls.get());
+        boolean ran = List.of("accepted", "revise", "nonzero", "timeout").contains(scenario);
+        int checks = !ran ? 0 : List.of("revise", "nonzero").contains(scenario) ? 2 : 1;
+        assertEquals(java.util.Collections.nCopies(checks, script), scripts, result.toString());
+        assertEquals(scenario.equals("revise") ? 2 : List.of("accepted", "nonzero").contains(scenario) ? 1 : 0, reviewCalls.get());
+        assertEquals(List.of("accepted", "revise").contains(scenario) ? "passed" : "failed", result.state(), result.toString());
+        assertEquals(switch (scenario) {
+            case "invalid" -> "invalid_check_plan";
+            case "nonzero" -> "check_failed";
+            case "timeout" -> "check_timeout";
+            case "stale_criteria" -> "acceptance_version_conflict";
+            case "dirty" -> "workspace_changed";
+            case "revoked" -> "tester_unavailable";
+            case "explicit_deny" -> "check_denied";
+            default -> null;
+        }, result.reason());
+        var evidence = acceptance.snapshot(project, run);
+        assertEquals(checks, evidence.reports().size());
+        if (ran || scenario.equals("explicit_deny")) {
+            assertEquals(script, result.checkScript());
+            assertEquals(script, evidence.criteria().getLast().items().getFirst().method());
+        }
+        if (ran) {
+            assertEquals(scenario.equals("timeout") ? "unavailable" : scenario.equals("nonzero") ? "failed" : "passed",
+                evidence.reports().getLast().status());
+        }
+        assertNull(evidence.application());
+        assertEquals("pending\n", Files.readString(repo.resolve("answer")));
+    }
+
+    @Test void onlyTeamCanOmitCheckAndRestrictedTesterCannotChooseIt() {
+        var service = new RunDelegation(store, board, acceptance, turns(req -> { throw new AssertionError(); }),
+            workspaces, (checkout, script) -> { throw new AssertionError(); }, ignored -> {});
+        assertEquals("invalid_request", assertThrows(KernelProblem.class, () ->
+            service.start(project, run, new RunDelegation.Start("auto", "developer", ""))).code);
+        saveTeamGraph(true, true);
+        newTeamRun();
+        assertEquals("tester_unavailable", assertThrows(KernelProblem.class, () ->
+            service.start(project, run, new RunDelegation.Start("auto", "developer", null, "dispatcher", "tester"))).code);
+        assertEquals("idle", service.status(project, run).state());
+    }
+
+    @Test void oldPersistedManualJobKeepsItsOwnerCheckOnReadAndReplay() {
+        saveTeamGraph(true, false);
+        newTeamRun();
+        var service = new RunDelegation(store, board, acceptance, turns(req -> { throw new AssertionError(); }),
+            workspaces, (checkout, script) -> { throw new AssertionError(); }, ignored -> {});
+        var input = teamStart();
+        var queued = service.start(project, run, input);
+        store.database().write(c -> {
+            KernelDatabase.execute(c, "UPDATE run_delegations SET content=json_remove(content,'$.checkSource') WHERE run_id=?", run);
+            return null;
+        });
+        var old = service.status(project, run);
+        assertEquals(queued, old);
+        assertEquals("owner", old.checkSource());
+        assertEquals(old, service.start(project, run, input));
+        assertEquals("delegation_exists", assertThrows(KernelProblem.class, () -> service.start(project, run,
+            new RunDelegation.Start(input.commandId(), input.agentId(), null, input.dispatcherId(), input.testerId()))).code);
+    }
+
+    @Test void planningReservationKeepsProjectBusyBetweenTesterTurns() {
+        saveTeamGraph(true, false);
+        newTeamRun();
+        var service = new RunDelegation(store, board, acceptance, turns(req -> { throw new AssertionError(); }),
+            workspaces, (checkout, script) -> { throw new AssertionError(); }, ignored -> {});
+        var job = service.start(project, run, new RunDelegation.Start("auto", "developer", null, "dispatcher", "tester"));
+        store.database().write(c -> {
+            KernelDatabase.execute(c, "UPDATE run_delegations SET content=json_set(content,'$.state','planning_check') WHERE run_id=?", run);
+            assertTrue(ProjectActivity.busy(c, project));
+            assertEquals("session_reserved", assertThrows(KernelProblem.class, () ->
+                RunDelegation.requireInteractiveSession(c, project, job.team().testerSessionId(), run)).code);
+            return null;
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"checkScript\":\"   \"}", "{\"checkScript\":\"one\",\"checkScript\":\"two\"}",
+        "{\"checkScript\":\"ok\"} {}", "{\"checkScript\":1}", "{\"checkScript\":\"ok\",\"verdict\":\"PASS\"}"})
+    void rejectsMalformedProposalsBeforeAnyCommandRuns(String proposal) {
+        assertEquals("invalid_check_plan", assertThrows(KernelProblem.class, () -> TesterCheckPlan.parse(proposal)).code);
     }
 
     private static void writeForeignEdit(Path copy) {

@@ -168,6 +168,12 @@ final class CommandGate {
         return config == null ? DEFAULT : config;
     }
 
+    static void requireTesterCheckAllowed(Connection c, String project, String script) throws SQLException {
+        if (KernelRouting.hasTable(c, "command_policy") && policy(c, project).deny().contains(new Operation("BASH", ".", script))) {
+            throw KernelProblem.conflict("check_denied", "Project policy denies the selected Bash command");
+        }
+    }
+
     Policy setPolicy(String project, Policy rules) {
         init();
         return store.database()

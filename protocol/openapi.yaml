@@ -799,13 +799,13 @@ paths:
           application/json:
             schema:
               type: object
-              required: [commandId, agentId, checkScript, dispatcherId, testerId]
+              required: [commandId, agentId, dispatcherId, testerId]
               properties:
                 commandId: { $ref: '#/components/schemas/KernelCommandId' }
                 agentId: { type: string, minLength: 1, description: Agent responsible for editing the working copy }
                 dispatcherId: { type: string, minLength: 1, description: Entry agent that hands the assignment to the developer }
                 testerId: { type: string, minLength: 1, description: Agent that reviews the checked patch and the container output }
-                checkScript: { type: string, minLength: 1, maxLength: 4000 }
+                checkScript: { type: [string, 'null'], maxLength: 4000, description: Optional owner override. When omitted or blank the tester selects a check for the published patch. }
       responses:
         '202':
           description: Queued delegation or persisted result when replaying the same command
@@ -2439,10 +2439,11 @@ components:
       type: object
       required: [state, attempt]
       properties:
-        state: { enum: [idle, queued, dispatching, developing, checking, reviewing, passed, failed, interrupted] }
+        state: { enum: [idle, queued, dispatching, developing, planning_check, checking, reviewing, passed, failed, interrupted] }
         commandId: { type: [string, 'null'] }
         agentId: { type: [string, 'null'] }
         checkScript: { type: [string, 'null'] }
+        checkSource: { enum: [owner, tester, null] }
         sessionId: { type: [string, 'null'] }
         taskId: { type: [string, 'null'] }
         attempt: { type: integer, minimum: 0, maximum: 2 }
