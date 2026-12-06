@@ -599,6 +599,11 @@ input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; a
 .sidebar-projects { min-height: 0; overflow: auto; }
 .sidebar-projects .project-list { display: grid; margin: 0 0 10px; }
 .sidebar-projects .project-list button { width: 100%; text-align: left; }
+.project-list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; align-items: start; min-width: 0; }
+.project-list .project-actions-toggle { width: 30px; padding-inline: 3px; text-align: center; }
+.project-list .project-remove-action { grid-column: 1 / -1; width: 100%; background: var(--raised); text-align: left; }
+.remove-project-dialog p { overflow-wrap: anywhere; }
+.remove-project-dialog .field-note { margin-bottom: 8px; }
 .shell-settings { margin-top: auto; }
 .shell-settings summary, .workspace-tools summary, .session-runs summary { color: var(--muted); cursor: pointer; padding: 5px 3px; }
 .shell-settings + .service-status { margin-top: 0; }
@@ -633,9 +638,9 @@ input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; a
 .chat-menu summary::-webkit-details-marker { display: none; }
 .inline-memory { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
 .inline-memory h4 { margin: 0; }
-.delete-conversation { width: min(460px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; border: 1px solid var(--line-strong); border-radius: 9px; color: var(--text); background: var(--panel); padding: 18px; }
-.delete-conversation[open] { display: grid; gap: 12px; }
-.delete-conversation::backdrop { background: rgb(0 0 0 / 55%); }
+.remove-project-dialog, .delete-conversation { width: min(460px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; border: 1px solid var(--line-strong); border-radius: 9px; color: var(--text); background: var(--panel); padding: 18px; }
+.remove-project-dialog[open], .delete-conversation[open] { display: grid; gap: 12px; }
+.remove-project-dialog::backdrop, .delete-conversation::backdrop { background: rgb(0 0 0 / 55%); }
 .delete-conversation fieldset { display: grid; gap: 8px; min-width: 0; border: 1px solid var(--line); }
 .delete-conversation label { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
 

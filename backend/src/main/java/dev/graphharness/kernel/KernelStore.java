@@ -63,23 +63,46 @@ public final class KernelStore {
     }
 
     public List<Project> listProjects() {
-        return database().read(connection -> list(connection, "SELECT content FROM projects ORDER BY rowid",
+        return database().read(connection -> list(connection, """
+            SELECT content FROM active_projects ORDER BY registration_order
+            """,
             row -> read(row, Project.class)));
     }
 
     public Project openProject(String directory) {
+        return openProject(directory, true);
+    }
+
+    Project openProject(String directory, boolean restoreDetached) {
         requireText(directory, "Directory is required");
         String canonical = KernelGit.repository(directory);
         return database().write(connection -> {
             var existing = one(connection, "SELECT content FROM projects WHERE directory = ?",
                 row -> read(row, Project.class), canonical);
             if (existing != null) {
+                if (restoreDetached) execute(connection, "DELETE FROM detached_projects WHERE project_id=?", existing.id());
+                else project(connection, existing.id());
                 return existing;
             }
             var project = new Project(id(), "repository", canonical, null);
             insertProject(connection, project, new Graph(0, null, List.of(), List.of()));
             return project;
         });
+    }
+
+    void removeProject(String projectId) {
+        synchronized (ProjectDocuments.writeLock(projectId)) {
+            database().write(c -> {
+                String kind = one(c, "SELECT kind FROM projects WHERE id=?", row -> row.getString(1), projectId);
+                if (kind == null) throw KernelProblem.missing("Project");
+                if (PERSONAL.equals(kind)) throw KernelProblem.conflict("personal_project", "Личное пространство нельзя убрать.");
+                if (ProjectActivity.busy(c, projectId)) {
+                    throw KernelProblem.conflict("project_busy", "Дождитесь завершения активной операции в проекте.");
+                }
+                execute(c, "INSERT OR IGNORE INTO detached_projects(project_id) VALUES (?)", projectId);
+                return null;
+            });
+        }
     }
 
     public Project openPersonal() {
@@ -561,7 +584,7 @@ public final class KernelStore {
     }
 
     static Project project(Connection connection, String id) throws SQLException {
-        var project = one(connection, "SELECT content FROM projects WHERE id = ?", row -> read(row, Project.class), id);
+        var project = one(connection, "SELECT content FROM active_projects WHERE id = ?", row -> read(row, Project.class), id);
         if (project == null) {
             throw KernelProblem.missing("Project");
         }
@@ -576,8 +599,12 @@ public final class KernelStore {
     }
 
     static Graph graph(Connection connection, String projectId) throws SQLException {
-        return one(connection, "SELECT content FROM graphs WHERE project_id = ? ORDER BY revision DESC LIMIT 1",
-            row -> read(row, Graph.class), projectId);
+        var graph = one(connection, """
+            SELECT g.content FROM graphs g JOIN active_projects p ON p.id=g.project_id
+            WHERE g.project_id=? ORDER BY g.revision DESC LIMIT 1
+            """, row -> read(row, Graph.class), projectId);
+        if (graph == null) throw KernelProblem.missing("Project");
+        return graph;
     }
 
     public Graph runGraph(String projectId, String runId) {
@@ -651,8 +678,10 @@ public final class KernelStore {
     }
 
     static Run run(Connection connection, String projectId, String runId) throws SQLException {
-        var result = one(connection, "SELECT content FROM runs WHERE project_id = ? AND id = ?",
-            row -> read(row, Run.class), projectId, runId);
+        var result = one(connection, """
+            SELECT s.content FROM runs s JOIN active_projects p ON p.id=s.project_id
+            WHERE s.project_id=? AND s.id=?
+            """, row -> read(row, Run.class), projectId, runId);
         if (result == null) {
             throw KernelProblem.missing("Run");
         }
@@ -660,8 +689,10 @@ public final class KernelStore {
     }
 
     static Session session(Connection connection, String projectId, String sessionId) throws SQLException {
-        var result = one(connection, "SELECT content FROM sessions WHERE project_id = ? AND id = ?",
-            row -> read(row, Session.class), projectId, sessionId);
+        var result = one(connection, """
+            SELECT s.content FROM sessions s JOIN active_projects p ON p.id=s.project_id
+            WHERE s.project_id=? AND s.id=?
+            """, row -> read(row, Session.class), projectId, sessionId);
         if (result == null) {
             throw KernelProblem.missing("Session");
         }

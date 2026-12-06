@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -47,6 +48,12 @@ final class KernelController {
         return store.listProjects();
     }
 
+    @DeleteMapping("/projects/{projectId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void removeProject(@PathVariable String projectId) {
+        store.removeProject(projectId);
+    }
+
     @PostMapping("/projects")
     Project openProject(@RequestBody OpenProject request) {
         return store.openProject(request.directory());
@@ -80,7 +87,9 @@ final class KernelController {
 
     @PutMapping("/projects/{projectId}/document")
     ProjectDocuments.Document saveDocument(@PathVariable String projectId, @RequestBody ProjectDocuments.Edit edit) {
-        return documents(projectId).save(edit);
+        synchronized (ProjectDocuments.writeLock(projectId)) {
+            return documents(projectId).save(edit);
+        }
     }
 
     @GetMapping("/projects/{projectId}/snapshot")

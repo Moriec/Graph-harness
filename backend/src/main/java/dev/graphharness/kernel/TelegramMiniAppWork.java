@@ -15,7 +15,7 @@ final class TelegramMiniAppWork {
     private static final int LIMIT = 100;
     private static final int MESSAGE_CHARS = 12_000;
     private static final String TASK_SESSION = """
-        FROM board_tasks t JOIN projects p ON p.id=t.project_id AND p.kind='repository'
+        FROM board_tasks t JOIN active_projects p ON p.id=t.project_id AND p.kind='repository'
         LEFT JOIN sessions s ON s.project_id=t.project_id AND s.run_id=t.run_id
           AND t.status IN ('accepted','completed') AND s.id=t.session_id
           AND json_extract(s.content,'$.agentId')=t.assignee_agent_id
@@ -37,7 +37,7 @@ final class TelegramMiniAppWork {
         if (hasTable(db, "command_reviews")) {
             decisions.addAll(list(db, """
                 SELECT p.id,p.directory,substr(json_extract(r.content,'$.goal'),1,280) FROM command_reviews q
-                JOIN projects p ON p.id=q.project_id AND p.kind='repository'
+                JOIN active_projects p ON p.id=q.project_id AND p.kind='repository'
                 LEFT JOIN runs r ON r.project_id=q.project_id AND r.id=json_extract(q.content,'$.scope.runId')
                 WHERE json_extract(q.content,'$.state')='owner' ORDER BY q.rowid DESC LIMIT ?
                 """, row -> new Decision(row.getString(1), projectName(row.getString(2)),
@@ -51,7 +51,7 @@ final class TelegramMiniAppWork {
                 """ + AcceptanceStore.UNAPPLIED_ACCEPTED_PAIR + """
                 )
                 SELECT p.id,p.directory,pending.version,substr(json_extract(r.content,'$.goal'),1,280)
-                FROM pending JOIN projects p ON p.id=pending.project_id AND p.kind='repository'
+                FROM pending JOIN active_projects p ON p.id=pending.project_id AND p.kind='repository'
                 JOIN runs r ON r.project_id=pending.project_id AND r.id=pending.run_id
                 ORDER BY r.rowid DESC LIMIT ?
                 """;

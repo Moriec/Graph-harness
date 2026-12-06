@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('harness', {
   allowPresetConnection: (targetId, id, connection) => ipcRenderer.invoke('kernel:preset-connection', targetId, id, connection),
   applyKernelPreset: (targetId, id, body) => ipcRenderer.invoke('kernel:preset-apply', targetId, id, body),
   listKernelProjects: (targetId) => ipcRenderer.invoke('kernel:projects', targetId),
+  removeKernelProject: (targetId, id) => ipcRenderer.invoke('kernel:remove-project', targetId, id),
   chooseKernelFolder: (targetId) => ipcRenderer.invoke('kernel:choose-folder', targetId),
   createKernelProject: (targetId, name, commandId) => ipcRenderer.invoke('kernel:create-project', targetId, name, commandId),
   openKernelProject: (targetId, directory) => ipcRenderer.invoke('kernel:open', targetId, directory),

@@ -247,8 +247,10 @@ final class KernelBoard {
 
     WorkSession work(String projectId, String sessionId) {
         initialize();
-        return store.database().read(connection -> new WorkSession(sessionId,
-            BoardSessions.state(connection, projectId, sessionId).status(), null));
+        return store.database().read(connection -> {
+            project(connection, projectId);
+            return new WorkSession(sessionId, BoardSessions.state(connection, projectId, sessionId).status(), null);
+        });
     }
 
     void initialize() {

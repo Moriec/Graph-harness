@@ -22,7 +22,7 @@ final class BoardSessions {
     static final String COMPLETED = "completed";
     static final String OUTCOME_UNKNOWN = "outcome_unknown";
     static final Set<String> TURN_RESULTS = Set.of(READY, WAITING, COMPLETED);
-    private static final String WORKER = UUID.randomUUID().toString();
+    static final String WORKER = UUID.randomUUID().toString();
 
     private BoardSessions() {}
 

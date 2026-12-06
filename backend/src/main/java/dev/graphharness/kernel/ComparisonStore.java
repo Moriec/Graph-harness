@@ -49,7 +49,10 @@ public final class ComparisonStore {
         ensureInstalled();
         acceptance.ensureInstalled();
         var key = KernelStore.commandKey(projectId, input.commandId(), "start_comparison", input);
-        var previous = kernel.database().read(connection -> KernelStore.replay(connection, key, Comparison.class));
+        var previous = kernel.database().read(connection -> {
+            KernelStore.project(connection, projectId);
+            return KernelStore.replay(connection, key, Comparison.class);
+        });
         if (previous != null) {
             return previous;
         }
@@ -86,6 +89,7 @@ public final class ComparisonStore {
     public Comparison get(String projectId, String comparisonId) {
         ensureInstalled();
         return kernel.database().read(connection -> {
+            KernelStore.project(connection, projectId);
             var found = one(connection, "SELECT content FROM comparisons WHERE project_id = ? AND id = ?",
                 row -> JSON.readValue(row.getString(1), Comparison.class), projectId, comparisonId);
             if (found == null) {

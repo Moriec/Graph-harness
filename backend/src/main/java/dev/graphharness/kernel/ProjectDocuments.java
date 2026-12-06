@@ -25,6 +25,11 @@ final class ProjectDocuments {
     private static final Pattern SKILL_FILE = Pattern.compile("\\.agents/skills/([a-z0-9][a-z0-9-]{0,63})/SKILL\\.md");
     private static final Object[] LOCKS = java.util.stream.IntStream.range(0, 32).mapToObj(i -> new Object()).toArray();
     private final Path root;
+    private final String projectId;
+
+    static Object writeLock(String projectId) {
+        return LOCKS[Math.floorMod(projectId.hashCode(), LOCKS.length)];
+    }
 
     ProjectDocuments(KernelModels.Project project) {
         if (!"repository".equals(project.kind()) || project.directory() == null) {
@@ -34,6 +39,7 @@ final class ProjectDocuments {
             throw KernelProblem.invalid("Рабочий каталог проекта изменился.");
         }
         root = Path.of(project.directory());
+        projectId = project.id();
     }
 
     Catalog list() {
@@ -73,7 +79,7 @@ final class ProjectDocuments {
                 throw KernelProblem.invalid("В начале SKILL.md нужны YAML-поля name (точное имя навыка) и description.");
             }
         }
-        synchronized (LOCKS[Math.floorMod(root.hashCode(), LOCKS.length)]) {
+        synchronized (writeLock(projectId)) {
             return access(() -> saveChecked(edit, path));
         }
     }

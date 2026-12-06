@@ -334,6 +334,14 @@ public final class AcceptanceStore {
             """, row -> JSON.readValue(row.getString(1), Application.class), projectId, runId, commandId);
     }
 
+    static boolean applying(Connection c, String projectId) throws SQLException {
+        if (ACTIVE_APPLICATIONS.isEmpty() || !KernelRouting.hasTable(c, "acceptance_applies")) return false;
+        return KernelDatabase.list(c, """
+            SELECT json_extract(content,'$.id') FROM acceptance_applies
+            WHERE project_id=? AND json_extract(content,'$.state')='applying'
+            """, row -> row.getString(1), projectId).stream().anyMatch(ACTIVE_APPLICATIONS::contains);
+    }
+
     private static Application view(Application application) {
         if (application == null) {
             return null;

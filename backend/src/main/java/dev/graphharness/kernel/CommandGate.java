@@ -103,7 +103,7 @@ final class CommandGate {
         Verdict review(AgentCapability.Context context, Policy policy, Operation operation);
     }
 
-    private static final String WORKER = UUID.randomUUID().toString();
+    static final String WORKER = UUID.randomUUID().toString();
     private static final JsonMapper JSON = new JsonMapper();
     private static final Policy DEFAULT =
             new Policy(0, List.of(), List.of(), List.of(), "owner", null, false, false);
@@ -420,6 +420,7 @@ final class CommandGate {
     }
 
     private static Ticket read(Connection c, String project, String id) throws SQLException {
+        project(c, project);
         var ticket =
                 one(
                         c,
@@ -482,8 +483,9 @@ final class CommandGate {
     private static Ticket save(Connection c, Ticket ticket) throws SQLException {
         execute(
                 c,
-                "UPDATE command_reviews SET content=? WHERE project_id=? AND id=?",
+                "UPDATE command_reviews SET content=?, worker=? WHERE project_id=? AND id=?",
                 JSON.writeValueAsString(ticket),
+                WORKER,
                 ticket.scope().projectId(),
                 ticket.id());
         event(c, ticket);
