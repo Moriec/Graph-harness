@@ -70,6 +70,11 @@
     await submit();
     check(!starts.length && !runs.length && !query('[name=checkScript]').checkValidity(), 'Single agent started without a check');
     await type('checkScript', 'sh test.sh');
+    const singleLimit = query('[name=runTokens]');
+    const singleAdvanced = singleLimit.closest('details');
+    check(singleLimit.value === '' && singleAdvanced && !singleAdvanced.open, 'Single run must inherit the project budget by default');
+    check(!query('[name=checkScript]').closest('details'), 'Required single-agent check is hidden');
+    await click('.new-work details summary');
     await type('runTokens', '48000');
     await submit();
     check(!runs.length && query('.new-work h3')?.textContent === 'Бюджет проекта', 'Missing project budget must stop before creating the run');
@@ -122,6 +127,7 @@
       { fromAgentId: 'dev', toAgentId: 'tester', permissions: ['handoff'] },
     ] };
     const teamForm = graph => render(NewWork, { ...formProps, snapshot: { ...snapshot, graph } });
+    runBudget = null; // A new run has no saved policy yet.
     await teamForm(teamGraph);
     check(query('select').value === 'team' && query('[name=developer]').value === 'dev' &&
       query('[name=tester]').value === 'tester', 'Expected a default graph team');
@@ -130,12 +136,16 @@
     const advanced = query('[name=checkScript]').closest('details');
     check(advanced && !advanced.open && advanced.querySelector('summary').textContent.includes('Дополнительно'),
       'Manual team check must be optional and collapsed');
+    check(query('[name=runTokens]').value === '' && advanced.contains(query('[name=runTokens]')),
+      'Team form must default to project budget and group optional fields together');
     await teamForm({ ...teamGraph, links: [teamGraph.links[0]] });
     check(query('.new-work button[type=submit]').disabled && query('.notice').textContent.includes('→'), 'Missing edge allowed team work');
     await teamForm(teamGraph);
     await submit();
     check(starts[2]?.dispatcherId === 'plain' && starts[2]?.agentId === 'dev' && starts[2]?.testerId === 'tester',
       'Start did not include the selected three agents');
+    check(budgets.length === 3 && budgets[2].id === 'run' && budgets[2].policy.tokenLimit === null &&
+      budgets[2].policy.moneyLimit === null, 'Default run introduced its own cap');
     check(!('checkScript' in starts[2]), 'Automatic check sent an empty command');
     await click('.new-work details summary');
     await type('checkScript', '  bash test.sh  ');

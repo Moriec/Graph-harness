@@ -26,7 +26,7 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
   const developer = mode === 'team' ? team.developer : developers.find(agent => agent.id === developerId) ?? developers[0];
   const configured = mode === 'team' ? !team.problems.length : developer && canDevelop(developer);
   const [checkScript, setCheckScript] = useState('');
-  const [tokens, setTokens] = useState('64000');
+  const [tokens, setTokens] = useState('');
   const [needsProjectBudget, setNeedsProjectBudget] = useState(false);
   const delegation = useRef<{ key: string; createId: string; startId: string } | undefined>(undefined);
   const [title, setTitle] = useState('');
@@ -172,18 +172,22 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
               </>}
               {mode === 'single' && !configured && <p className="notice">Выберите подключение и модель в настройках агента,
                 разрешите чтение и изменение файлов. <button type="button" onClick={onGraph}>Открыть граф</button></p>}
-              {mode === 'team' ? <>
+              {mode === 'team' ?
                 <p className="field-note">{checkScript.trim() ? 'В изолированной копии будет выполнена ваша команда проверки.'
                   : 'Тестировщик подберёт команду и запустит проверку в изолированной копии проекта.'}</p>
-                <details><summary>Дополнительно</summary>{commandField}</details>
-              </> : <>{commandField}
+              : <>{commandField}
                 <p className="field-note">Команда выполняется в контейнере без сети. Рабочая копия доступна для чтения,
                   временные файлы можно писать в /tmp. При ненулевом коде выхода у разработчика есть одна попытка доработки.</p>
               </>}
-              <label>Лимит токенов запуска
-                <input name="runTokens" inputMode="numeric" pattern="[0-9]+" value={tokens} onChange={event => setTokens(event.target.value)} />
-              </label>
-              <small>Пустое поле оставляет только общий бюджет проекта.</small>
+              <details>
+                <summary>Дополнительно</summary>
+                {mode === 'team' && commandField}
+                <label>Лимит токенов запуска
+                  <input name="runTokens" inputMode="numeric" pattern="[0-9]+" placeholder="Бюджет проекта"
+                    value={tokens} onChange={event => setTokens(event.target.value)} />
+                </label>
+                <small>Оставьте поле пустым, чтобы использовать общий бюджет проекта.</small>
+              </details>
             </> : <>
             {created ? (
               <p className="field-note">Работа над целью создана. Осталось опубликовать поручение.</p>
