@@ -121,14 +121,14 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
       {expected && <p><strong>Ожидаемый результат</strong> · {expected}</p>}
       {data.reason && <p className="notice">{reasonLabel[data.reason] ?? data.reason}
         {data.reason === 'tester_revise' && data.attempt === 2 && ' Исчерпаны обе попытки разработки.'}</p>}
-      {data.team?.handoff && <><h4>Задание диспетчера</h4><pre className="patch-diff">{data.team.handoff}</pre></>}
+      {data.team?.handoff && <><h4>Задание диспетчера</h4><p className="delegation-prose">{data.team.handoff}</p></>}
       {patch && !currentReview?.patch && <details open>
         <summary>Изменения · патч {patch.version}</summary>
         <pre className="patch-diff">{patch.diff}</pre>
       </details>}
       {data.checkScript && <><h4>Команда проверки
         {data.checkSource === 'owner' && ' · владелец'}
-        {data.checkSource === 'tester' && team && ` · тестировщик ${agentName(team.testerId)}`}
+        {data.checkSource === 'tester' && team && ` · ${agentName(team.testerId)}`}
       </h4><pre className="patch-diff">{data.checkScript}</pre></>}
       {data.exitCode != null && !currentReview?.report && <p>Код выхода проверки: <strong>{data.exitCode}</strong></p>}
       {data.output && !currentReview?.report && <><h4>Вывод проверки</h4><pre className="patch-diff">{data.output}</pre></>}
@@ -137,7 +137,7 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
         <ol>{reviews.map(({ item, patch, report }) => <li key={`${item.patchVersion}-${item.criteriaVersion}`}>
           <strong>Патч {item.patchVersion} · критерии {item.criteriaVersion}</strong>
           <p>{item.verdict} · {verdictLabel[item.verdict] ?? item.verdict}</p>
-          <pre className="patch-diff">{item.review}</pre>
+          <p className="delegation-prose">{item.review}</p>
           {item.feedbackDelivered && data.agentId && <p>Замечания переданы · {agentName(team.testerId)} → {agentName(data.agentId)}</p>}
           {(patch || report) && <details>
             <summary>Патч и проверка</summary>
@@ -147,7 +147,7 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
         </li>)}</ol>
       </section> : <>
         {team?.verdict && <p><strong>Решение тестировщика</strong> · {verdictLabel[team.verdict] ?? team.verdict}</p>}
-        {team?.review && <><h4>Заключение тестировщика</h4><pre className="patch-diff">{team.review}</pre></>}
+        {team?.review && <><h4>Заключение тестировщика</h4><p className="delegation-prose">{team.review}</p></>}
       </>}
     </>}
   </section>;
