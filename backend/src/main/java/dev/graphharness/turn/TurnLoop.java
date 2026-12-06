@@ -17,7 +17,11 @@ public final class TurnLoop {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Scope(String projectId, String runId, String agentId, String sessionId, String taskId) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Route(String connectionId, String model, String effort) {}
+    public record Route(String connectionId, String model, String effort) {
+        public Route {
+            if (effort != null && effort.isBlank()) effort = null;
+        }
+    }
     public record Tool(String name, String description, Map<String,Object> inputSchema) {}
     public record Call(String callId, String name, Map<String,Object> arguments) {}
 

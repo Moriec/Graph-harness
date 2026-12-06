@@ -1,5 +1,6 @@
 package dev.graphharness.llm;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -39,10 +40,11 @@ public final class LlmSettings {
 
     record Connection(String id, String label, Kind kind, boolean connected) { }
     record Role(UUID id, String name, String connectionId, String model) { }
-    record Model(String id, String label) { }
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Model(String id, String label, List<String> reasoningEfforts, String defaultReasoningEffort) { }
     record Snapshot(List<Connection> connections, List<Role> roles, ChatGptDeviceSession.State oauth,
                     boolean storagePersistent, String storageMessage) { }
-    record Target(Role role, Kind kind, String alias) { }
+    record Target(Role role, Kind kind, String alias, ModelReasoning reasoning) { }
 
     private final LlmStore store;
     private final ChatGptDeviceSession device;
@@ -121,10 +123,15 @@ public final class LlmSettings {
 
     List<Model> models(String connectionId) {
         var state = store.snapshot();
-        List<String> known = PLUS_ID.equals(connectionId) ? PLUS_MODELS : findKey(state, connectionId).provider().models;
+        var provider = PLUS_ID.equals(connectionId) ? null : findKey(state, connectionId).provider();
+        List<String> known = provider == null ? PLUS_MODELS : provider.models;
+        Kind kind = provider == null ? Kind.CHATGPT_PLUS : provider.kind;
         return java.util.stream.Stream.concat(known.stream(), state.roles().stream()
             .filter(role -> connectionId.equals(role.connectionId())).map(Role::model))
-            .distinct().map(name -> new Model(name, name)).toList();
+            .distinct().map(name -> {
+                var reasoning = ModelReasoning.forRoute(kind, name);
+                return new Model(name, name, reasoning.levels().isEmpty() ? null : reasoning.levels(), reasoning.defaultLevel());
+            }).toList();
     }
 
     Role saveRole(UUID id, String rawName, String connectionId, String rawModel) {
@@ -193,7 +200,8 @@ public final class LlmSettings {
         var deployments = java.util.stream.Stream.concat(state.roles().stream(), java.util.stream.Stream.of(selected))
             .filter(role -> role.connectionId() != null && (!PLUS_ID.equals(role.connectionId()) || plusConnected))
             .map(role -> deploy(state, role)).distinct().toList();
-        return new ManagedLiteLlm.Plan<>(deployments, new Target(selected, kind, alias(selected)));
+        return new ManagedLiteLlm.Plan<>(deployments,
+            new Target(selected, kind, alias(selected), ModelReasoning.forRoute(kind, selected.model())));
     }
 
     private static ManagedLiteLlm.Deployment deploy(LlmStore.State state, Role role) {

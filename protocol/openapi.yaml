@@ -691,7 +691,7 @@ paths:
       operationId: listLlmModels
       responses:
         '200':
-          description: Suggested and saved model IDs for the selected connection
+          description: Suggested and saved models and any advertised reasoning levels for the selected connection
           content:
             application/json:
               schema:
@@ -702,6 +702,16 @@ paths:
                   properties:
                     id: { type: string }
                     label: { type: string }
+                    reasoningEfforts:
+                      description: Exact selectable reasoning levels for this route, omitted when unverified
+                      type: array
+                      minItems: 1
+                      uniqueItems: true
+                      items: { type: string, minLength: 1 }
+                    defaultReasoningEffort:
+                      description: The published provider default when it is known
+                      type: string
+                      minLength: 1
         default:
           $ref: '#/components/responses/LlmProblem'
   /api/v1/llm/chatgpt/sign-in:

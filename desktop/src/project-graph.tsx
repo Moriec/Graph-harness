@@ -196,13 +196,14 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
     }
   }
 
-  function saveAgent(event: FormEvent<HTMLFormElement>, value: RouteSelection, existing?: GraphAgent) {
+  function saveAgent(event: FormEvent<HTMLFormElement>, value: RouteSelection, effort?: string, existing?: GraphAgent) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') ?? '').trim();
     if (!name) return;
     const changedRoute = value.connectionId !== (existing?.route?.connectionId ?? '') ||
-      value.model !== (existing?.route?.model ?? (existing?.route?.connectionId ? existing?.model : '') ?? '');
+      value.model !== (existing?.route?.model ?? (existing?.route?.connectionId ? existing?.model : '') ?? '') ||
+      effort !== existing?.route?.effort;
     const instructions = String(form.get('instructions') ?? '');
     const selectedTools = form.getAll('permissions').map(String);
     const shownTools = ['read_goal', 'list_peers'];
@@ -210,7 +211,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
     const permissions = [...new Set([...(existing?.permissions ?? []).filter((id) =>
       !shownTools.includes(id)), ...selectedTools])];
     const updated = { ...existing, id: existing?.id ?? crypto.randomUUID(), name, instructions, permissions,
-      ...(changedRoute ? { model: undefined, route: value.connectionId ? { ...existing?.route, ...value } : undefined } : {}),
+      ...(changedRoute ? { model: undefined, route: value.connectionId ? { ...existing?.route, ...value, effort } : undefined } : {}),
     };
     const agents = existing ? graph.agents.map((entry) => entry.id === updated.id ? updated : entry) : [...graph.agents, updated];
     const entryAgentId = form.get('entry') || !graph.entryAgentId ? updated.id : graph.entryAgentId;
@@ -359,18 +360,20 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
 function AgentForm({ llm, active, agent, isEntry, personal, editable, onSave, onClose }: {
   llm: LlmOperations; active: boolean;
   agent?: GraphAgent; isEntry?: boolean; personal?: boolean; editable: boolean;
-  onSave: (event: FormEvent<HTMLFormElement>, value: RouteSelection, agent?: GraphAgent) => void; onClose?: () => void;
+  onSave: (event: FormEvent<HTMLFormElement>, value: RouteSelection, effort?: string, agent?: GraphAgent) => void;
+  onClose?: () => void;
 }) {
+  const [effort, setEffort] = useState(agent?.route?.effort);
   const picker = useVertexRoute(llm, active, {
     connectionId: agent?.route?.connectionId ?? '',
     model: agent?.route?.model ?? (agent?.route?.connectionId ? agent?.model : '') ?? '',
   });
   return <form className={agent ? 'graph-form' : 'surface graph-form'} onSubmit={event => {
     event.preventDefault();
-    if (editable && picker.valid) onSave(event, picker.value, agent);
+    if (editable && picker.valid) onSave(event, picker.value, effort, agent);
   }}>
     <label>Имя вершины <input name="name" required maxLength={100} defaultValue={agent?.name} /></label>
-    <VertexRouteFields picker={picker} />
+    <VertexRouteFields picker={picker} effort={effort} onEffortChange={setEffort} />
     {!agent?.route?.connectionId && agent?.model && <p className="field-note">Прежняя модель без подключения: {agent.model}</p>}
     <label>Инструкции <textarea name="instructions" defaultValue={agent?.instructions} /></label>
     <label className="checkbox"><input type="checkbox" name="permissions" value="read_goal"
