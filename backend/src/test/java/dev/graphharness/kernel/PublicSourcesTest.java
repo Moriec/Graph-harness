@@ -179,6 +179,54 @@ class PublicSourcesTest {
     }
 
     @Test
+    void discoversListingsWithoutComparingDifferentEditions() {
+        var result = json.readTree(session("market_compare", "query", "Stardew", this::fixture, true));
+        assertEquals(0, result.path("offers").size());
+        var candidates = result.path("candidates");
+        assertEquals(2, candidates.size());
+        for (var item : candidates) {
+            assertEquals("Stardew Valley", item.path("title").asString());
+            assertEquals("14.99", item.path("price").asString());
+            assertTrue(item.path("url").asString().startsWith("https://"));
+            assertDoesNotThrow(() -> Instant.parse(item.path("retrievedAt").asString()));
+        }
+        var exact = json.readTree(session("market_compare", "query", "Stardew Valley", this::fixture, true));
+        assertEquals(2, exact.path("offers").size());
+        assertTrue(exact.path("candidates").isEmpty());
+    }
+
+    @Test
+    void exactMatchStillWinsWhenSearchReturnsManyRelatedTitles() {
+        var items = json.createArrayNode();
+        for (int id = 1; id <= 8; id++) {
+            var item = items.addObject().put("name", id == 8 ? "Stardew" : "Stardew edition " + id).put("id", id);
+            item.putObject("price").put("currency", "USD").put("final", 1999);
+        }
+        var result = json.readTree(session("market_compare", "query", "Stardew", uri ->
+                uri.getHost().equals("catalog.gog.com") ? new PublicSources.Response(503, "") :
+                        new PublicSources.Response(200, json.createObjectNode().set("items", items).toString()), true));
+        assertEquals(6, result.path("candidates").size());
+        assertEquals(1, result.path("offers").size());
+        assertEquals("Stardew", result.path("offers").get(0).path("title").asString());
+    }
+
+    @Test
+    void oneUnpricedListingDoesNotHideOtherListings() {
+        var result = json.readTree(session("market_compare", "query", "Stardew", uri -> {
+            if (uri.getHost().equals("store.steampowered.com")) return new PublicSources.Response(503, "");
+            return new PublicSources.Response(200, """
+                    {"products":[{"title":"Unknown edition","storeLink":"https://www.gog.com/en/game/unpriced",
+                      "price":{"finalMoney":{"currency":"USD","amount":"?"}}},
+                    {"title":"Stardew Valley","storeLink":"https://www.gog.com/en/game/stardew_valley",
+                      "price":{"finalMoney":{"currency":"USD","amount":"14.99"}}}]}
+                    """);
+        }, true));
+        assertEquals("unavailable", result.path("sources").path("Steam").asString());
+        assertEquals(1, result.path("candidates").size());
+        assertEquals("GOG", result.path("candidates").get(0).path("source").asString());
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "HARNESS_PUBLIC_LIVE", matches = "1")
     void liveServicesThroughSession() {
         var fetch = PublicSources.http(null);
@@ -203,6 +251,14 @@ class PublicSourcesTest {
         var market =
                 json.readTree(session("market_compare", "query", "Stardew Valley", fetch, true));
         assertEquals(2, market.path("offers").size(), market.toString());
+        var discovery = json.readTree(session("market_compare", "query", "Stardew", fetch, true));
+        var sources = new HashSet<String>();
+        for (var item : discovery.path("candidates")) {
+            if ("Stardew Valley".equalsIgnoreCase(item.path("title").asString())) {
+                sources.add(item.path("source").asString());
+            }
+        }
+        assertEquals(Set.of("Steam", "GOG"), sources, discovery.toString());
         System.out.println("LIVE_PUBLIC_SOURCES " + pr + " " + web + " " + market);
     }
 }

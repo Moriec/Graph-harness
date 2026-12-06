@@ -62,7 +62,7 @@ final class PublicSources implements AgentCapability {
                             "url"),
                     tool(
                             "market_compare",
-                            "Compare exact-title US digital PC game offers on Steam and GOG",
+                            "Search US digital PC games on Steam and GOG by title or keywords. Compare prices only for exact titles in offers; candidates are separate editions or related titles.",
                             "query"));
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -233,86 +233,87 @@ final class PublicSources implements AgentCapability {
         }
     }
 
+    private record Listing(String source, String title, String price, String currency, String url, String retrievedAt) {}
+
     private Object market(String q) {
-        var offers = new ArrayList<Object>();
+        var offers = new ArrayList<Listing>();
+        var candidates = new ArrayList<Listing>();
         var statuses = new LinkedHashMap<String, String>();
         for (String source : List.of("Steam", "GOG")) {
             try {
-                var offer = offer(source, q);
-                if (offer != null) offers.add(offer);
-                statuses.put(source, offer == null ? "not_comparable" : "ok");
+                var listings = listings(source, q);
+                boolean exact = false;
+                for (Listing listing : listings) {
+                    if (q.equalsIgnoreCase(listing.title().strip())) {
+                        offers.add(listing);
+                        exact = true;
+                    } else {
+                        candidates.add(listing);
+                    }
+                }
+                statuses.put(source, exact ? "ok" : "not_comparable");
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 statuses.put(source, "unavailable");
             } catch (Exception ex) {
-                System.getLogger(PublicSources.class.getName()).log(System.Logger.Level.INFO, "Reading {0} failed ({1})", source, ex.getClass().getSimpleName());
+                System.getLogger(PublicSources.class.getName()).log(System.Logger.Level.INFO,
+                        "Reading {0} failed ({1})", source, ex.getClass().getSimpleName());
                 statuses.put(source, "unavailable");
             }
         }
-        return Map.of(
-                "query",
-                q,
-                "region",
-                "US",
-                "format",
-                "US digital PC listing (matched by exact title)",
-                "offers",
-                offers,
-                "sources",
-                statuses);
+        return Map.of("query", q, "region", "US", "format", "US digital PC listing (matched by exact title)",
+                "offers", offers, "candidates", candidates, "sources", statuses);
     }
 
-    private Object offer(String source, String q) throws Exception {
+    private List<Listing> listings(String source, String q) throws Exception {
         boolean steam = source.equals("Steam");
-        var uri =
-                URI.create(
-                        steam
-                                ? "https://store.steampowered.com/api/storesearch/?term="
-                                        + encode(q)
-                                        + "&l=english&cc=US"
-                                : "https://catalog.gog.com/v1/catalog?limit=6&query="
-                                        + encode(q)
-                                        + "&countryCode=US&currencyCode=USD&locale=en-US");
+        var uri = URI.create(steam
+                ? "https://store.steampowered.com/api/storesearch/?term=" + encode(q) + "&l=english&cc=US"
+                : "https://catalog.gog.com/v1/catalog?limit=6&query=" + encode(q)
+                        + "&countryCode=US&currencyCode=USD&locale=en-US");
         var items = object(fetch.get(uri)).path(steam ? "items" : "products");
         if (!items.isArray()) throw new IOException();
+        var related = new LinkedHashMap<String, Listing>();
+        Listing exact = null;
+        String retrievedAt = clock.instant().toString();
         for (var item : items) {
-            String title = item.path(steam ? "name" : "title").asString("");
-            if (steam && item.has("type") && !"app".equals(item.path("type").asString(""))) continue;
-            if (!steam && item.has("productType") && !"game".equalsIgnoreCase(item.path("productType").asString(""))) continue;
-            if (!q.equalsIgnoreCase(title.strip())) continue;
-            var price = item.path("price");
-            if (!steam) price = price.path("finalMoney");
-            if (!"USD".equals(price.path("currency").asString(""))) continue;
-            String link;
-            BigDecimal amount;
-            if (steam) {
-                if (!price.path("final").isIntegralNumber()
-                        || !item.path("id").isIntegralNumber()
-                        || item.path("id").asLong() <= 0) continue;
-                amount = BigDecimal.valueOf(price.path("final").asLong(), 2);
-                link = "https://store.steampowered.com/app/" + item.path("id").asLong() + "/";
-            } else {
-                link = item.path("storeLink").asString("");
-                if (!webUrl(link)
-                        || !"www.gog.com".equalsIgnoreCase(URI.create(link).getRawAuthority())
-                        || !"https".equals(URI.create(link).getScheme())) continue;
-                amount = new BigDecimal(price.path("amount").asString(""));
+            var listing = steam ? steamListing(item, retrievedAt) : gogListing(item, retrievedAt);
+            if (listing == null) continue;
+            if (q.equalsIgnoreCase(listing.title().strip())) {
+                if (exact == null) exact = listing;
+            } else if (related.size() < 6) {
+                related.putIfAbsent(listing.url(), listing);
             }
-            if (amount.signum() < 0) continue;
-            return Map.of(
-                    "source",
-                    source,
-                    "title",
-                    title,
-                    "price",
-                    amount.toPlainString(),
-                    "currency",
-                    "USD",
-                    "url",
-                    link,
-                    "retrievedAt",
-                    clock.instant().toString());
+            if (exact != null && related.size() == 6) break;
         }
-        return null;
+        var result = new ArrayList<>(related.values());
+        if (exact != null) result.add(exact);
+        return result;
+    }
+
+    private static Listing steamListing(JsonNode item, String retrievedAt) {
+        if (item.has("type") && !"app".equals(item.path("type").asString(""))) return null;
+        String title = item.path("name").asString("").strip();
+        var id = item.path("id");
+        var price = item.path("price");
+        var cents = price.path("final");
+        if (title.isEmpty() || !id.isIntegralNumber() || id.asLong() <= 0 ||
+                !"USD".equals(price.path("currency").asString("")) ||
+                !cents.isIntegralNumber() || cents.asLong() < 0) return null;
+        return new Listing("Steam", title, BigDecimal.valueOf(cents.asLong(), 2).toPlainString(), "USD",
+                "https://store.steampowered.com/app/" + id.asLong() + "/", retrievedAt);
+    }
+
+    private static Listing gogListing(JsonNode item, String retrievedAt) {
+        if (item.has("productType") && !"game".equalsIgnoreCase(item.path("productType").asString(""))) return null;
+        String title = item.path("title").asString("").strip();
+        String link = item.path("storeLink").asString("");
+        var price = item.path("price").path("finalMoney");
+        String amount = price.path("amount").asString("");
+        if (title.isEmpty() || !"USD".equals(price.path("currency").asString("")) ||
+                !amount.matches("[0-9]{1,12}(?:[.][0-9]{1,2})?") || !webUrl(link)) return null;
+        var uri = URI.create(link);
+        if (!"https".equals(uri.getScheme()) || !"www.gog.com".equalsIgnoreCase(uri.getRawAuthority())) return null;
+        return new Listing("GOG", title, amount, "USD", link, retrievedAt);
     }
 }
