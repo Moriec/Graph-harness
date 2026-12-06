@@ -29,6 +29,14 @@ export interface Delegation {
     handoff: string | null;
     verdict: string | null;
     review: string | null;
+    reviews?: {
+      patchVersion: number;
+      criteriaVersion: number;
+      checkId: string;
+      verdict: 'PASS' | 'REVISE';
+      review: string;
+      feedbackDelivered: boolean;
+    }[] | null;
   } | null;
 }
 
