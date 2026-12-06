@@ -66,6 +66,7 @@ final class KernelBoard {
                 if (!Objects.equals(author.runId(), runId)) {
                     throw KernelProblem.missing("Session");
                 }
+                RunDelegation.requireInteractiveSession(connection, projectId, author.id(), runId);
                 Graph currentGraph = KernelStore.graphForRun(connection, projectId, runId);
                 GraphPermissions.agent(currentGraph, author.agentId());
                 if (input.targetAgentId() != null) {
@@ -212,7 +213,10 @@ final class KernelBoard {
     WorkSession beginTurn(String projectId, String sessionId, String commandId) {
         initialize();
         return store.command(projectId, commandId, "begin_board_turn", sessionId, WorkSession.class,
-            (connection, project) -> BoardSessions.begin(connection, projectId, sessionId));
+            (connection, project) -> {
+                RunDelegation.requireInteractiveSession(connection, projectId, sessionId, session(connection, projectId, sessionId).runId());
+                return BoardSessions.begin(connection, projectId, sessionId);
+            });
     }
 
     WorkSession finishTurn(String projectId, String sessionId, String commandId, String leaseId, String next) {

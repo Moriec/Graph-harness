@@ -431,6 +431,18 @@ public final class AcceptanceStore {
         }
     }
 
+    static void requireCurrentReport(Connection connection, String projectId, String runId, Pair pair,
+                                     String criterion, String checkId) throws SQLException {
+        var state = read(connection, projectId, runId);
+        state.requireCurrent(pair);
+        requireWritable(currentAttempt(connection, projectId, runId));
+        var latest = state.reports().reversed().stream()
+            .filter(r -> pair.equals(r.pair()) && criterion.equals(r.criterionId())).findFirst();
+        if (latest.isEmpty() || !checkId.equals(latest.get().checkId())) {
+            throw KernelProblem.conflict("check_superseded", "A later report replaced the reviewed check");
+        }
+    }
+
     static void seedCriteria(Connection connection, String projectId, String runId, List<Criterion> criteria)
             throws SQLException {
         var state = read(connection, projectId, runId);

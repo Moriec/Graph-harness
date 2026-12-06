@@ -13,6 +13,26 @@ import tools.jackson.databind.json.JsonMapper;
 class SessionTurnTest {
     @TempDir Path temp;
 
+    @Test void handoffAndReviewTurnsExposeNoToolsEvenWhenAnAgentHasGrants() {
+        var store = new KernelStore(temp.resolve("kernel.sqlite"));
+        var project = store.openPersonal();
+        String id = store.snapshot(project.id()).graph().entryAgentId();
+        var agent = new JsonMapper().createObjectNode().put("id", id).put("name", "Reviewer");
+        agent.putObject("route").put("model", "demo").put("connectionId", "fixture");
+        agent.putArray("permissions").add("read_goal");
+        store.saveGraph(project.id(), new KernelModels.SaveGraph("grant", 1L, id, List.of(agent), List.of()));
+        var service = new SessionTurns(store, request -> {
+            assertTrue(request.tools().isEmpty());
+            return new TurnLoop.Reply(request.requestId(), TurnLoop.Message.assistant("Reviewed", List.of(), null),
+                TurnLoop.Telemetry.unknown());
+        });
+        var result = service.executeDelegatedReadOnly(project.id(), project.personalSessionId(),
+            new SessionTurns.Input("review", "Review the supplied evidence."));
+        assertEquals("completed", result.state());
+        assertEquals("Reviewed", result.text());
+        assertEquals(1, result.trace().size());
+    }
+
     @Test void personalSessionKeepsNativeHistoryAndCommandResultAfterRestart() {
         var path = temp.resolve("kernel.sqlite");
         var store = new KernelStore(path);

@@ -42,7 +42,9 @@ test('explains unavailable preset resources when starting work', async t => {
 
 test('starts a supervised run with explicit criteria and reads its result without resubmitting', async t => {
   const commandId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
-  const input = { commandId: 'c0eff9fc-fca1-4376-8120-d7e92b90cf79', agentId: 'dev', checkScript: 'sh check.sh' };
+  const input = { commandId: 'c0eff9fc-fca1-4376-8120-d7e92b90cf79', dispatcherId: 'entry',
+    agentId: 'dev', testerId: 'reviewer', checkScript: 'sh check.sh' };
+  const solo = { commandId, agentId: 'dev', checkScript: 'sh check.sh' };
   const calls = [];
   const client = await fixture(t, async (request, response) => {
     let body = '';
@@ -53,12 +55,26 @@ test('starts a supervised run with explicit criteria and reads its result withou
   await client.startRun(projectId, commandId, 'Fix heading', ['Heading is correct']);
   await client.startDelegation(projectId, 'run', input);
   await client.delegation(projectId, 'run');
+  await client.startDelegation(projectId, 'solo', solo);
   const runs = `/api/v1/kernel/projects/${projectId}/runs`;
   assert.deepEqual(calls, [
     ['POST', runs, { commandId, goal: 'Fix heading', criteria: ['Heading is correct'] }],
-    ['POST', runs + '/run/delegation', input],
+    ['POST', runs + '/run/delegation/team', input],
     ['GET', runs + '/run/delegation', null],
+    ['POST', runs + '/solo/delegation', solo],
   ]);
+});
+
+test('asks to update an older service without starting a single agent on its legacy endpoint', async t => {
+  const calls = [];
+  const client = await fixture(t, (request, response) => {
+    calls.push(request.url);
+    if (request.url.endsWith('/delegation')) response.end(JSON.stringify({ state: 'queued' }));
+    else response.writeHead(404).end();
+  });
+  const team = { commandId: 'start', dispatcherId: 'entry', agentId: 'dev', testerId: 'qa', checkScript: 'sh test.sh' };
+  await assert.rejects(client.startDelegation(projectId, 'run', team), /[Оо]бновите службу/);
+  assert.deepEqual(calls, [`/api/v1/kernel/projects/${projectId}/runs/run/delegation/team`]);
 });
 
 test('creates a personal conversation and scopes its calendar reads and confirmations to the new session', async (t) => {

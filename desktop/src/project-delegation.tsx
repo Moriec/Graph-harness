@@ -6,6 +6,7 @@ import type { ProjectResource } from './project-api';
 
 const stateLabel: Record<Delegation['state'], string> = {
   idle: '', queued: 'В очереди', developing: 'Агент работает над изменениями',
+  dispatching: 'Диспетчер готовит задание', reviewing: 'Тестировщик проверяет результат',
   checking: 'Выполняется проверка', passed: 'Проверка пройдена',
   failed: 'Поручение не выполнено', interrupted: 'Работа прервана',
 };
@@ -23,11 +24,26 @@ const reasonLabel: Record<string, string> = {
   unchanged_diff: 'После доработки патч остался прежним.',
   workspace_dirty: 'Рабочая копия уже содержала другие изменения.',
   branch_changed: 'Исходная ветка изменилась после создания запуска.',
+  invalid_review: 'Тестировщик вернул решение в неверном формате. Требуются PASS или REVISE с объяснением.',
+  tester_revise: 'Тестировщик запросил доработку патча.',
+  review_input_too_large: 'Патч или вывод команды слишком велик для полной проверки тестировщиком.',
+  review_diff_encoding: 'Тестировщик не смог прочитать патч как текст.',
+  acceptance_version_conflict: 'Версия патча или критериев изменилась во время проверки.',
+  team_invalid: 'Для работы нужны три разные вершины графа.',
+  dispatcher_not_entry: 'Диспетчер должен быть входным агентом графа и запуска.',
+  dispatcher_unavailable: 'У диспетчера отсутствует подключение или модель.',
+  developer_unavailable: 'Проверьте модель разработчика и его права на чтение и изменение файлов рабочей копии.',
+  tester_unavailable: 'Тестировщику нужны модель, право проверки и чтение всего проекта.',
+  handoff_link_revoked: 'Граф больше не разрешает передачу поручения между выбранными участниками.',
+  invalid_handoff: 'Диспетчер не подготовил задание для разработчика.',
+  developer_scope_changed: 'Во время поручения изменился список каталогов, доступных разработчику.',
+  workspace_changed: 'Рабочая копия изменилась во время проверки патча.',
   service_restarted: 'Служба перезапустилась во время работы.',
 };
 
-export function ProjectDelegation({ project, runId, ready, agentName, expected }: {
+export function ProjectDelegation({ project, runId, ready, agentName, expected, onSession }: {
   project: ProjectResource; runId: string; ready: boolean; agentName: (id: string) => string; expected?: string;
+  onSession?: (id: string) => void;
 }) {
   const [data, setData] = useState<Delegation>();
   const [patch, setPatch] = useState<{ version: number; diff: string }>();
@@ -74,9 +90,17 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected }
     {error && <p className="notice error" role="alert">{error}</p>}
     {data && data.state !== 'idle' && <>
       <p role="status"><strong>{stateLabel[data.state]}</strong>
-        {data.agentId && ' · ' + agentName(data.agentId)}{data.attempt > 0 && ' · Попытка ' + data.attempt}</p>
+        {!data.team && data.agentId && ' · ' + agentName(data.agentId)}{data.attempt > 0 && ' · Попытка ' + data.attempt}</p>
+      {data.team && <div><h4>Участники</h4><ol>{[
+        ['Диспетчер', data.team.dispatcherId, data.team.dispatcherSessionId],
+        ['Разработчик', data.agentId, data.sessionId],
+        ['Тестировщик', data.team.testerId, data.team.testerSessionId],
+      ].map(([role, agent, session]) => <li key={role}>{role} · {agent && (session && onSession
+        ? <button type="button" className="link-button" aria-label={`Открыть разговор: ${role}, ${agentName(agent)}`}
+          onClick={() => onSession(session)}>{agentName(agent)}</button> : agentName(agent))}</li>)}</ol></div>}
       {expected && <p><strong>Ожидаемый результат</strong> · {expected}</p>}
       {data.reason && <p className="notice">{reasonLabel[data.reason] ?? data.reason}</p>}
+      {data.team?.handoff && <><h4>Задание диспетчера</h4><pre className="patch-diff">{data.team.handoff}</pre></>}
       {data.patchVersion != null && patch?.version === data.patchVersion && <details open>
         <summary>Изменения · патч {patch.version}</summary>
         <pre className="patch-diff">{patch.diff}</pre>
@@ -84,6 +108,9 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected }
       {data.checkScript && <><h4>Команда проверки</h4><pre className="patch-diff">{data.checkScript}</pre></>}
       {data.exitCode != null && <p>Код выхода проверки: <strong>{data.exitCode}</strong></p>}
       {data.output && <><h4>Вывод проверки</h4><pre className="patch-diff">{data.output}</pre></>}
+      {data.team?.verdict && <p><strong>Решение тестировщика</strong> · {
+        ({ PASS: 'Принято', REVISE: 'Нужна доработка' })[data.team.verdict] ?? data.team.verdict}</p>}
+      {data.team?.review && <><h4>Заключение тестировщика</h4><pre className="patch-diff">{data.team.review}</pre></>}
     </>}
   </section>;
 }

@@ -689,7 +689,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         </li>)}</ul>
         </details>}
         {project.kind === 'repository' && page === 'history' && selectedRun &&
-          <ProjectDelegation key={selectedRun} project={api} runId={selectedRun} ready={ready} agentName={agentName}
+          <ProjectDelegation key={selectedRun} project={api} runId={selectedRun} ready={ready} agentName={agentName} onSession={openSession}
             expected={snapshot.runs.find(run => run.id === selectedRun)?.criteria?.[0]} />}
         <h3>Сообщения</h3>
 

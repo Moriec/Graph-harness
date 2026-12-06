@@ -60,23 +60,28 @@ final class SessionTurns {
     }
 
     Outcome execute(String project,String sessionId,Input input) {
-        return execute(project, sessionId, input, null, null);
+        return execute(project, sessionId, input, TurnMode.INTERACTIVE, null, null);
     }
 
     Outcome executeAuthorized(String project, String sessionId, Input input, KernelDatabase.Operation<String> resolveSession) {
-        return execute(project, sessionId, input, null, resolveSession);
+        return execute(project, sessionId, input, TurnMode.INTERACTIVE, null, resolveSession);
+    }
+
+    private enum TurnMode { INTERACTIVE, FILE_EDITING, REVIEW_OR_HANDOFF }
+
+    Outcome executeDelegatedReadOnly(String project, String sessionId, Input input) {
+        return execute(project, sessionId, input, TurnMode.REVIEW_OR_HANDOFF, null, null);
     }
 
     record DelegatedOutcome(Outcome outcome, boolean edited) {}
 
     DelegatedOutcome executeDelegated(String project, String sessionId, Input input) {
         var edited = new AtomicBoolean();
-        return new DelegatedOutcome(execute(project, sessionId, input, edited, null), edited.get());
+        return new DelegatedOutcome(execute(project, sessionId, input, TurnMode.FILE_EDITING, edited, null), edited.get());
     }
 
-    private Outcome execute(String project, String sessionId, Input input, AtomicBoolean edited,
+    private Outcome execute(String project, String sessionId, Input input, TurnMode mode, AtomicBoolean edited,
                             KernelDatabase.Operation<String> resolveSession) {
-        boolean delegated = edited != null;
         if (input == null || input.commandId() == null || input.commandId().isBlank()
                 || input.commandId().length() > 200 || input.text() == null || input.text().isBlank()
                 || input.text().length() > 32000) throw KernelProblem.invalid("Invalid command or message");
@@ -87,7 +92,7 @@ final class SessionTurns {
         if (assignedBudget != null && !comparisonBudgets.registered(assignedBudget)) {
             return new Outcome("budget_policy_missing", null, List.of());
         }
-        var reservation = journal.begin(project, sessionId, input, delegated, resolveSession);
+        var reservation = journal.begin(project, sessionId, input, mode != TurnMode.INTERACTIVE, resolveSession);
         if (reservation.prior() != null) return reservation.prior();
         var key = new Key(project,sessionId,input.commandId());
         var cancelled = new AtomicBoolean();
@@ -127,7 +132,7 @@ final class SessionTurns {
                 var loop = new TurnLoop(request -> {
                     var candidate = request;
                     if (personal) {
-                        var graph = checkRoute(scope,chosenRoute,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
+                        var graph = checkRoute(scope,chosenRoute,mode,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
                         candidate = forPersonalRoute(request, graph, recorded, systemMessages, privateCalendar);
                     }
                     var context = window.fit(candidate);
@@ -139,25 +144,25 @@ final class SessionTurns {
                             return null;
                         });
                     }
-                    var beforeSend = checkRoute(scope,chosenRoute,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
+                    var beforeSend = checkRoute(scope,chosenRoute,mode,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
                     if (privateCalendar.get() && !calendarAllowed(beforeSend, scope.agentId())) {
                         throw new GatewayFailure("permission_denied", "not_sent", Telemetry.unknown());
                     }
                     var reply = gateway.complete(context.request());
                     var telemetry = reply != null && reply.telemetry() != null ? reply.telemetry() : Telemetry.unknown();
-                    var latest = checkRoute(scope,chosenRoute,key,reservation.leaseId(),"sent", telemetry);
+                    var latest = checkRoute(scope,chosenRoute,mode,key,reservation.leaseId(),"sent", telemetry);
                     if (privateCalendar.get() && !calendarAllowed(latest, scope.agentId())) {
                         throw new GatewayFailure("permission_denied", "sent", telemetry);
                     }
                     return reply;
                 });
-                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation, delegated),
+                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation, mode),
                         entry -> {
                             observations.gateway(correlation, entry);
                             trace.add(entry);
                         }, entry -> {
                             observations.tool(correlation, entry);
-                            if (delegated && "file_edit".equals(entry.name()) && "ok".equals(entry.state())) edited.set(true);
+                            if (edited != null && "file_edit".equals(entry.name()) && "ok".equals(entry.state())) edited.set(true);
                         }, cancelled::get,
                         Instant.now().plusSeconds(90),8,1024);
                 delta = result.messages().subList(history.size(),result.messages().size());
@@ -192,9 +197,19 @@ final class SessionTurns {
 
     List<Message> history(String project,String session) { return journal.history(project,session); }
 
-    private KernelModels.Graph checkRoute(Scope scope, Route expected, Key key, String lease, String dispatch, Telemetry telemetry) {
+    private KernelModels.Graph checkRoute(Scope scope, Route expected, TurnMode mode, Key key, String lease, String dispatch, Telemetry telemetry) {
         if (store.database().read(connection -> BoardSessions.stopped(connection, scope.projectId(), scope.runId()))) {
             throw new GatewayFailure("cancelled", dispatch, telemetry);
+        }
+        if (mode != TurnMode.INTERACTIVE) {
+            try {
+                store.database().read(connection -> {
+                    RunDelegation.requireTeamTurn(connection, scope.projectId(), scope.runId(), scope.sessionId());
+                    return null;
+                });
+            } catch (KernelProblem denied) {
+                throw new GatewayFailure(denied.code, dispatch, telemetry);
+            }
         }
         var graph = journal.graphUnderLease(key.project(), key.session(), key.command(), lease);
         var budget = store.comparisonBudget(scope.projectId(), scope.runId());
@@ -260,10 +275,10 @@ final class SessionTurns {
         private final Key key;
         private final String lease;
         private final String userMessageId;
-        private final boolean delegated;
+        private final TurnMode mode;
 
-        GraphTools(String goal, Route route, Key key, TurnJournal.Reservation reservation, boolean delegated) {
-            this.delegated = delegated;
+        GraphTools(String goal, Route route, Key key, TurnJournal.Reservation reservation, TurnMode mode) {
+            this.mode = mode;
             this.goal = goal;
             this.route = route;
             this.key = key;
@@ -272,12 +287,13 @@ final class SessionTurns {
         }
 
         public List<Tool> allowed(Scope scope) {
+            if (mode == TurnMode.REVIEW_OR_HANDOFF) return List.of();
             var graph = journal.graphUnderLease(key.project(), key.session(), key.command(), lease);
             var snap = store.snapshot(scope.projectId());
             var allowed = new ArrayList<>(allowed(graph,scope.agentId()));
             var context = context(scope,snap,graph);
             if (context != null) capabilities.forEach(capability -> allowed.addAll(capability.tools(context)));
-            return delegated ? allowed.stream().filter(tool -> List.of("file_tree", "file_read", "file_edit").contains(tool.name())).toList() : allowed;
+            return mode == TurnMode.FILE_EDITING ? allowed.stream().filter(tool -> List.of("file_tree", "file_read", "file_edit").contains(tool.name())).toList() : allowed;
         }
         private List<Tool> allowed(KernelModels.Graph graph,String agentId) {
             var agent = findAgent(graph,agentId);
@@ -292,7 +308,7 @@ final class SessionTurns {
             return new AgentCapability.Context(scope, snap.project(), run, agent, userMessageId);
         }
         public String executeAuthorized(Scope scope,Call call) {
-            var graph = checkRoute(scope,route,key,lease,"sent",Telemetry.unknown());
+            var graph = checkRoute(scope,route,mode,key,lease,"sent",Telemetry.unknown());
             var snap = store.snapshot(scope.projectId());
             var context = context(scope,snap,graph);
             if (context != null) {

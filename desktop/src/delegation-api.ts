@@ -1,13 +1,15 @@
-import type { GraphAgent } from './project-api';
+import type { GraphAgent, KernelGraph } from './project-api';
 
 export interface DelegationInput {
   commandId: string;
   agentId: string;
+  dispatcherId?: string;
+  testerId?: string;
   checkScript: string;
 }
 
 export interface Delegation {
-  state: 'idle' | 'queued' | 'developing' | 'checking' | 'passed' | 'failed' | 'interrupted';
+  state: 'idle' | 'queued' | 'dispatching' | 'developing' | 'checking' | 'reviewing' | 'passed' | 'failed' | 'interrupted';
   commandId: string | null;
   agentId: string | null;
   checkScript: string | null;
@@ -19,13 +21,82 @@ export interface Delegation {
   exitCode: number | null;
   output: string | null;
   reason: string | null;
+  team?: {
+    dispatcherId: string;
+    testerId: string;
+    dispatcherSessionId: string | null;
+    testerSessionId: string | null;
+    handoff: string | null;
+    verdict: string | null;
+    review: string | null;
+  } | null;
+}
+
+function hasRoute(agent: GraphAgent) {
+  return Boolean(agent.route?.connectionId?.trim() && agent.route.model?.trim());
 }
 
 export function canDevelop(agent: GraphAgent) {
-  return Boolean(agent.route?.connectionId && agent.route.model &&
+  return Boolean(hasRoute(agent) &&
+    (agent.fileRoots === undefined || agent.fileRoots?.some(root => root.trim())) &&
     agent.permissions?.includes('file_read') && agent.permissions.includes('file_edit'));
 }
 
+function canReview(agent: GraphAgent) {
+  return hasRoute(agent) && agent.permissions?.includes('file_read') && agent.permissions.includes('review') &&
+    (agent.fileRoots === undefined || agent.fileRoots?.includes('.'));
+}
+
+function specialist(agents: GraphAgent[], id: string, name: string) {
+  return agents.find(agent => agent.id === id) ?? agents.find(agent =>
+    [id, name].includes(agent.name.trim().toLowerCase()));
+}
+
+export function singleDevelopers(agents: GraphAgent[]) {
+  const capable = agents.filter(canDevelop);
+  const named = specialist(capable, 'developer', 'разработчик');
+  return named ? [named, ...capable.filter(agent => agent !== named)] : capable;
+}
+
+export function delegationTeam(graph: KernelGraph, developerId: string, testerId: string) {
+  const dispatcher = graph.agents.find(agent => agent.id === graph.entryAgentId);
+  const developers = graph.agents.filter(agent => agent.id !== graph.entryAgentId);
+  const namedDeveloper = specialist(developers, 'developer', 'разработчик');
+  const namedTester = specialist(developers, 'tester', 'тестировщик');
+  const successors = new Map<string, Set<string>>();
+  for (const link of graph.links ?? []) {
+    if (!link.permissions?.includes('handoff')) continue;
+    const targets = successors.get(link.fromAgentId) ?? new Set<string>();
+    targets.add(link.toAgentId);
+    successors.set(link.fromAgentId, targets);
+  }
+  const selectedTester = developers.find(agent => agent.id === testerId) ?? namedTester;
+  const reviewers = selectedTester ? [selectedTester].filter(canReview) : developers.filter(canReview);
+  const connectedReviewer = (dev: GraphAgent) => reviewers.find(agent =>
+    agent.id !== dev.id && successors.get(dev.id)?.has(agent.id));
+  const developer = developers.find(agent => agent.id === developerId) ?? namedDeveloper ??
+    developers.find(agent => canDevelop(agent) && dispatcher && successors.get(dispatcher.id)?.has(agent.id) && connectedReviewer(agent)) ??
+    developers.find(agent => agent.id !== selectedTester?.id && canDevelop(agent)) ??
+    developers.find(agent => agent.id !== selectedTester?.id);
+  const testers = developers.filter(agent => agent.id !== developer?.id);
+  const tester = testers.find(agent => agent.id === selectedTester?.id) ??
+    (developer && connectedReviewer(developer)) ?? testers.find(canReview) ?? testers[0];
+  const problems: string[] = [];
+  if (!dispatcher) problems.push('Выберите входного агента.');
+  else if (!hasRoute(dispatcher)) problems.push(`Для «${dispatcher.name}» выберите подключение и модель.`);
+  if (!developer || !tester) problems.push('Выберите три разные вершины для диспетчера, разработчика и тестировщика.');
+  if (developer && !canDevelop(developer)) problems.push(`Для «${developer.name}» нужны подключение, модель и права на чтение и изменение файлов хотя бы в одном каталоге.`);
+  if (tester && !canReview(tester)) problems.push(`Для «${tester.name}» нужны подключение, модель, право на проверку результата и чтение всего проекта (корень «.»).`);
+  for (const [from, to] of [[dispatcher, developer], [developer, tester]]) {
+    if (from && to && !successors.get(from.id)?.has(to.id))
+      problems.push(`Разрешите передачу поручений по связи «${from.name}» → «${to.name}».`);
+  }
+  const hasTeamPath = dispatcher && developers.some(dev => successors.get(dispatcher.id)?.has(dev.id) &&
+    developers.some(other => other !== dev && successors.get(dev.id)?.has(other.id)));
+  return { dispatcher, developer, tester, developers, testers, problems,
+    preferred: graph.agents.length >= 3 && Boolean(namedDeveloper && namedTester || hasTeamPath) };
+}
+
 export function isDelegationActive(state: Delegation['state']) {
-  return state === 'queued' || state === 'developing' || state === 'checking';
+  return ['queued', 'dispatching', 'developing', 'checking', 'reviewing'].includes(state);
 }
