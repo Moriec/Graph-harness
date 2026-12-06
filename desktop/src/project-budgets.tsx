@@ -89,7 +89,12 @@ function BudgetForm({ project, runId, ready }: { project: ProjectResource; runId
     <fieldset className="comparison-fieldset graph-form" disabled={unlimited || !ready || view === undefined || pending}>
       <label>Лимит токенов <input inputMode="numeric" value={tokens} onChange={(event) => setTokens(event.target.value)} /></label>
       <label>Лимит расходов <input inputMode="decimal" value={money} onChange={(event) => setMoney(event.target.value)} /></label>
-      <label>Валюта ISO 4217 <input maxLength={3} value={currency} onChange={(event) => setCurrency(event.target.value.toUpperCase())} /></label>
+      {money && <label>Валюта лимита расходов
+        <input required maxLength={3} placeholder="Например, USD" value={currency}
+          onChange={(event) => setCurrency(event.target.value.toUpperCase())} />
+        <span className="field-note">Введите код валюты тарифа модели, например USD для долларов США.</span>
+      </label>}
+      {!money && <p className="field-note">Чтобы ограничить только токены, оставьте лимит расходов пустым.</p>}
     </fieldset>
     <div className="project-toolbar">
       <button type="submit" disabled={!ready || pending || view === undefined}>Сохранить бюджет</button>

@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Bind the copy, grants and selected skill IDs from the current kernel session. */
 public final class WorkspaceTools {
     private static final String IMAGE = "public.ecr.aws/docker/library/python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e";
-    private static final int MAX_SKILL_BYTES = 24_000;
+    public static final int MAX_DOCUMENT_BYTES = 24_000;
     private static final JsonMapper JSON = new JsonMapper();
     private final ContainerRunner runner;
     private final Path copy;
@@ -76,8 +76,8 @@ public final class WorkspaceTools {
                 return false;
             }
             try (var source = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-                byte[] bytes = source.readNBytes(MAX_SKILL_BYTES + 1);
-                if (bytes.length > MAX_SKILL_BYTES) return false;
+                byte[] bytes = source.readNBytes(MAX_DOCUMENT_BYTES + 1);
+                if (bytes.length > MAX_DOCUMENT_BYTES) return false;
                 String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
                 validateSkill(name, text);
                 return true;
@@ -87,7 +87,7 @@ public final class WorkspaceTools {
         }
     }
 
-    private static void validateSkill(String name, String rawText) {
+    public static void validateSkill(String name, String rawText) {
         String text = rawText.replace("\r\n","\n");
         var header = java.util.regex.Pattern.compile("\\A---\\n(.*?)\\n---(?:\\n|\\z)",
                 java.util.regex.Pattern.DOTALL).matcher(text);

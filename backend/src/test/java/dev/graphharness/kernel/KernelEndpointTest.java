@@ -49,6 +49,22 @@ class KernelEndpointTest {
     }
 
     @Test
+    void versionedDocumentsAreAuthenticatedAndProjectScoped() throws Exception {
+        String first = projectPath(open("documents"));
+        String second = projectPath(open("other-documents"));
+        var unauthorized = HttpRequest.newBuilder(uri(first + "/documents")).GET().build();
+        assertThat(client.send(unauthorized, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        var catalog = request("GET", first + "/documents", null, 200);
+        String edit = JSON.createObjectNode().put("expectedRevision", catalog.path("revision").stringValue())
+            .put("expectedBranch", catalog.path("branch").stringValue()).put("content", "Rules").toString();
+        request("PUT", first + "/document", edit, 200);
+        assertThat(request("GET", first + "/document", null, 200).path("content").stringValue()).isEqualTo("Rules");
+        assertThat(request("GET", second + "/document", null, 200).path("content").isNull()).isTrue();
+        request("PUT", first + "/document", edit, 409);
+        request("GET", first + "/document?skill=..", null, 400);
+    }
+
+    @Test
     void servesScopedSnapshotAndIdempotentWritesThroughAuthenticatedApi() throws Exception {
         assertThat(client.send(HttpRequest.newBuilder(uri("/personal")).POST(HttpRequest.BodyPublishers.noBody()).build(),
             HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);

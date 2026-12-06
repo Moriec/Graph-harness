@@ -62,6 +62,25 @@ final class KernelController {
         return store.openPersonal();
     }
 
+    private ProjectDocuments documents(String projectId) {
+        return new ProjectDocuments(store.database().read(connection -> KernelStore.project(connection, projectId)));
+    }
+
+    @GetMapping("/projects/{projectId}/documents")
+    ProjectDocuments.Catalog listDocuments(@PathVariable String projectId) {
+        return documents(projectId).list();
+    }
+
+    @GetMapping("/projects/{projectId}/document")
+    ProjectDocuments.Document readDocument(@PathVariable String projectId, @RequestParam(required = false) String skill) {
+        return documents(projectId).read(skill);
+    }
+
+    @PutMapping("/projects/{projectId}/document")
+    ProjectDocuments.Document saveDocument(@PathVariable String projectId, @RequestBody ProjectDocuments.Edit edit) {
+        return documents(projectId).save(edit);
+    }
+
     @GetMapping("/projects/{projectId}/snapshot")
     Snapshot snapshot(@PathVariable String projectId) {
         return store.snapshot(projectId);

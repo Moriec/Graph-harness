@@ -19,6 +19,8 @@ import { ProjectBudgets } from './project-budgets';
 import { ProjectGraph } from './project-graph';
 import { ProjectCommandReview } from './project-command-review';
 import { ProjectMemory } from './project-memory';
+import { ProjectDocuments } from './project-documents';
+import { ProjectMcp } from './project-mcp';
 import { ProjectPresetSelector } from './project-preset-selector';
 import { ProjectPresets } from './project-presets';
 import { ProjectComparison } from './project-comparison';
@@ -142,7 +144,7 @@ export function Projects({ api, target, ready, navigation, onShow }: ProjectsPro
   </>;
 }
 
-type ProjectPage = 'overview' | 'new' | 'decision' | 'graph' | 'board' | 'history' | 'presets' | 'comparisons' | 'commands' | 'memory' | 'budgets';
+type ProjectPage = 'overview' | 'new' | 'decision' | 'graph' | 'board' | 'history' | 'presets' | 'comparisons' | 'commands' | 'memory' | 'budgets' | 'documents' | 'mcp';
 
 function ProjectDetails({ service, project, ready, viewportKey }: {
   service: ProjectApi; project: KernelProject; ready: boolean; viewportKey: string;
@@ -399,7 +401,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         <button aria-pressed={page==='graph'} onClick={()=>returnAgent?returnToGraph():setPage('graph')}>Граф</button>
         {project.kind==='repository' && <button aria-pressed={page==='board'} onClick={()=>{setReturnAgent('');setPage('board');}}>Доска</button>}
         <details className="workspace-tools"><summary>Инструменты</summary><div>{([
-          ['history','Разговоры и запуски'],['memory','Память'],['budgets','Бюджет'],...(project.kind==='repository' ? [['presets','Пресеты'],['comparisons','Сравнение'],['commands','Команды']] : []),
+          ['history','Разговоры и запуски'],['memory','Память'],['budgets','Бюджет'],['mcp','Серверы MCP'],...(project.kind==='repository' ? [['documents','Навыки и инструкции'],['presets','Пресеты'],['comparisons','Сравнение'],['commands','Команды']] : []),
         ] as [ProjectPage,string][]).map(([id,label])=><button key={id} onClick={event=>{event.currentTarget.closest('details')!.open=false;setOverviewTask(undefined);setWorkOrigin('');setPage(id);}}>{label}</button>)}</div></details>
       </nav>
       {project.kind==='repository' && <div hidden={page!=='overview'}><WorkOverview activePage={page==='overview'} project={api} snapshot={snapshot} tasks={tasks} boardLoaded={boardLoaded} boardError={boardError} activity={activity} syncError={readError} ready={ready}
@@ -466,6 +468,8 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         <ProjectCommandReview project={api} active={page === 'commands'} ready={ready} agentName={agentName} />
       </div>}
       {page === 'budgets' && <ProjectBudgets project={api} ready={ready} runs={snapshot.runs} />}
+      {page === 'documents' && project.kind === 'repository' && <ProjectDocuments key={project.id} project={api} ready={ready} />}
+      {page === 'mcp' && <ProjectMcp key={project.id} project={api} ready={ready} />}
       {page === 'memory' && (sessionId
         ? <ProjectMemory key={sessionId} project={api} sessionId={sessionId} ready={ready} />
         : <p className="field-note">Откройте разговор в проекте для поиска по памяти.</p>)}

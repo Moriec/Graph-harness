@@ -11,6 +11,9 @@ import { useVertexRoute, VertexRouteFields } from './vertex-route';
 import type { RouteSelection } from './route-selection';
 import { AddAgentTemplate } from './agent-templates';
 import { templateConfiguration } from './agent-template-api';
+import { withoutVertex } from './remove-vertex';
+import { ProjectSkillFields } from './project-documents';
+import { VertexMcp } from './vertex-mcp';
 import { SessionInspector } from './session-inspector';
 import type { GraphActivity } from './graph-activity';
 import type {
@@ -81,6 +84,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adding, setAdding] = useState<'agent' | 'link' | 'template' | null>(null);
   const [templateSaved, setTemplateSaved] = useState<string | null>(null);
+  const [removal, setRemoval] = useState<{ id: string; revision: number } | null>(null);
   const persistedViewport = useMemo(() => viewportFromStorage(viewportKey), [viewportKey]);
   const localPositions = useRef(new Map<string, XYPosition>());
   const pendingWrites = useRef(new Map<string, Promise<unknown>>());
@@ -184,11 +188,13 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
     if (!ready || busy) return;
     setBusy(true);
     try {
-      onGraph(await project.saveGraph({
+      const saved = await project.saveGraph({
         ...next, commandId: crypto.randomUUID(), expectedRevision: graph.revision,
-      }));
+      });
+      onGraph(saved);
       setAdding(null);
       setError('');
+      return saved;
     } catch (failure) {
       setError(errorMessage(failure, 'Не удалось сохранить граф.'));
     } finally {
@@ -206,11 +212,23 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
       effort !== existing?.route?.effort;
     const instructions = String(form.get('instructions') ?? '');
     const selectedTools = form.getAll('permissions').map(String);
-    const shownTools = ['read_goal', 'list_peers'];
+    const skills = form.getAll('skillRefs').map(String);
+    if (skills.length > 32) {
+      setError('Выберите до 32 навыков для одного агента.');
+      return;
+    }
+    if (skills.some(skill => !existing?.skillRefs?.includes(skill)) && !selectedTools.includes('file_read')) {
+      setError('Чтобы агент мог использовать выбранный навык, разрешите ему читать файлы проекта.');
+      return;
+    }
+    const shownTools = ['read_goal', 'list_peers', ...form.getAll('managedPermission').map(String)];
+    if (snapshot.project.kind === 'repository') shownTools.push('file_read');
     if (snapshot.project.kind === 'personal') shownTools.push(...personalPermissions.map(({ id }) => id));
     const permissions = [...new Set([...(existing?.permissions ?? []).filter((id) =>
       !shownTools.includes(id)), ...selectedTools])];
     const updated = { ...existing, id: existing?.id ?? crypto.randomUUID(), name, instructions, permissions,
+      mcpRefs: form.getAll('mcpRef').map(String),
+      ...(form.has('skillRefsLoaded') ? { skillRefs: skills } : {}),
       ...(changedRoute ? { model: undefined, route: value.connectionId ? { ...existing?.route, ...value, effort } : undefined } : {}),
     };
     const agents = existing ? graph.agents.map((entry) => entry.id === updated.id ? updated : entry) : [...graph.agents, updated];
@@ -266,7 +284,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
       </button>
       <span className="field-note">Ревизия {graph.revision}</span>
     </div>
-    {adding === 'agent' && <AgentForm llm={llm} active={ready && visible} editable={editable} onSave={saveAgent} onClose={() => setAdding(null)} />}
+    {adding === 'agent' && <AgentForm project={project} llm={llm} active={ready && visible} editable={editable} onSave={saveAgent} onClose={() => setAdding(null)} />}
     {adding === 'template' && <AddAgentTemplate project={project} projectId={snapshot.project.id} llm={llm}
       revision={graph.revision} editable={editable}
       onAdd={(updated) => {
@@ -332,8 +350,8 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
         <SessionInspector key={agent.id} agent={agent} snapshot={snapshot} tasks={tasks} activity={activity} project={project}
           boardError={boardError} ready={ready && visible} onSession={onSession} onTask={onTask} />
         <details className="node-settings" onToggle={event => setSettingsOpen(event.currentTarget.open)}><summary>Настройки вершины</summary>
-        <AgentForm key={snapshot.project.kind === 'personal' ? agent.id + ':' + graph.revision : JSON.stringify([agent.id, agent.route, agent.model])}
-          llm={llm} active={ready && visible && settingsOpen} agent={agent} isEntry={graph.entryAgentId === agent.id}
+        <AgentForm key={JSON.stringify([agent, graph.entryAgentId])}
+          project={project} llm={llm} active={ready && visible && settingsOpen} agent={agent} isEntry={graph.entryAgentId === agent.id}
           personal={snapshot.project.kind === 'personal'} editable={editable} onSave={saveAgent} />
         <button type="button" disabled={!editable} onClick={() => { void saveTemplate(agent); }}>Сохранить как шаблон</button>
         {templateSaved === agent.id && <p role="status">Шаблон сохранён в разделе «Агенты».</p>}
@@ -350,6 +368,36 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
           </li>;
         })}</ul>
         </details>
+        {snapshot.project.kind === 'repository' && (removal?.id === agent.id && removal.revision === graph.revision
+          ? <form className="surface graph-form" aria-label="Подтверждение удаления агента" onSubmit={async event => {
+            event.preventDefault();
+            const replacement = new FormData(event.currentTarget).get('replacement');
+            const next = withoutVertex(graph, agent.id, replacement ? String(replacement) : null);
+            if (await save(next)) {
+              setRemoval(null);
+              setSelected(next.entryAgentId);
+              setNeighbors(false);
+            }
+          }}>
+            <h4>Удалить «{agent.name}» из графа?</h4>
+            <p>Вместе с агентом будут удалены его связи ({graph.links.filter(link =>
+              link.fromAgentId === agent.id || link.toAgentId === agent.id).length}).</p>
+            {agent.id === graph.entryAgentId && (graph.agents.length > 1
+              ? <label>Кто будет принимать новые поручения?
+                <select required name="replacement" defaultValue="" disabled={busy}>
+                  <option value="" disabled>Выберите входного агента</option>
+                  {graph.agents.filter(item => item.id !== agent.id).map(item =>
+                    <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              : <p>Граф станет пустым. Для нового поручения потребуется добавить агента.</p>)}
+            <div className="project-toolbar">
+              <button type="submit" disabled={!editable}>Подтвердить удаление</button>
+              <button type="button" disabled={busy} onClick={() => setRemoval(null)}>Отмена</button>
+            </div>
+          </form>
+          : <button type="button" disabled={!editable} onClick={() =>
+            setRemoval({ id: agent.id, revision: graph.revision })}>Удалить агента из графа</button>)}
       </> : <div className="inspector-empty"><h3>Инспектор вершины</h3><p>Выберите вершину на графе, чтобы открыть её сессии и поручения.</p></div>}
       </aside>
     </div>
@@ -357,8 +405,8 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
   </section>;
 }
 
-function AgentForm({ llm, active, agent, isEntry, personal, editable, onSave, onClose }: {
-  llm: LlmOperations; active: boolean;
+function AgentForm({ project, llm, active, agent, isEntry, personal, editable, onSave, onClose }: {
+  project: ProjectResource; llm: LlmOperations; active: boolean;
   agent?: GraphAgent; isEntry?: boolean; personal?: boolean; editable: boolean;
   onSave: (event: FormEvent<HTMLFormElement>, value: RouteSelection, effort?: string, agent?: GraphAgent) => void;
   onClose?: () => void;
@@ -376,6 +424,12 @@ function AgentForm({ llm, active, agent, isEntry, personal, editable, onSave, on
     <VertexRouteFields picker={picker} effort={effort} onEffortChange={setEffort} />
     {!agent?.route?.connectionId && agent?.model && <p className="field-note">Прежняя модель без подключения: {agent.model}</p>}
     <label>Инструкции <textarea name="instructions" defaultValue={agent?.instructions} /></label>
+    {!personal && <>
+      <label className="checkbox"><input type="checkbox" name="permissions" value="file_read"
+        defaultChecked={agent?.permissions?.includes('file_read')} /> Читать файлы проекта с правилами AGENTS.md и выбранными навыками</label>
+      {active && <ProjectSkillFields project={project} selected={agent?.skillRefs ?? []} disabled={!editable} />}
+    </>}
+    <VertexMcp project={project} agent={agent} active={active} />
     <label className="checkbox"><input type="checkbox" name="permissions" value="read_goal"
       defaultChecked={agent?.permissions?.includes('read_goal')} /> Читать цель</label>
     <label className="checkbox"><input type="checkbox" name="permissions" value="list_peers"

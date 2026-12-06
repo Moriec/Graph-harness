@@ -37,6 +37,15 @@ export interface CommandReview {
 
 export type MemoryFilter = { query: string } | { id: string } | { taskId: string };
 
+export interface MemoryProposal {
+  id: string;
+  sessionId: string;
+  messageId: string;
+  kind: string;
+  text: string;
+  taskId: string | null;
+}
+
 export interface MemoryHit {
   finding: {
     id: string;

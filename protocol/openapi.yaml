@@ -5,6 +5,90 @@ info:
 security:
   - localToken: []
 paths:
+  /api/v1/kernel/projects/{projectId}/documents:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' } ]
+    get:
+      operationId: listProjectDocuments
+      summary: List named project skills in the current Git commit
+      responses:
+        '200':
+          description: Snapshot identity and available skill files
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, branch, skills]
+                properties:
+                  revision: { type: string }
+                  branch: { type: string }
+                  skills: { type: array, items: { type: string } }
+  /api/v1/kernel/projects/{projectId}/document:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' } ]
+    get:
+      operationId: readProjectDocument
+      summary: Read root AGENTS.md or a named project SKILL.md from Git
+      parameters:
+        - { name: skill, in: query, schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' } }
+      responses:
+        '200':
+          description: Committed document, with null content for a missing file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectDocument' }
+    put:
+      operationId: saveProjectDocument
+      summary: Commit one UTF-8 project document to the current branch for subsequent runs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedRevision, expectedBranch, content]
+              properties:
+                expectedRevision: { type: string }
+                expectedBranch: { type: string }
+                skill: { type: [string, 'null'], pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+                content: { type: string, description: Up to 24000 UTF-8 bytes }
+      responses:
+        '200':
+          description: Published document and commit identity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectDocument' }
+        '400': { description: Invalid name, document, repository or file type }
+        '409': { description: Changed branch or revision, concurrent modification or unfinished Git operation }
+  /api/v1/kernel/projects/{projectId}/mcp-servers:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' } ]
+    get:
+      operationId: listProjectMcpServers
+      responses:
+        '200':
+          description: Endpoints registered for the selected project
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ProjectMcpServer' } }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    post:
+      operationId: registerProjectMcpServer
+      summary: Discover compatible tools and persist the registration after a successful probe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectMcpServer' }
+      responses:
+        '200': { $ref: '#/components/responses/ProjectMcpTools' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/mcp-servers/{id}/tools:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9]{0,15}$' } }
+    get:
+      operationId: discoverProjectMcpTools
+      responses:
+        '200': { $ref: '#/components/responses/ProjectMcpTools' }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/projects/{projectId}/work-decisions:
     parameters: [ { $ref: '#/components/parameters/KernelProjectId' } ]
     get:
@@ -1870,6 +1954,18 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    ProjectMcpTools:
+      description: Compatible tools with exact graph permission names
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              type: object
+              required: [name, description]
+              properties:
+                name: { type: string }
+                description: { type: string }
     AgentTemplate:
       description: Saved template and its current version
       content:
@@ -1909,6 +2005,19 @@ components:
               code: { type: string }
               message: { type: string }
   schemas:
+    ProjectDocument:
+      type: object
+      required: [revision, branch, content]
+      properties:
+        revision: { type: string }
+        branch: { type: string }
+        content: { type: [string, 'null'] }
+    ProjectMcpServer:
+      type: object
+      required: [id, url]
+      properties:
+        id: { type: string, pattern: '^[a-z][a-z0-9]{0,15}$' }
+        url: { type: string, format: uri, description: 'Streamable HTTP endpoint on 127.0.0.1 with explicit port' }
     AgentTemplate:
       type: object
       required: [id, version, configuration]

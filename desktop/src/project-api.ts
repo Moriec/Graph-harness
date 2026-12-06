@@ -1,6 +1,8 @@
+import type { McpServer } from './project-mcp-api';
 import { agentTemplatesApi } from './agent-template-api';
 import type { AgentTemplateAdd, AgentTemplateSelection } from './agent-template-api';
 import type { BudgetInput, Harness } from './llm';
+import type { DocumentEdit } from './project-document-api';
 import type { MemoryFilter } from './project-owner-api';
 
 export interface KernelProject {
@@ -208,6 +210,9 @@ export function projectApi(api: Harness, targetId: number) {
     calendarProposals: () => api.getCalendarProposals(targetId),
     confirmCalendarProposal: (id: string) => api.confirmCalendarProposal(targetId, id),
     forProject: (id: string) => ({
+      listMcpServers: () => api.listProjectMcpServers(targetId, id),
+      registerMcpServer: (server: McpServer) => api.registerProjectMcpServer(targetId, id, server),
+      discoverMcpTools: (serverId: string) => api.discoverProjectMcpTools(targetId, id, serverId),
       templates: agentTemplatesApi(api, targetId),
       previewAgentTemplate: (selection: AgentTemplateSelection) => api.previewAgentTemplate(targetId, id, selection),
       addAgentTemplate: (input: AgentTemplateAdd) => api.addAgentTemplate(targetId, id, input),
@@ -224,6 +229,8 @@ export function projectApi(api: Harness, targetId: number) {
       commandReview: (ticket: string) => api.getCommandReview(targetId, id, ticket),
       commandReviews: () => api.getCommandReviews(targetId, id),
       decideCommand: (ticket: string, approve: boolean) => api.decideCommand(targetId, id, ticket, approve),
+      memoryProposals: (sessionId: string) => api.getMemoryProposals(targetId, id, sessionId),
+      confirmMemoryProposal: (sessionId: string, proposalId: string) => api.confirmMemoryProposal(targetId, id, sessionId, proposalId),
       searchMemory: (sessionId: string, filter: MemoryFilter) => api.searchMemory(targetId, id, sessionId, filter),
       memorySource: (sessionId: string, findingId: string) => api.getMemorySource(targetId, id, sessionId, findingId),
       usage: (runId: string) => api.getUsageSummary(targetId, { projectId: id, runId }),
@@ -233,6 +240,9 @@ export function projectApi(api: Harness, targetId: number) {
       changes: (cursor: string) => api.getKernelChanges(targetId, id, cursor),
       messages: (sessionId: string) => api.getKernelMessages(targetId, id, sessionId),
       startRun: (commandId: string, goal: string) => api.startKernelRun(targetId, id, commandId, goal),
+      documents: () => api.getProjectDocuments(targetId, id),
+      document: (skill: string | null) => api.getProjectDocument(targetId, id, skill),
+      saveDocument: (edit: DocumentEdit) => api.saveProjectDocument(targetId, id, edit),
       saveGraph: (graph: GraphChange) => api.saveKernelGraph(targetId, id, graph),
       savePosition: (agentId: string, commandId: string, position: { x: number; y: number }) =>
         api.saveKernelPosition(targetId, id, agentId, commandId, position),
