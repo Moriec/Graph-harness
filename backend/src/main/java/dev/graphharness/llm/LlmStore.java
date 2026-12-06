@@ -1,6 +1,7 @@
 package dev.graphharness.llm;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import dev.graphharness.kernel.TelegramTokenCipher;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -25,7 +26,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
-final class LlmStore {
+final class LlmStore implements TelegramTokenCipher {
     private static final byte FIRST_VERSION = 1;
     private static final byte FILE_VERSION = 2;
     private static final int NONCE_BYTES = 12;
@@ -91,6 +92,30 @@ final class LlmStore {
             }
         }
         state = next;
+    }
+
+    @Override
+    public byte[] sealTelegramToken(String token) throws GeneralSecurityException {
+        byte[] nonce = new byte[NONCE_BYTES];
+        random.nextBytes(nonce);
+        byte[] ciphertext = telegramCipher(Cipher.ENCRYPT_MODE, nonce).doFinal(token.getBytes(StandardCharsets.UTF_8));
+        return ByteBuffer.allocate(nonce.length + ciphertext.length).put(nonce).put(ciphertext).array();
+    }
+
+    @Override
+    public String openTelegramToken(byte[] sealed) throws GeneralSecurityException {
+        if (sealed.length < NONCE_BYTES + TAG_BITS / 8) throw new GeneralSecurityException("Invalid credential");
+        byte[] nonce = java.util.Arrays.copyOf(sealed, NONCE_BYTES);
+        byte[] clear = telegramCipher(Cipher.DECRYPT_MODE, nonce).doFinal(sealed, nonce.length, sealed.length - nonce.length);
+        return new String(clear, StandardCharsets.UTF_8);
+    }
+
+    private Cipher telegramCipher(int mode, byte[] nonce) throws GeneralSecurityException {
+        if (!persistent()) throw new GeneralSecurityException("Persistent credential storage is unavailable");
+        var cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(mode, key, new GCMParameterSpec(TAG_BITS, nonce));
+        cipher.updateAAD("graph-harness/telegram-token/v1".getBytes(StandardCharsets.UTF_8));
+        return cipher;
     }
 
     boolean persistent() {

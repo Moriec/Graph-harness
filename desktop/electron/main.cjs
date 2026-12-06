@@ -6,6 +6,7 @@ const { pathToFileURL } = require('node:url');
 const { connectLocalService } = require('./backend.cjs');
 const { createServiceRouter } = require('./service-router.cjs');
 const { servicePreference } = require('./service-preference.cjs');
+const { registerTelegramHandlers } = require('./telegram-settings.cjs');
 const { prepareLlmStorage } = require('./llm-storage.cjs');
 
 const rendererPath = join(__dirname, '..', 'dist', 'index.html');
@@ -37,6 +38,13 @@ function registerHandlers(router) {
     });
   }
 
+  registerTelegramHandlers(handle, router, async target => {
+    const destination = target.address ? `${target.label} (${target.address})` : target.label;
+    const options = { title: `Выбрать токен Telegram для службы «${destination}»`, properties: ['openFile', 'showHiddenFiles'] };
+    const window = BrowserWindow.getFocusedWindow();
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    return result.canceled ? null : result.filePaths[0];
+  });
   handle('backend:health', router.health);
   handle('backend:target', router.target);
   handle('backend:select', router.select);

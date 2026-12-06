@@ -433,16 +433,33 @@ paths:
   /api/v1/kernel/personal/telegram:
     get:
       operationId: getTelegramBinding
-      summary: Read whether the owner is bound
+      summary: Read the bot configuration and the owner's chat binding on the selected service
       responses:
         '200':
-          description: Success
+          description: Configuration and chat binding status
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/OwnerTelegramStatus'
-        default:
-          $ref: '#/components/responses/KernelProblem'
+              schema: { $ref: '#/components/schemas/OwnerTelegramStatus' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    put:
+      operationId: configureOwnerTelegramBot
+      summary: Verify the bot, persist its token and start personal model replies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, format: password, writeOnly: true }
+      responses:
+        '200':
+          description: Configuration accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerTelegramStatus' }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/personal/telegram/bind:
     post:
       operationId: createTelegramBinding
@@ -2304,9 +2321,13 @@ components:
 
     OwnerTelegramStatus:
       type: object
-      required: [bound]
+      required: [bound, configured, botUsername, modelReplies, managedExternally]
       properties:
-        bound: { type: boolean }
+        bound: { type: boolean, description: An owner has bound a private chat }
+        configured: { type: boolean, description: The running Telegram adapter has authenticated its bot }
+        botUsername: { type: [string, 'null'], description: Bot username without the leading at sign when available }
+        modelReplies: { type: boolean, description: Ordinary private messages are routed to the personal model }
+        managedExternally: { type: boolean, description: The host manages the bot credentials }
     OwnerTelegramBinding:
       type: object
       required: [code, expiresAt]

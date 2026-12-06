@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('harness', {
+  getTelegramStatus: id => ipcRenderer.invoke('telegram:status', id),
+  configureTelegram: (id, token) => ipcRenderer.invoke('telegram:configure', id, token),
+  configureTelegramFile: id => ipcRenderer.invoke('telegram:configure-file', id),
+  createTelegramBinding: id => ipcRenderer.invoke('telegram:bind', id),
   getServiceTarget: () => ipcRenderer.invoke('backend:target'),
   selectService: (input) => ipcRenderer.invoke('backend:select', input),
   getWorkDecisions: (targetId, id) => ipcRenderer.invoke('kernel:work-decisions', targetId, id),

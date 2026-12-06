@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Telegram settings regression</title>
+<div id="root"></div><output id="result">Running</output>
+<script type="module">
+  import { act, createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const query = selector => document.querySelector(selector);
+  const text = () => query('#root').textContent;
+  const button = label => [...document.querySelectorAll('button')].find(item => item.textContent === label);
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  function check(condition, message) { if (!condition) throw Error(message); }
+  try {
+    const { TelegramSettings } = await import('../../src/telegram-settings.tsx');
+    const root = createRoot(query('#root'));
+    let state = { configured: false, bound: false, botUsername: null, modelReplies: false, managedExternally: false };
+    let generation = 0;
+    const ids = [];
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { copied = value; } } });
+    const api = {
+      async getTelegramStatus(id) { ids.push(id); return { ...state }; },
+      async configureTelegram(id, token) {
+        ids.push(id);
+        check(token === '123:fixture', 'typed token missing');
+        return state = { ...state, configured: true, botUsername: 'fixture_bot', modelReplies: true };
+      },
+      async createTelegramBinding(id) {
+        ids.push(id);
+        return { code: 'fixture-' + ++generation, expiresAt: new Date(Date.now() + (generation === 1 ? 500 : 60000)).toISOString() };
+      },
+    };
+    const target = { id: 17, label: 'Тестовый сервер', mode: 'remote', address: '127.0.0.1:12345' };
+    await act(async () => root.render(createElement(TelegramSettings, { api, target })));
+    check(text().includes(target.label) && text().includes(target.address), 'missing secret destination');
+    const field = query('input[type=password]');
+    check(field && button('Выбрать файл с токеном'), 'credential inputs unavailable');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '123:fixture');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => field.form.requestSubmit());
+    check(text().includes('@fixture_bot') && text().includes('/bind fixture-1'), 'missing automatic binding command');
+    check(field.labels[0].textContent.includes('Новый токен того же бота'), 'missing credential rotation constraint');
+    check(!document.documentElement.outerHTML.includes('value="123:fixture"') && !text().includes('123:fixture'), 'token retained');
+    await act(async () => button('Скопировать команду').click());
+    check(copied === '/bind fixture-1' && text().includes('Команда скопирована'), 'copy did not put the current command on the clipboard');
+    await act(async () => wait(700));
+    check(!text().includes('/bind fixture-1') && text().includes('истёк'), 'expired command remained active');
+    await act(async () => button('Получить новый код').click());
+    check(text().includes('/bind fixture-2'), 'renewed code missing');
+    state = { ...state, bound: true };
+    await act(async () => wait(2800));
+    check(text().includes('Чат привязан') && !text().includes('/bind fixture-2'), 'did not observe binding');
+    check(ids.every(id => id === 17), 'request escaped selected target');
+    state = { ...state, configured: false, botUsername: null, modelReplies: false };
+    await act(async () => wait(2500));
+    check(text().includes('Чат привязан') && text().includes('Нет подключения к боту'), 'lost binding status during bot outage');
+    check(field.labels[0].textContent.includes('Новый токен того же бота'), 'lost credential rotation constraint during outage');
+    state = { ...state, managedExternally: true };
+    await act(async () => root.render(createElement(TelegramSettings, { key: 18, api, target: { ...target, id: 18 } })));
+    check(!query('input[type=password]') && !button('Выбрать файл с токеном'), 'external credentials were editable');
+    await act(async () => root.unmount());
+    query('#result').textContent = 'PASS';
+  } catch (error) {
+    query('#result').textContent = 'FAIL: ' + error.message;
+  }
+</script>

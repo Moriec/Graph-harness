@@ -35,6 +35,17 @@ function memoryPath(id, sessionId) {
   return `${projectPath(id)}/sessions/${resourceId(sessionId)}/memory`;
 }
 
+// Upstream errors may echo submitted credentials. Only local messages cross Telegram IPC.
+const telegramErrors = new Map([
+  ['telegram_bot_mismatch', 'К этому профилю подключён другой бот. Укажите токен прежнего бота.'],
+  ['telegram_legacy_binding', 'Запустите службу с прежним файлом токена, чтобы подтвердить бота для существующей привязки.'],
+  ['telegram_busy', 'Telegram обслуживает другой экземпляр службы. Настройте бота в нём или остановите этот экземпляр.'],
+  ['telegram_managed_externally', 'Токен задан в настройках запуска службы. Измените его в указанном там файле.'],
+  ['telegram_storage_unavailable', 'Защищённое хранилище токена недоступно. Проверьте настройки хранилища на хосте службы.'],
+  ['telegram_unavailable', 'Не удалось связаться с Telegram. Проверьте подключение службы и повторите попытку.'],
+  ['telegram_already_bound', 'Чат уже привязан.'],
+]);
+
 function createKernelClient({ endpoint, token }) {
   async function request(method, path, body, timeout = 8_000, allowEmpty = false) {
     let response;
@@ -62,6 +73,23 @@ function createKernelClient({ endpoint, token }) {
       throw error;
     }
     return value;
+  }
+
+  async function telegramStatus(method, body) {
+    let value;
+    try {
+      value = await request(method, '/personal/telegram', body, 25_000);
+    } catch (error) {
+      const fallback = method === 'PUT' ? 'Не удалось подключить бота. Проверьте токен и доступ службы к Telegram.'
+        : 'Не удалось получить состояние Telegram.';
+      throw Error(telegramErrors.get(error.code) ?? fallback);
+    }
+    const { configured, bound, botUsername, modelReplies, managedExternally } = value;
+    if ([configured, bound, modelReplies, managedExternally].some(flag => typeof flag !== 'boolean')
+        || !(botUsername === null || typeof botUsername === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(botUsername))) {
+      throw Error('Служба вернула неизвестный формат настроек Telegram. Проверьте версию службы.');
+    }
+    return { configured, bound, botUsername, modelReplies, managedExternally };
   }
 
   function budgetScope(id, runId) {
@@ -169,6 +197,23 @@ function createKernelClient({ endpoint, token }) {
     executeTurn: (id, sessionId, commandId, text) => request(
       'POST', `${projectPath(id)}/sessions/${resourceId(sessionId)}/turns`, { commandId, text }, 100_000,
     ),
+    telegramStatus: () => telegramStatus('GET'),
+    configureTelegram(token) {
+      if (typeof token !== 'string' || token.length > 512 || !/^\d+:[A-Za-z0-9_-]+$/.test(token.trim())) {
+        throw Error('Укажите токен Telegram от BotFather.');
+      }
+      return telegramStatus('PUT', { token: token.trim() });
+    },
+    async createTelegramBinding() {
+      try {
+        const { code, expiresAt } = await request('POST', '/personal/telegram/bind');
+        if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(code)
+            || typeof expiresAt !== 'string' || !Number.isFinite(Date.parse(expiresAt))) throw Error();
+        return { code, expiresAt };
+      } catch (error) {
+        throw Error(telegramErrors.get(error.code) ?? 'Не удалось получить код привязки.');
+      }
+    },
     openPersonal: () => request('POST', '/personal'),
     createPersonalSession: (id, commandId) => request('POST', `${projectPath(id)}/personal-sessions`, { commandId }),
     calendarProposals: (sessionId) => request('GET', '/personal/calendar/proposals' + calendarSessionQuery(sessionId)),

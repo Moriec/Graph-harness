@@ -85,7 +85,21 @@ export interface BudgetView {
   remaining: { tokens: number | null; money: number | null };
 }
 
+export interface TelegramStatus {
+  configured: boolean;
+  bound: boolean;
+  botUsername: string | null;
+  modelReplies: boolean;
+  managedExternally: boolean;
+}
+
+export interface TelegramBinding { code: string; expiresAt: string }
+
 export interface Harness {
+  getTelegramStatus(targetId: number): Promise<TelegramStatus>;
+  configureTelegram(targetId: number, token: string): Promise<TelegramStatus>;
+  configureTelegramFile(targetId: number): Promise<TelegramStatus | null>;
+  createTelegramBinding(targetId: number): Promise<TelegramBinding>;
   listProjectMcpServers(targetId: number, project: string): Promise<McpServer[]>;
   registerProjectMcpServer(targetId: number, project: string, server: McpServer): Promise<McpTool[]>;
   discoverProjectMcpTools(targetId: number, project: string, serverId: string): Promise<McpTool[]>;

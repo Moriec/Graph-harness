@@ -8,20 +8,49 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 final class TelegramApi implements AutoCloseable {
     private static final JsonMapper JSON = new JsonMapper();
-    private final URI endpoint;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+    private volatile URI endpoint;
+    private final HttpClient http;
+
+    @Component
+    static class Factory {
+        TelegramApi open(String token) {
+            return new TelegramApi(URI.create("https://api.telegram.org"), token);
+        }
+    }
+
+    private final long botId;
 
     TelegramApi(URI host, String token) {
-        if (!token.matches("[0-9]{5,}:[A-Za-z0-9_-]+")) {
+        if (token == null || !token.matches("[1-9][0-9]{4,17}:[A-Za-z0-9_-]{1,200}")) {
             throw new IllegalArgumentException("Invalid Telegram bot token");
         }
+        botId = Long.parseLong(token.substring(0, token.indexOf(':')));
         endpoint = host.resolve("/bot" + token + "/");
+        http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+    }
+
+    long botId() { return botId; }
+
+    void useCredential(TelegramApi verified) {
+        if (botId != verified.botId) throw new IllegalArgumentException("Bot identity mismatch");
+        endpoint = verified.endpoint;
+    }
+
+    String username() throws InterruptedException {
+        var user = call("getMe", Map.of());
+        String username = user.path("username").asString("");
+        if (!user.path("is_bot").asBoolean(false) || user.path("id").asLong() != botId
+                || !username.matches("[A-Za-z0-9_]{1,32}")) {
+            throw new Failure(0);
+        }
+        return username;
     }
 
     List<OwnerChannel.Incoming> updates(long offset) throws InterruptedException {
@@ -57,6 +86,9 @@ final class TelegramApi implements AutoCloseable {
             .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload))).build();
         try {
             var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 401 || response.statusCode() == 404) {
+                throw new Failure(0, true);
+            }
             var body = JSON.readTree(response.body());
             if (response.statusCode() == 429) {
                 int delay = Math.max(1, Math.min(60, body.path("parameters").path("retry_after").asInt(1)));
@@ -80,9 +112,14 @@ final class TelegramApi implements AutoCloseable {
     static final class Failure extends RuntimeException {
         private final int retrySeconds;
 
-        Failure(int retrySeconds) {
+        final boolean rejected;
+
+        Failure(int retrySeconds) { this(retrySeconds, false); }
+
+        Failure(int retrySeconds, boolean rejected) {
             super("Telegram Bot API request failed");
             this.retrySeconds = retrySeconds;
+            this.rejected = rejected;
         }
 
         int retrySeconds() {
