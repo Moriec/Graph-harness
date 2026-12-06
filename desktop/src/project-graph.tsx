@@ -125,7 +125,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
             positionFallback(graph.agents.findIndex((entry) => entry.id === id)),
           data: { label: <div className="node-body">
             <span className="node-name"><span className="node-glyph" aria-hidden="true">◇</span>{name}</span>
-            <span className="node-meta">{graph.entryAgentId === id && <span>Вход · </span>}
+            <span className="node-meta">
               {waiting > 0 && <span className="node-wait">Ожидание · {waiting}</span>}
               {waiting > 0 && active > 0 && ' · '}
               {active > 0 && <span>В работе · {active}</span>}
@@ -478,7 +478,7 @@ function AgentForm({ project, llm, active, agent, isEntry, personal, editable, o
     {personal && personalPermissions.map(({ id, label }) => <label key={id} className="checkbox">
       <input type="checkbox" name="permissions" value={id} defaultChecked={agent?.permissions?.includes(id)} /> {label}
     </label>)}
-    <label className="checkbox"><input type="checkbox" name="entry" defaultChecked={isEntry} disabled={isEntry} /> Входная вершина</label>
+    <label className="checkbox"><input type="checkbox" name="entry" defaultChecked={isEntry} disabled={isEntry} /> Начинает новые поручения</label>
     <div className="project-toolbar">
       <button className="primary" type="submit" disabled={!editable || !picker.valid}>{agent ? 'Сохранить' : 'Добавить вершину'}</button>
       {onClose && <button type="button" onClick={onClose}>Отмена</button>}
