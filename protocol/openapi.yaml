@@ -777,7 +777,34 @@ paths:
               required: [commandId, agentId, checkScript]
               properties:
                 commandId: { $ref: '#/components/schemas/KernelCommandId' }
-                agentId: { type: string, minLength: 1 }
+                agentId: { type: string, minLength: 1, description: Agent responsible for editing the working copy }
+                checkScript: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        '202':
+          description: Queued delegation or persisted result when replaying the same command
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunDelegation' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/runs/{runId}/delegation/team:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - $ref: '#/components/parameters/KernelRunId'
+    post:
+      operationId: startTeamRunDelegation
+      summary: Run dispatcher, developer, and tester turns along directed graph handoffs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandId, agentId, checkScript, dispatcherId, testerId]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                agentId: { type: string, minLength: 1, description: Agent responsible for editing the working copy }
+                dispatcherId: { type: string, minLength: 1, description: Entry agent that hands the assignment to the developer }
+                testerId: { type: string, minLength: 1, description: Agent that reviews the checked patch and the container output }
                 checkScript: { type: string, minLength: 1, maxLength: 4000 }
       responses:
         '202':
@@ -2412,7 +2439,7 @@ components:
       type: object
       required: [state, attempt]
       properties:
-        state: { enum: [idle, queued, developing, checking, passed, failed, interrupted] }
+        state: { enum: [idle, queued, dispatching, developing, checking, reviewing, passed, failed, interrupted] }
         commandId: { type: [string, 'null'] }
         agentId: { type: [string, 'null'] }
         checkScript: { type: [string, 'null'] }
@@ -2424,6 +2451,19 @@ components:
         exitCode: { type: [integer, 'null'] }
         output: { type: [string, 'null'] }
         reason: { type: [string, 'null'] }
+        team:
+          type: [object, 'null']
+          properties:
+            dispatcherId: { type: string }
+            testerId: { type: string }
+            dispatcherSessionId: { type: string, format: uuid }
+            testerSessionId: { type: string, format: uuid }
+            developerFileRoots:
+              type: array
+              items: { type: string }
+            handoff: { type: [string, 'null'] }
+            verdict: { enum: [PASS, REVISE, null] }
+            review: { type: [string, 'null'] }
     MemoryProposal:
       type: object
       required: [id, projectId, sessionId, messageId, kind, text]

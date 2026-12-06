@@ -230,7 +230,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
       return;
     }
     const shownTools = ['read_goal', 'list_peers', ...memoryPermissions.map(({ id }) => id), ...form.getAll('managedPermission').map(String)];
-    if (snapshot.project.kind === 'repository') shownTools.push('file_read', 'file_edit', 'file_tree');
+    if (snapshot.project.kind === 'repository') shownTools.push('file_read', 'file_edit', 'file_tree', 'review');
     if (snapshot.project.kind === 'personal') shownTools.push(...personalPermissions.map(({ id }) => id));
     const permissions = [...new Set([...(existing?.permissions ?? []).filter((id) =>
       !shownTools.includes(id)), ...selectedTools])];
@@ -465,6 +465,8 @@ function AgentForm({ project, llm, active, agent, isEntry, personal, editable, o
         defaultChecked={agent?.permissions?.includes('file_read')} /> Читать файлы проекта с правилами AGENTS.md и выбранными навыками</label>
       <label className="checkbox"><input type="checkbox" name="permissions" value="file_edit"
         defaultChecked={agent?.permissions?.includes('file_edit')} /> Изменять файлы рабочей копии запуска</label>
+      <label className="checkbox"><input type="checkbox" name="permissions" value="review"
+        defaultChecked={agent?.permissions?.includes('review')} /> Проверять результат поручения</label>
       {active && <ProjectSkillFields project={project} selected={agent?.skillRefs ?? []} disabled={!editable} />}
     </>}
     <VertexMcp project={project} agent={agent} active={active} />

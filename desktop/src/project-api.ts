@@ -23,6 +23,7 @@ export interface GraphAgent {
   route?: { connectionId?: string; model?: string; effort?: string; [option: string]: unknown };
   instructions?: string;
   permissions?: string[];
+  fileRoots?: string[] | null;
   skillRefs?: string[];
   mcpRefs?: string[];
   [setting: string]: unknown;

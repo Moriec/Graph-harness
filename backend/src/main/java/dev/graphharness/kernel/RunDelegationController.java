@@ -17,6 +17,16 @@ final class RunDelegationController {
     @PostMapping @ResponseStatus(HttpStatus.ACCEPTED)
     RunDelegation.Status start(@PathVariable String projectId, @PathVariable String runId,
                                @RequestBody RunDelegation.Start request) {
+        if (request.teamRequested()) throw KernelProblem.invalid("Use the team endpoint for a graph delegation");
+        return delegation.start(projectId, runId, request);
+    }
+
+    @PostMapping("/team") @ResponseStatus(HttpStatus.ACCEPTED)
+    RunDelegation.Status startTeam(@PathVariable String projectId, @PathVariable String runId,
+                                   @RequestBody RunDelegation.Start request) {
+        if (request.dispatcherId() == null || request.testerId() == null) {
+            throw KernelProblem.invalid("Team delegation requires both a dispatcher and a tester");
+        }
         return delegation.start(projectId, runId, request);
     }
 

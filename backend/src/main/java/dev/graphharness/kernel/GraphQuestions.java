@@ -61,6 +61,7 @@ final class GraphQuestions {
         throws SQLException {
         requireText(input.text(), "Question text is required");
         var origin = session(connection, projectId, originSessionId);
+        RunDelegation.requireInteractiveSession(connection, projectId, originSessionId, origin.runId());
         Graph currentGraph = KernelStore.graphForRun(connection, projectId, origin.runId());
         GraphPermissions.agent(currentGraph, origin.agentId());
         GraphPermissions.agent(currentGraph, input.targetAgentId());

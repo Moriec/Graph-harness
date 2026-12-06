@@ -76,6 +76,7 @@
     check(starts.length === 2 && starts[0].commandId === starts[1].commandId, 'Retry changed start identity or double-submitted');
     check(runs.length === 2 && runs[0].commandId === runs[1].commandId && runs[0].criteria[0] === 'Проверка проходит', 'Duplicate or wrong run');
     check(starts[1].checkScript === 'sh test.sh' && starts[1].agentId === 'dev' && opened?.session === 'executor', 'Missing executor or check');
+    check(!('dispatcherId' in starts[1]) && !('testerId' in starts[1]), 'Single-agent request included a team');
     check(budgets.length === 2 && budgets[1].id === 'run' && budgets[1].policy.tokenLimit === 48000, 'Wrong budget scope or retry');
     check(!published.length, 'Started work also published the manual task');
     current = { ...starts[1], state: 'developing', attempt: 1 };
@@ -105,6 +106,36 @@
     await type('expected', 'Опубликована');
     await submit();
     check(published.length === 1 && starts.length === 2, 'Publish-only mode launched a delegation');
+    await render(ProjectDelegation, statusProps);
+    const teamGraph = { entryAgentId: 'plain', agents: [...agents, { id: 'tester', name: 'Ирина',
+      route: agents[0].route, permissions: ['file_read', 'review'] }], links: [
+      { fromAgentId: 'plain', toAgentId: 'dev', permissions: ['handoff'] },
+      { fromAgentId: 'dev', toAgentId: 'tester', permissions: ['handoff'] },
+    ] };
+    const teamForm = graph => render(NewWork, { ...formProps, snapshot: { ...snapshot, graph } });
+    await teamForm(teamGraph);
+    check(query('select').value === 'team' && query('[name=developer]').value === 'dev' &&
+      query('[name=tester]').value === 'tester', 'Expected a default graph team');
+    await type('goal', 'Изменить split.sh');
+    await type('expected', 'Результаты разделены');
+    await type('checkScript', 'sh test.sh');
+    await teamForm({ ...teamGraph, links: [teamGraph.links[0]] });
+    check(query('.new-work button[type=submit]').disabled && query('.notice').textContent.includes('→'), 'Missing edge allowed team work');
+    await teamForm(teamGraph);
+    await submit();
+    check(starts[2]?.dispatcherId === 'plain' && starts[2]?.agentId === 'dev' && starts[2]?.testerId === 'tester',
+      'Start did not include the selected three agents');
+    current = { ...starts[2], state: 'passed', sessionId: 'executor', patchVersion: 1, exitCode: 0, output: 'passed 3 cases', attempt: 1,
+      team: { dispatcherId: 'plain', testerId: 'tester', dispatcherSessionId: 's-front', testerSessionId: 's-tester',
+        handoff: 'Проверь три случая', verdict: 'PASS', review: 'Все три случая прошли' } };
+    const visited = [];
+    await render(ProjectDelegation, { ...statusProps, onSession: id => visited.push(id),
+      agentName: id => teamGraph.agents.find(agent => agent.id === id).name });
+    const teamOutput = query('[aria-label="Ход поручения"]').textContent;
+    for (const fragment of ['Читатель', 'Исполнитель', 'Ирина', 'Проверь три случая', 'Принято',
+      'Все три случая прошли', '+fixed', 'passed 3 cases']) check(teamOutput.includes(fragment), 'Missing team result: ' + fragment);
+    for (const role of ['Диспетчер', 'Разработчик', 'Тестировщик']) await click('button[aria-label^="Открыть разговор: ' + role + '"]');
+    check(visited.join(',') === 's-front,executor,s-tester', 'Role conversations point to wrong sessions');
     const tasks = ['generated', 'manual'].map(id => ({
       id, title: id, runId: 'run', expectedResult: 'ok', status: 'accepted', sessionId: 's-' + id, dependencies: [],
     }));
@@ -112,7 +143,7 @@
     api.complete = async id => { completed++; return tasks.find(task => task.id === id); };
     const board = (selectedTask, cursor) => render(ProjectBoard, { snapshot: { ...snapshot, cursor }, tasks, project: api,
       selectedTask, ready: true, onSelect: () => {}, onChanged: () => {} });
-    for (const state of ['queued', 'developing', 'checking']) {
+    for (const state of ['queued', 'dispatching', 'developing', 'checking', 'reviewing']) {
       current = { ...current, state, taskId: 'generated' };
       await board('generated', state);
       check(query('.selected-task button[type=submit]').disabled, 'Enabled manual completion during ' + state);

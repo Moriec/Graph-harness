@@ -138,7 +138,11 @@ final class TurnJournal {
                 return new Reservation(prior, null, null, null, null);
             }
 
-            if (!delegated) RunDelegation.requireInteractiveSession(connection, project, sessionId, session.runId());
+            if (delegated) {
+                RunDelegation.requireTeamTurn(connection, project, session.runId(), sessionId);
+            } else {
+                RunDelegation.requireInteractiveSession(connection, project, sessionId, session.runId());
+            }
             String lease = BoardSessions.attachTurn(connection, project, sessionId, input.leaseId(), input.commandId(), delegated);
             execute(connection, """
                 INSERT INTO session_turns (project_id, session_id, agent_id, command_id, prompt, worker, state, board_lease)

@@ -488,7 +488,8 @@ public final class KernelStore {
     public Message appendMessage(String projectId, String sessionId, AppendMessage input) {
         return command(projectId, input.commandId(), "append_message", new SessionMessage(sessionId, input),
             Message.class, (connection, project) -> {
-                session(connection, projectId, sessionId);
+                var target = session(connection, projectId, sessionId);
+                RunDelegation.requireInteractiveSession(connection, projectId, sessionId, target.runId());
                 if (input.role() == null || !MESSAGE_ROLES.contains(input.role())) {
                     throw KernelProblem.invalid("Message role must be user or assistant");
                 }
