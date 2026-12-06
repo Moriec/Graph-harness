@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Delegation } from './delegation-api';
 import { isDelegationActive } from './delegation-api';
 import { errorMessage } from './llm';
-import type { ProjectResource } from './project-api';
+import type { ProjectResource, RunAcceptance } from './project-api';
 
 const stateLabel: Record<Delegation['state'], string> = {
   idle: '', queued: 'В очереди', developing: 'Агент работает над изменениями',
@@ -27,6 +27,9 @@ const reasonLabel: Record<string, string> = {
   branch_changed: 'Исходная ветка изменилась после создания запуска.',
   invalid_review: 'Тестировщик вернул решение в неверном формате. Требуются PASS или REVISE с объяснением.',
   tester_revise: 'Тестировщик запросил доработку патча.',
+  feedback_link_denied: 'В графе нет разрешённой связи для передачи замечаний от тестировщика разработчику.',
+  feedback_scope_denied: 'Передача замечаний остановлена. У разработчика нет доступа ко всем материалам ревью.',
+  check_superseded: 'Для этой версии патча появился другой отчёт проверки.',
   review_input_too_large: 'Патч или вывод команды слишком велик для полной проверки тестировщиком.',
   review_diff_encoding: 'Тестировщик не смог прочитать патч как текст.',
   acceptance_version_conflict: 'Версия патча или критериев изменилась во время проверки.',
@@ -42,12 +45,14 @@ const reasonLabel: Record<string, string> = {
   service_restarted: 'Служба перезапустилась во время работы.',
 };
 
+const verdictLabel: Record<string, string> = { PASS: 'Принято', REVISE: 'Нужна доработка' };
+
 export function ProjectDelegation({ project, runId, ready, agentName, expected, onSession }: {
   project: ProjectResource; runId: string; ready: boolean; agentName: (id: string) => string; expected?: string;
   onSession?: (id: string) => void;
 }) {
   const [data, setData] = useState<Delegation>();
-  const [patch, setPatch] = useState<{ version: number; diff: string }>();
+  const [acceptance, setAcceptance] = useState<RunAcceptance>();
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -55,18 +60,20 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
     let active = true;
     let timer: number | undefined;
     let lastPatchVersion: number | null = null;
+    let lastReviewCount = 0;
     async function read() {
       try {
         const next = await project.delegation(runId);
         if (!active) return;
         setData(next);
-        if (next.patchVersion != null && next.patchVersion !== lastPatchVersion) {
-          const acceptance = await project.acceptance(runId);
+        const reviewCount = next.team?.reviews?.length ?? 0;
+        if (next.patchVersion != null && (next.patchVersion !== lastPatchVersion || reviewCount !== lastReviewCount)) {
+          const artifacts = await project.acceptance(runId);
           if (!active) return;
-          const selected = acceptance.patches.find(item => item.version === next.patchVersion);
-          if (!selected) throw Error('Версия патча пока недоступна.');
-          setPatch(selected);
-          lastPatchVersion = selected.version;
+          if (!artifacts.patches.some(item => item.version === next.patchVersion)) throw Error('Версия патча пока недоступна.');
+          setAcceptance(artifacts);
+          lastPatchVersion = next.patchVersion;
+          lastReviewCount = reviewCount;
         }
         setError('');
         if (isDelegationActive(next.state))
@@ -83,6 +90,15 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
   }, [project, runId, ready, refresh]);
 
   if ((!data || data.state === 'idle') && !error) return null;
+  const team = data?.team;
+  const patch = acceptance?.patches.find(item => item.version === data?.patchVersion);
+  const reviews = team?.reviews?.map(item => ({
+    item,
+    patch: acceptance?.patches.find(entry => entry.version === item.patchVersion),
+    report: acceptance?.reports.find(entry => entry.checkId === item.checkId &&
+      entry.pair.patchVersion === item.patchVersion && entry.pair.criteriaVersion === item.criteriaVersion),
+  }));
+  const currentReview = reviews?.find(({ item }) => item.patchVersion === data?.patchVersion && item.criteriaVersion === data?.criteriaVersion);
   return <section className="work-section" aria-label="Ход поручения">
     <header className="overview-heading">
       <h3>Ход поручения</h3>
@@ -91,7 +107,7 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
     {error && <p className="notice error" role="alert">{error}</p>}
     {data && data.state !== 'idle' && <>
       <p role="status"><strong>{stateLabel[data.state]}</strong>
-        {!data.team && data.agentId && ' · ' + agentName(data.agentId)}{data.attempt > 0 && ' · Попытка ' + data.attempt}</p>
+        {!data.team && data.agentId && ' · ' + agentName(data.agentId)}{data.attempt > 0 && ` · Попытка ${data.attempt} из 2`}</p>
       {data.team && <div><h4>Участники</h4><ol>{[
         ['Диспетчер', data.team.dispatcherId, data.team.dispatcherSessionId],
         ['Разработчик', data.agentId, data.sessionId],
@@ -100,18 +116,33 @@ export function ProjectDelegation({ project, runId, ready, agentName, expected, 
         ? <button type="button" className="link-button" aria-label={`Открыть разговор: ${role}, ${agentName(agent)}`}
           onClick={() => onSession(session)}>{agentName(agent)}</button> : agentName(agent))}</li>)}</ol></div>}
       {expected && <p><strong>Ожидаемый результат</strong> · {expected}</p>}
-      {data.reason && <p className="notice">{reasonLabel[data.reason] ?? data.reason}</p>}
+      {data.reason && <p className="notice">{reasonLabel[data.reason] ?? data.reason}
+        {data.reason === 'tester_revise' && data.attempt === 2 && ' Исчерпаны обе попытки разработки.'}</p>}
       {data.team?.handoff && <><h4>Задание диспетчера</h4><pre className="patch-diff">{data.team.handoff}</pre></>}
-      {data.patchVersion != null && patch?.version === data.patchVersion && <details open>
+      {patch && !currentReview?.patch && <details open>
         <summary>Изменения · патч {patch.version}</summary>
         <pre className="patch-diff">{patch.diff}</pre>
       </details>}
       {data.checkScript && <><h4>Команда проверки</h4><pre className="patch-diff">{data.checkScript}</pre></>}
-      {data.exitCode != null && <p>Код выхода проверки: <strong>{data.exitCode}</strong></p>}
-      {data.output && <><h4>Вывод проверки</h4><pre className="patch-diff">{data.output}</pre></>}
-      {data.team?.verdict && <p><strong>Решение тестировщика</strong> · {
-        ({ PASS: 'Принято', REVISE: 'Нужна доработка' })[data.team.verdict] ?? data.team.verdict}</p>}
-      {data.team?.review && <><h4>Заключение тестировщика</h4><pre className="patch-diff">{data.team.review}</pre></>}
+      {data.exitCode != null && !currentReview?.report && <p>Код выхода проверки: <strong>{data.exitCode}</strong></p>}
+      {data.output && !currentReview?.report && <><h4>Вывод проверки</h4><pre className="patch-diff">{data.output}</pre></>}
+      {team && reviews?.length ? <section aria-label="История ревью">
+        <h4>История ревью</h4>
+        <ol>{reviews.map(({ item, patch, report }) => <li key={`${item.patchVersion}-${item.criteriaVersion}`}>
+          <strong>Патч {item.patchVersion} · критерии {item.criteriaVersion}</strong>
+          <p>{item.verdict} · {verdictLabel[item.verdict] ?? item.verdict}</p>
+          <pre className="patch-diff">{item.review}</pre>
+          {item.feedbackDelivered && data.agentId && <p>Замечания переданы · {agentName(team.testerId)} → {agentName(data.agentId)}</p>}
+          {(patch || report) && <details>
+            <summary>Патч и проверка</summary>
+            {patch && <><h5>Изменения</h5><pre className="patch-diff">{patch.diff}</pre></>}
+            {report && <><h5>Вывод проверки</h5><pre className="patch-diff">{report.observation}</pre></>}
+          </details>}
+        </li>)}</ol>
+      </section> : <>
+        {team?.verdict && <p><strong>Решение тестировщика</strong> · {verdictLabel[team.verdict] ?? team.verdict}</p>}
+        {team?.review && <><h4>Заключение тестировщика</h4><pre className="patch-diff">{team.review}</pre></>}
+      </>}
     </>}
   </section>;
 }

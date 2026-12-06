@@ -1,6 +1,7 @@
 package dev.graphharness.kernel;
 
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Objects;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -8,15 +9,21 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Permissions and model evidence for an owner-selected two-hop delegation. */
 record DelegationTeam(String dispatcherId, String testerId, String dispatcherSessionId, String testerSessionId,
-                      String handoff, String verdict, String review, List<String> developerFileRoots) {
+                      String handoff, String verdict, String review, List<String> developerFileRoots, List<Review> reviews) {
+    record Review(long patchVersion, long criteriaVersion, String checkId, String verdict, String review, boolean feedbackDelivered) {}
+
+    DelegationTeam {
+        reviews = reviews == null ? List.of() : List.copyOf(reviews);
+    }
+
     private static final JsonMapper JSON = JsonMapper.builder()
         .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).build();
 
     DelegationTeam withHandoff(String text) {
-        return new DelegationTeam(dispatcherId, testerId, dispatcherSessionId, testerSessionId, text, null, null, developerFileRoots);
+        return new DelegationTeam(dispatcherId, testerId, dispatcherSessionId, testerSessionId, text, null, null, developerFileRoots, reviews);
     }
 
-    DelegationTeam withDecision(String text) {
+    DelegationTeam withDecision(String text, long patchVersion, long criteriaVersion, String checkId) {
         JsonNode decision;
         try {
             decision = JSON.readTree(Objects.toString(text, ""));
@@ -26,9 +33,20 @@ record DelegationTeam(String dispatcherId, String testerId, String dispatcherSes
         if (decision == null || !decision.isObject() || !decision.path("verdict").isString()
                 || !decision.path("review").isString() || decision.size() != 2) throw invalidReview();
         String vote = decision.get("verdict").stringValue();
-        String explanation = decision.get("review").stringValue().strip();
-        if (!List.of("PASS", "REVISE").contains(vote) || explanation.isEmpty()) throw invalidReview();
-        return new DelegationTeam(dispatcherId, testerId, dispatcherSessionId, testerSessionId, handoff, vote, explanation, developerFileRoots);
+        String explanation = decision.get("review").stringValue();
+        if (!List.of("PASS", "REVISE").contains(vote) || explanation.isBlank()) throw invalidReview();
+        var history = new ArrayList<>(reviews);
+        history.add(new Review(patchVersion, criteriaVersion, checkId, vote, explanation, false));
+        return new DelegationTeam(dispatcherId, testerId, dispatcherSessionId, testerSessionId, handoff, vote, explanation,
+            developerFileRoots, history);
+    }
+
+    DelegationTeam deliverFeedback() {
+        var history = new ArrayList<>(reviews);
+        var latest = history.removeLast();
+        history.add(new Review(latest.patchVersion(), latest.criteriaVersion(), latest.checkId(), latest.verdict(), latest.review(), true));
+        return new DelegationTeam(dispatcherId, testerId, dispatcherSessionId, testerSessionId, handoff, verdict, review,
+            developerFileRoots, history);
     }
 
     private static KernelProblem invalidReview() {

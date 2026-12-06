@@ -39,7 +39,14 @@
       return { sessionId: 'executor' };
     },
     delegation: async id => { check(id === 'run', 'Wrong run read'); return current; },
-    acceptance: async () => ({ patches: [{ version: 1, diff: '-old\n+fixed' }, { version: 2, diff: 'other patch' }] }),
+    acceptance: async () => ({
+      patches: [{ version: 1, diff: '-old\n+fixed' }, { version: 2, diff: 'other patch' }],
+      reports: [
+        { checkId: 'original-1', pair: { patchVersion: 1, criteriaVersion: 3 }, observation: 'Exit code 0\nno help example' },
+        { checkId: 'original-2', pair: { patchVersion: 2, criteriaVersion: 3 }, observation: 'Exit code 0\nhelp example present' },
+        { checkId: 'unrelated', pair: { patchVersion: 1, criteriaVersion: 3 }, observation: 'another report' },
+      ],
+    }),
     workDecisions: async () => ({ commands: [], patches: [] }),
     publish: async (id, body) => { published.push(body); return { id: 'task' }; },
   };
@@ -136,6 +143,46 @@
       'Все три случая прошли', '+fixed', 'passed 3 cases']) check(teamOutput.includes(fragment), 'Missing team result: ' + fragment);
     for (const role of ['Диспетчер', 'Разработчик', 'Тестировщик']) await click('button[aria-label^="Открыть разговор: ' + role + '"]');
     check(visited.join(',') === 's-front,executor,s-tester', 'Role conversations point to wrong sessions');
+    const refreshStatus = () => click('[aria-label="Ход поручения"] header button');
+    const history = () => query('[aria-label="История ревью"]');
+    check(!history(), 'A legacy verdict was presented as a versioned review history');
+    const first = { patchVersion: 1, criteriaVersion: 3, checkId: 'original-1', verdict: 'REVISE', review: 'Добавь пример для --help.', feedbackDelivered: true };
+    const second = { patchVersion: 2, criteriaVersion: 3, checkId: 'original-2', verdict: 'PASS', review: 'Справка содержит пример.', feedbackDelivered: false };
+    current = { ...current, state: 'developing', attempt: 2, criteriaVersion: 3,
+      team: { ...current.team, reviews: [first], verdict: first.verdict, review: first.review } };
+    await refreshStatus();
+    check(history()?.textContent.includes(first.review), 'First review disappeared during rework');
+    check(history().textContent.includes('Ирина → Исполнитель'), 'Missing confirmed return to the author');
+    check(query('[role=status]').textContent.includes('Попытка 2 из 2'), 'Missing retry limit');
+    current = { ...current, state: 'passed', patchVersion: 2, output: 'help example present',
+      team: { ...current.team, reviews: [first, second], verdict: second.verdict, review: second.review } };
+    await refreshStatus();
+    const reviews = [...history().querySelectorAll('li')].map(item => item.textContent);
+    check(reviews.length === 2 && reviews[0].includes('Патч 1') && reviews[0].includes('критерии 3') &&
+      reviews[0].includes('REVISE') && reviews[0].includes(first.review) && reviews[1].includes('Патч 2') &&
+      reviews[1].includes('PASS') && reviews[1].includes(second.review), 'Reviews do not match their artifacts');
+    check(query('[aria-label="Ход поручения"]').textContent.split(second.review).length === 2, 'Duplicated latest review');
+    const artifacts = [...history().querySelectorAll('li details')];
+    check(artifacts.length === 2 && artifacts.every(el => !el.open), 'Missing collapsed review artifacts');
+    for (const [index, [diff, output]] of [['-old\n+fixed', 'no help example'], ['other patch', 'help example present']].entries()) {
+      await act(async () => artifacts[index].querySelector('summary').click());
+      const evidence = artifacts[index].innerText;
+      check(artifacts[index].open && evidence.includes(diff) && evidence.includes(output), 'Wrong evidence for review ' + index);
+    }
+    const versionedOutput = query('[aria-label="Ход поручения"]').textContent;
+    check(!versionedOutput.includes('another report') && versionedOutput.split('other patch').length === 2 &&
+      versionedOutput.split('help example present').length === 2, 'Unrelated report or duplicate latest evidence');
+    current = { ...current, state: 'failed', reason: 'feedback_link_denied', attempt: 1, patchVersion: 1,
+      team: { ...current.team, verdict: first.verdict, review: first.review, reviews: [{ ...first, feedbackDelivered: false }] } };
+    await refreshStatus();
+    check(history().textContent.includes(first.review) && !history().textContent.includes('Ирина → Исполнитель'),
+      'Blocked return presented as delivered');
+    check(query('.notice').textContent.includes('связ'), 'Blocked return does not explain the missing edge');
+    current = { ...current, state: 'failed', reason: 'tester_revise', attempt: 2, patchVersion: 2,
+      team: { ...current.team, reviews: [first, { ...second, verdict: 'REVISE', review: 'Пример всё ещё неверен.' }] } };
+    await refreshStatus();
+    check(query('.notice').textContent.includes('Исчерпаны') && history().textContent.includes('Пример всё ещё неверен.'),
+      'Repeated rejection does not explain the bounded stop');
     const tasks = ['generated', 'manual'].map(id => ({
       id, title: id, runId: 'run', expectedResult: 'ok', status: 'accepted', sessionId: 's-' + id, dependencies: [],
     }));

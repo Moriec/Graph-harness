@@ -2464,6 +2464,18 @@ components:
             handoff: { type: [string, 'null'] }
             verdict: { enum: [PASS, REVISE, null] }
             review: { type: [string, 'null'] }
+            reviews:
+              type: array
+              items:
+                type: object
+                required: [patchVersion, criteriaVersion, checkId, verdict, review, feedbackDelivered]
+                properties:
+                  patchVersion: { type: integer, minimum: 1 }
+                  criteriaVersion: { type: integer, minimum: 1 }
+                  checkId: { type: string }
+                  verdict: { enum: [PASS, REVISE] }
+                  review: { type: string }
+                  feedbackDelivered: { type: boolean }
     MemoryProposal:
       type: object
       required: [id, projectId, sessionId, messageId, kind, text]
