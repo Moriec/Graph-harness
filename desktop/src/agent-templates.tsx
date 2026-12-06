@@ -221,7 +221,7 @@ export function AddAgentTemplate({ project, projectId, llm, revision, editable, 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [connection, setConnection] = useState<{ id: string; label: string } | null>(null);
+  const [connection, setConnection] = useState<{ id: string; label: string; connected: boolean } | null>(null);
   const retry = useRef<{ key: string; commandId: string } | null>(null);
   const selected = items?.find((item) => item.id === choice);
   const previewMatches = preview && selected?.id === preview.selection.templateId &&
@@ -233,7 +233,7 @@ export function AddAgentTemplate({ project, projectId, llm, revision, editable, 
     let current = true;
     void llm.getLlmSettings().then(({ connections }) => {
       const match = connections.find(({ id }) => id === blockedConnection);
-      if (current && match) setConnection({ id: match.id, label: connectionName(match) });
+      if (current && match) setConnection({ id: match.id, label: connectionName(match), connected: match.connected });
     }).catch(() => undefined);
     return () => { current = false; };
   }, [llm, blockedConnection]);
@@ -259,6 +259,21 @@ export function AddAgentTemplate({ project, projectId, llm, revision, editable, 
     });
     return () => { current = false; };
   }, [project, selected, attempt]);
+
+  async function allowConnection() {
+    if (!editable || busy || !blockedConnection) return;
+    setBusy(true);
+    setError('');
+    try {
+      await project.allowPresetConnection(blockedConnection);
+      setPreview(null);
+      setAttempt(current => current + 1);
+    } catch (failure) {
+      setError(errorMessage(failure, 'Не удалось разрешить подключение для этого проекта.'));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -294,10 +309,14 @@ export function AddAgentTemplate({ project, projectId, llm, revision, editable, 
       <ul>{preview.keys.map(({ type, key }) => <li key={`${type}:${key}`}>
         {resourceLabels[type] ?? type} · {type === 'connection' && connection?.id === key ? connection.label : key}
       </li>)}</ul>
-      {blockedConnection && <p className="field-note">
-        Проверьте подключение в настройках. Владелец службы может разрешить подключение
-        <code> {blockedConnection}</code> проекту <code>{projectId}</code> в файле
-        <code> HARNESS_PRESET_CONNECTION_GRANTS_FILE</code> на хосте службы.
+      {blockedConnection && connection?.id === blockedConnection && connection.connected
+        ? <button type="button" disabled={!editable || busy} onClick={() => { void allowConnection(); }}>
+          Разрешить подключение «{connection.label}» этому проекту
+        </button>
+        : blockedConnection && <p className="field-note">Проверьте подключение в настройках службы.</p>}
+      {blockedConnection && error && <p className="field-note">
+        Если служба использует <code>HARNESS_PRESET_CONNECTION_GRANTS_FILE</code>, доступ задаёт владелец службы.
+        ID проекта <code>{projectId}</code>, ID подключения <code>{blockedConnection}</code>.
       </p>}
     </div>}
     {error && <p className="notice error" role="alert">{error}</p>}

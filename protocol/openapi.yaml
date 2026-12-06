@@ -1226,6 +1226,25 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/GraphPreset' }
         default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/preset-connections/{connectionId}:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+      - { name: connectionId, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: allowProjectPresetConnection
+      summary: Allow presets and agent templates to use this available connection in one project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmed]
+              properties:
+                confirmed: { type: boolean, const: true }
+      responses:
+        '204': { description: The project has access to the connection }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/projects/{projectId}/preset-preview:
     parameters:
       - $ref: '#/components/parameters/KernelProjectId'
@@ -3015,6 +3034,7 @@ components:
               name: { type: string, minLength: 1 }
               description: { type: [string, 'null'] }
               instructions: { type: [string, 'null'] }
+              sourceTemplate: { $ref: '#/components/schemas/AgentTemplateSelection' }
               route:
                 type: [object, 'null']
                 required: [connectionId, model]

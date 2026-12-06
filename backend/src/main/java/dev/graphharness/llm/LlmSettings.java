@@ -58,11 +58,14 @@ public final class LlmSettings {
 
     Snapshot snapshot() {
         var state = store.snapshot();
+        return new Snapshot(connections(state), state.roles(), device.state(), store.persistent(), store.storageMessage());
+    }
+
+    private List<Connection> connections(LlmStore.State state) {
         var connections = new ArrayList<Connection>();
         connections.add(new Connection(PLUS_ID, "ChatGPT Plus", Kind.CHATGPT_PLUS, device.connected()));
         state.keys().forEach(key -> connections.add(view(key)));
-        return new Snapshot(List.copyOf(connections), state.roles(), device.state(),
-            store.persistent(), store.storageMessage());
+        return List.copyOf(connections);
     }
 
     public boolean hasAvailableConnection(String id) {
@@ -76,6 +79,41 @@ public final class LlmSettings {
         } catch (LlmProblem missingConnection) {
             return false;
         }
+    }
+
+    public record TemplateModel(String connectionId, String model, List<String> efforts, String defaultEffort) {
+        public String effort(String requested) {
+            return efforts.contains(requested) ? requested : defaultEffort;
+        }
+    }
+
+    public TemplateModel templateModel(String personalConnection, String personalModel) {
+        var state = store.snapshot();
+        var available = connections(state).stream().filter(Connection::connected).toList();
+        for (var account : available) {
+            if (account.id().equals(personalConnection) && models(state, account.id()).stream()
+                    .anyMatch(model -> model.id().equals(personalModel))) {
+                return templateModel(account, personalModel);
+            }
+        }
+        for (var role : state.roles()) {
+            for (var account : available) {
+                if (account.id().equals(role.connectionId()) && role.model() != null) {
+                    return templateModel(account, role.model());
+                }
+            }
+        }
+        return available.stream().findFirst().map(account -> {
+            var catalog = models(state, account.id());
+            var selected = catalog.stream().filter(model -> "gpt-6-luna".equals(model.id()))
+                .findFirst().orElse(catalog.getFirst());
+            return templateModel(account, selected.id());
+        }).orElse(null);
+    }
+
+    private static TemplateModel templateModel(Connection account, String model) {
+        var reasoning = ModelReasoning.forRoute(account.kind(), model);
+        return new TemplateModel(account.id(), model, reasoning.levels(), reasoning.defaultLevel());
     }
 
     Connection addApiKey(String label, String rawKey, Provider provider) {
@@ -122,7 +160,10 @@ public final class LlmSettings {
     }
 
     List<Model> models(String connectionId) {
-        var state = store.snapshot();
+        return models(store.snapshot(), connectionId);
+    }
+
+    private static List<Model> models(LlmStore.State state, String connectionId) {
         var provider = PLUS_ID.equals(connectionId) ? null : findKey(state, connectionId).provider();
         List<String> known = provider == null ? PLUS_MODELS : provider.models;
         Kind kind = provider == null ? Kind.CHATGPT_PLUS : provider.kind;

@@ -180,6 +180,34 @@ class KernelPresetTest {
     }
 
     @Test
+    void upgradingEditedV5LibraryPreservesPresetVersionsGraphsAndCustomTemplates() throws Exception {
+        var project = project("in-use");
+        var pinned = store.applyPreset(project.id(), new PresetModels.Apply("pinned",
+            new PresetModels.Selection("quick-fix", 1L), 0L, true));
+        // Recreate the v5 catalog while retaining the existing project and graph history.
+        store.database().write(connection -> {
+            KernelDatabase.execute(connection, "DROP TABLE builtin_preset_members");
+            KernelDatabase.execute(connection, "DROP TABLE builtin_preset_heads");
+            KernelDatabase.execute(connection, "DELETE FROM agent_templates");
+            KernelDatabase.execute(connection, "DELETE FROM graph_preset_versions WHERE version > 1");
+            KernelDatabase.execute(connection, "PRAGMA user_version=5");
+            return null;
+        });
+        var edited = store.savePresetConfiguration("quick-fix", new PresetModels.SaveVersion(1L, PresetLibrary.empty()));
+        var custom = store.createAgentTemplate(store.getPreset("artel", 1L).configuration().agents().getFirst());
+        var upgraded = new KernelStore(data);
+        assertThat(upgraded.getPreset("quick-fix", null)).isEqualTo(edited);
+        assertThat(upgraded.snapshot(project.id()).graph()).isEqualTo(pinned);
+        assertThat(upgraded.agentTemplates()).contains(custom);
+        var team = upgraded.getPreset("documentation", null);
+        var seed = team.configuration().agents().getFirst().sourceTemplate();
+        upgraded.removeAgentTemplate(seed.templateId(), seed.version());
+        var restarted = new KernelStore(data);
+        assertThat(restarted.agentTemplates()).noneMatch(template -> template.id().equals(seed.templateId()));
+        assertThat(restarted.getPreset("documentation", null)).isEqualTo(team);
+    }
+
+    @Test
     void migratesV1AndRetainsHistoricalCommandReplay() throws Exception {
         var old = temp.resolve("old.sqlite");
         var agent = JSON.createObjectNode().put("id", "entry").put("name", "Existing");

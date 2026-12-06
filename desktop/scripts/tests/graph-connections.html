@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Связи графа</title>
+<link rel="stylesheet" href="../../src/styles.css">
+<style>#result { display: none; }</style>
+<div id="root"></div><output id="result">Running</output>
+<script type="module">
+  import { act, createElement, Fragment, useState } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { ProjectGraph } from '../../src/project-graph.tsx';
+  import { PresetGraphPreview } from '../../src/preset-graph-preview.tsx';
+  import { emptyActivity } from '../../src/graph-activity.ts';
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.querySelector('#root'));
+  const check = (condition, message) => { if (!condition) throw Error(message); };
+  const writes = [];
+  const original = { fromAgentId: 'b', toAgentId: 'c', permissions: ['task'], custom: 1 };
+  const initial = { revision: 3, entryAgentId: 'a', agents: [
+    { id: 'a', name: 'Координатор' }, { id: 'b', name: 'Редактор' }, { id: 'c', name: 'Рецензент' },
+  ], links: [original] };
+  const snapshot = { project: { id: 'demo', kind: 'repository' }, sessions: [], runs: [],
+    layout: [{ agentId: 'a', x: 0, y: 0 }, { agentId: 'b', x: 240, y: -70 }, { agentId: 'c', x: 240, y: 110 }] };
+  const activity = emptyActivity();
+  const project = { saveGraph: async change => {
+    writes.push(change);
+    return { ...initial, links: change.links, revision: change.expectedRevision + 1 };
+  } };
+  function Editor() {
+    const [graph, setGraph] = useState(initial);
+    return createElement(Fragment, null,
+      createElement(ProjectGraph, { snapshot: { ...snapshot, graph }, project, llm: {}, tasks: [],
+        activity, ready: true, visible: true, boardError: '', viewportKey: 'fixture', onGraph: setGraph }),
+      createElement(PresetGraphPreview, { graph }));
+
+  }
+  const button = name => [...document.querySelectorAll('button')].find(item => item.textContent === name);
+  const node = id => document.querySelector('.react-flow__node[data-id="' + id + '"]');
+  async function click(item) { check(item && !item.disabled, 'Unavailable action'); await act(async () => item.click()); }
+  async function edges(count, selector = ".graph-workspace") {
+    const surface = document.querySelector(selector);
+    const paths = () => [...surface.querySelectorAll('.react-flow__edge-path')];
+    for (let i = 0; i < 80 && paths().length !== count; i++) {
+      await act(async () => new Promise(resolve => setTimeout(resolve, 40)));
+    }
+    check(paths().length === count, 'Expected edges ' + count + ', got ' + paths().length + ' in ' + surface.getAttribute('aria-label') + ' after ' + writes.length + ' writes; nodes ' + [...document.querySelectorAll('.react-flow__node')].map(n => n.getBoundingClientRect().width));
+    check([...document.querySelectorAll('.react-flow__handle')].every(handle => !handle.checkVisibility({ visibilityProperty: true })), 'Visible input or output port');
+    check(paths().every(path => path.getTotalLength() > 0), 'Empty line');
+    return paths().filter(path => path.getAttribute('marker-end')).length;
+  }
+  try {
+    await act(async () => root.render(createElement(Editor)));
+    check(await edges(1) === 1 && writes.length === 0, 'Viewing changed the directed graph');
+    await click(button('Связать с…'));
+    await click(node('b'));
+    check(await edges(2) === 1 && writes.length === 1, 'Click did not create exactly one reciprocal edge');
+    const [first] = writes;
+    check(first.expectedRevision === 3 && first.links[0] === original, 'Changed old link or lost revision');
+    check(JSON.stringify(first.links.slice(1).map(link => [link.fromAgentId, link.toAgentId, ...link.permissions])) ===
+      JSON.stringify([['a','b','question'],['b','a','question']]), 'Unexpected default grants');
+    await click(button('Связать с…'));
+    await click(node('a'));
+    check(writes.length === 1 && document.querySelector('[role=alert]'), 'Saved a self-link');
+    await act(async () => node('c').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(await edges(3) === 1 && writes.length === 2, 'Keyboard link failed');
+    await click(button('Связать с…'));
+    await click(node('b'));
+    check(writes.length === 2 && document.querySelector('[role=alert]'), 'Duplicate link was written');
+    await click(button('Отмена'));
+    check(await edges(3, '.preset-preview') === 1, 'Preset preview lost a direction or drew the pair twice');
+    document.querySelector('#result').textContent = 'PASS';
+  } catch (error) {
+    document.querySelector('#result').textContent = 'FAIL: ' + error.message;
+  }
+</script>

@@ -442,6 +442,8 @@ main > .notice { margin-bottom: 12px; }
 }
 .graph-canvas .react-flow__node.graph-agent.highlighted,
 .graph-canvas .react-flow__node.graph-agent.selected { border-color: var(--accent); }
+.graph-canvas .graph-agent .react-flow__handle { visibility: hidden; pointer-events: none; }
+.graph-canvas.choosing-peer .graph-agent { cursor: pointer; }
 .graph-agent-card h4 { margin: 6px 0 0; }
 .board-columns { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .board-column { min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 7px; }

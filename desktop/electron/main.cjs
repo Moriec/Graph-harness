@@ -114,6 +114,7 @@ function registerHandlers(router) {
     'kernel:comparison-start': 'startComparison',
     'kernel:comparison-read': 'comparison',
     'kernel:preset-preview': 'previewPreset',
+    'kernel:preset-connection': 'allowPresetConnection',
     'kernel:preset-apply': 'applyPreset',
     'kernel:projects': 'listProjects',
     'kernel:open': 'openProject',

@@ -22,7 +22,6 @@ import { ProjectCommandReview } from './project-command-review';
 import { ConversationMessages, DeleteConversation } from './project-memory';
 import { ProjectDocuments } from './project-documents';
 import { ProjectMcp } from './project-mcp';
-import { ProjectPresetSelector } from './project-preset-selector';
 import { ProjectPresets } from './project-presets';
 import { ProjectComparison } from './project-comparison';
 import { RunObservability } from './usage-dashboard';
@@ -498,14 +497,14 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         </details>}
         {project.kind === 'repository' && page === 'graph' && <details className="project-presets">
           <summary>Пресет проекта</summary>
-          <ProjectPresetSelector loadPresets={service.presets} createPreset={service.createPreset} project={api} ready={ready}
+          <ProjectPresets compact service={service} projectId={project.id} project={api} ready={ready}
             onApplied={(graph) => setSnapshot((current) => current && { ...current, graph })} />
         </details>}
       </div>
       {runError && <p className="notice error" role="alert">{runError}</p>}
       <div hidden={page !== 'graph'}>
         {snapshot.graph.agents.length > 0 && <p className="field-note">
-          Выберите агента, чтобы открыть его разговор. Стрелка показывает, к кому этот агент может обратиться.
+          Выберите агента, чтобы открыть его разговор.
         </p>}
         <ProjectGraph snapshot={snapshot} project={api} llm={service.llm} tasks={tasks} viewportKey={viewportKey} ready={ready}
           visible={page === 'graph'} activity={activity} boardError={boardError} onTask={showTask}

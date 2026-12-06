@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -23,9 +24,12 @@ final class ProjectPresetReferenceAccess implements PresetReferenceAccess {
     private final LlmSettings settings;
     private final McpTools mcp;
     private final Path grantFile;
+    private final ObjectProvider<KernelStore> store;
 
     ProjectPresetReferenceAccess(LlmSettings settings, McpTools mcp,
-            @Value("${HARNESS_PRESET_CONNECTION_GRANTS_FILE:}") String grantFile) {
+            @Value("${HARNESS_PRESET_CONNECTION_GRANTS_FILE:}") String grantFile,
+            ObjectProvider<KernelStore> store) {
+        this.store = store;
         this.settings = settings;
         this.mcp = mcp;
         this.grantFile = grantFile.isBlank() ? null : Path.of(grantFile).toAbsolutePath();
@@ -48,8 +52,24 @@ final class ProjectPresetReferenceAccess implements PresetReferenceAccess {
         return settings.hasAvailableModel(connectionId, model);
     }
 
+    void grant(String projectId, String id, boolean confirmed) {
+        if (!confirmed) throw KernelProblem.invalid("Project approval is required");
+        if (grantFile != null) throw KernelProblem.conflict("preset_grants_managed", "Connection grants are managed on the host");
+        store.getObject().database().write(c -> {
+            KernelStore.project(c, projectId);
+            if (!settings.hasAvailableConnection(id)) throw KernelProblem.missing("Connection");
+            KernelDatabase.execute(c, "INSERT OR IGNORE INTO project_connection_grants(project_id,connection_id) VALUES(?,?)", projectId, id);
+            return null;
+        });
+    }
+
     private boolean hasConnectionGrant(String projectId, String id) {
-        if (grantFile == null || !Files.isRegularFile(grantFile, LinkOption.NOFOLLOW_LINKS)) return false;
+        if (grantFile == null) {
+            return store.getObject().database().read(c -> KernelDatabase.one(c,
+                "SELECT 1 FROM project_connection_grants WHERE project_id=? AND connection_id=?",
+                row -> row.getInt(1), projectId, id) != null);
+        }
+        if (!Files.isRegularFile(grantFile, LinkOption.NOFOLLOW_LINKS)) return false;
         try (var source = Files.newInputStream(grantFile, LinkOption.NOFOLLOW_LINKS)) {
             var bytes = source.readNBytes(MAX_GRANT_BYTES + 1);
             if (bytes.length > MAX_GRANT_BYTES) return false;
