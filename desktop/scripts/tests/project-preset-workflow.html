@@ -1,0 +1,131 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preset graph and comparison workflow regression</title>
+<link rel="stylesheet" href="../../src/styles.css">
+<div id="root"></div><output id="result" hidden>Running</output>
+<script type="module">
+  import '@xyflow/react/dist/style.css';
+  import { act, createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { ProjectPresets } from '../../src/project-presets.tsx';
+  import { ProjectPresetSelector } from '../../src/project-preset-selector.tsx';
+  import { ProjectComparison } from '../../src/project-comparison.tsx';
+
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.querySelector('#root'));
+  const query = selector => document.querySelector(selector);
+  const elements = selector => [...document.querySelectorAll(selector)];
+  const presets = ['Быстрое исправление', 'Разбор проблемы', 'Документация'].map((name, index) => ({
+    id: 'preset-' + index, name, version: 1, builtIn: true,
+    configuration: { entryAgentId: 'owner', agents: [
+      { id: 'owner', name: name + ' · автор' }, { id: 'review', name: 'Рецензент' },
+    ], links: [{ fromAgentId: 'owner', toAgentId: 'review', permissions: ['question'] }] },
+  }));
+  const base = '1'.repeat(40);
+  const graph = { revision: 3, entryAgentId: null, agents: [], links: [] };
+  const lookup = id => presets.find(preset => preset.id === id);
+  const service = { presets: async () => presets };
+  const state = { applied: [], started: [] };
+  const result = {
+    observations: [], reviewState: null, application: null, budgetState: 'registered', turnState: 'completed',
+    usage: { gatewayTurns: 1, measuredInput: 1, measuredCachedInput: 1, measuredOutput: 1, inputTokens: 25,
+      cachedInputTokens: 0, outputTokens: 10, models: ['model-a'] },
+    workMs: 1200, waitMs: 800, costMicros: null,
+  };
+  function plan(input) {
+    const label = selection => ({ selection, name: lookup(selection.presetId).name });
+    return { left: label(input.left), right: label(input.right), scenario: input.scenario,
+      perSide: input.perSide, total: { tokens: input.perSide.tokens * 2 }, memoryBaselineSequence: 0 };
+  }
+  const project = {
+    previewPreset: async ({ presetId }) => ({
+      before: graph, after: { ...graph, ...lookup(presetId).configuration }, unresolved: [],
+    }),
+    applyPreset: async application => { state.applied.push(application); return graph; },
+    comparisons: async () => [],
+    previewComparison: async input => { state.preview = input; return plan(input); },
+    startComparison: async input => {
+      state.started.push(input);
+      return state.pair = { id: 'pair', plan: plan(input), left: { runId: 'a' }, right: { runId: 'b' } };
+    },
+    comparison: async () => ({ comparison: state.pair, left: result, right: result }),
+  };
+  function check(condition, message) { if (!condition) throw Error(message); }
+  async function render(component, props) {
+    await act(async () => root.render(createElement(component, { ready: true, service, project, ...props })));
+  }
+  async function click(text) {
+    const button = elements('button').find(item => item.textContent.trim().startsWith(text));
+    check(button && !button.disabled && button.checkVisibility(), 'Unavailable action: ' + text);
+    await act(async () => button.click());
+  }
+  async function select(picker, id) {
+    check(picker && !picker.disabled && picker.checkVisibility(), 'Preset selector missing');
+    for (const { name } of presets) check([...picker.options].some(option => option.text.includes(name)), 'Missing option: ' + name);
+    await act(async () => {
+      picker.value = id;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    check(picker.value === id, 'Selection lost');
+  }
+  async function checkGraph(preset) {
+    const figure = query('[aria-label="Граф пресета"]');
+    check(figure?.checkVisibility(), 'Preset graph not visible');
+    // React Flow measures nodes asynchronously before laying out SVG edges.
+    for (let n = 0; n < 50 && !figure.querySelector('.react-flow__edge-path'); n++) {
+      await act(async () => new Promise(resolve => setTimeout(resolve, 40)));
+    }
+    const nodes = [...figure.querySelectorAll('.react-flow__node')];
+    check(nodes.length === 2 && nodes.every(node => node.checkVisibility()), 'Missing graph nodes');
+    const entry = nodes.find(node => node.textContent.includes(preset.configuration.agents[0].name));
+    check(entry && entry.textContent.includes('Начало разговора'), 'Entry node not marked');
+    check(figure.querySelectorAll('.react-flow__edge-path').length === 1, 'Expected one directed connection');
+  }
+  function disclosure(text) {
+    const summary = elements('summary').find(item => item.textContent.trim().startsWith(text));
+    check(summary?.checkVisibility(), 'Missing disclosure: ' + text);
+    return summary.parentElement;
+  }
+  try {
+    await render(ProjectPresets, { projectId: 'project', onApplied() {} });
+    const libraryPicker = elements('select').find(element => [...element.options].some(option => option.value === presets[0].id));
+    await select(libraryPicker, presets[0].id);
+    await checkGraph(presets[0]);
+    await click('Предпросмотр применения');
+    await checkGraph(presets[0]);
+    check(!state.applied.length, 'Preview applied the preset');
+
+    await render(ProjectPresetSelector, { loadPresets: service.presets, onApplied() {} });
+    await select(query('select'), presets[2].id);
+    await checkGraph(presets[2]);
+    await click('Предпросмотр');
+    await checkGraph(presets[2]);
+    check(!state.applied.length, 'Project preview applied the preset');
+    await click('Применить пресет');
+    const [application] = state.applied;
+    check(application?.confirmed && application.expectedRevision === graph.revision
+      && application.selection.presetId === presets[2].id, 'Wrong confirmed preset application');
+
+    await render(ProjectComparison, { suggestedBase: base, onOpenRun() {} });
+    const settings = disclosure('Настройки сравнения');
+    check(!settings.open, 'Advanced comparison settings should start collapsed');
+    await select(query('[aria-label="Первый пресет"]'), presets[0].id);
+    await select(query('[aria-label="Второй пресет"]'), presets[1].id);
+    await click('Предпросмотр сравнения');
+    const preview = query('[aria-label="План сравнения"]');
+    check(preview?.checkVisibility() && preview.innerText.includes(presets[1].name), 'Comparison preview missing');
+    check(!state.started.length && state.preview.scenario.base === base && state.preview.scenario.criteria.length,
+      'Comparison preview changed state or lost scenario input');
+    await click('Создать два запуска');
+    check(state.started.length === 1 && state.started[0].commandId === state.preview.commandId,
+      'Confirmed run must use the previewed command');
+    const details = disclosure('Подробные метрики');
+    check(!details.open, 'Metrics should be collapsed initially');
+    await act(async () => details.querySelector('summary').click());
+    check(details.open && details.innerText.includes('model-a'), 'Expanded metrics missing provider data');
+    query('#result').textContent = 'PASS';
+  } catch (error) {
+    query('#result').textContent = 'FAIL: ' + error.message;
+    throw error;
+  }
+</script>

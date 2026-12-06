@@ -66,17 +66,28 @@ final class MemoryStore {
                   FOREIGN KEY(project_id, session_id) REFERENCES sessions(project_id, id)
                 )
                 """);
+            if (!KernelDatabase.hasColumn(connection, "memory_proposals", "skipped")) {
+                execute(connection, "ALTER TABLE memory_proposals ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0");
+            }
+            boolean migrateSources = one(connection, """
+                SELECT 1 FROM pragma_table_info('memory_findings') WHERE name='source_session_id' AND "notnull"=1
+                """, row -> true) != null;
+            if (migrateSources) execute(connection, "ALTER TABLE memory_findings RENAME TO previous_memory_findings");
             execute(connection, """
                 CREATE TABLE IF NOT EXISTS memory_findings (
                   seq INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id),
                   id TEXT NOT NULL, scope_run_id TEXT, task_id TEXT, kind TEXT NOT NULL, body TEXT NOT NULL,
-                  source_session_id TEXT NOT NULL, source_message_id TEXT NOT NULL, confirmed_at TEXT NOT NULL,
+                  source_session_id TEXT, source_message_id TEXT, confirmed_at TEXT NOT NULL,
                   model TEXT NOT NULL, embedding BLOB NOT NULL,
                   UNIQUE(project_id, id),
                   FOREIGN KEY(project_id, source_session_id) REFERENCES sessions(project_id, id),
                   FOREIGN KEY(project_id, scope_run_id) REFERENCES runs(project_id, id)
                 )
                 """);
+            if (migrateSources) {
+                execute(connection, "INSERT INTO memory_findings SELECT * FROM previous_memory_findings");
+                execute(connection, "DROP TABLE previous_memory_findings");
+            }
             execute(connection, "CREATE INDEX IF NOT EXISTS memory_project_scope ON memory_findings(project_id, scope_run_id, seq)");
             execute(connection, "CREATE INDEX IF NOT EXISTS memory_project_task ON memory_findings(project_id, task_id)");
             return null;
@@ -100,7 +111,7 @@ final class MemoryStore {
                 if (input.taskId() != null) verifyTask(connection, projectId, ctx.runId(), input.taskId());
                 var pending = new Proposal(UUID.randomUUID().toString(), projectId, sessionId, input.messageId(),
                     input.kind(), input.text().strip(), input.taskId(), scope.runId());
-                execute(connection, "INSERT INTO memory_proposals VALUES (?, ?, ?, ?)",
+                execute(connection, "INSERT INTO memory_proposals(project_id,id,session_id,content) VALUES (?, ?, ?, ?)",
                     projectId, pending.id(), sessionId, JSON.writeValueAsString(pending));
                 if (scope.runId() == null) {
                     appendEvent(connection, projectId, "memory.proposed",
@@ -116,7 +127,7 @@ final class MemoryStore {
             var scope = scope(connection, projectId, session(connection, projectId, sessionId));
             return list(connection, """
                 SELECT p.content FROM memory_proposals p
-                WHERE p.project_id=? AND p.session_id=?
+                WHERE p.project_id=? AND p.session_id=? AND p.skipped=0
                   AND json_extract(p.content, '$.scopeRunId') IS ?
                   AND NOT EXISTS (
                     SELECT 1 FROM memory_findings f WHERE f.project_id=p.project_id AND f.id=p.id
@@ -135,6 +146,46 @@ final class MemoryStore {
         });
     }
 
+    void skip(String projectId, String sessionId, String id) {
+        initialize();
+        store.database().write(connection -> {
+            var skipped = one(connection, "SELECT skipped FROM memory_proposals WHERE project_id=? AND session_id=? AND id=?",
+                row -> row.getBoolean(1), projectId, sessionId, id);
+            if (skipped == null) throw KernelProblem.missing("Memory proposal");
+            if (skipped) return null;
+            var proposal = proposal(connection, projectId, sessionId, id);
+            var scope = ensureScope(connection, proposal);
+            if (!select(connection, projectId, sessionId, id, null, null, 1).isEmpty()) {
+                throw KernelProblem.conflict("memory_already_confirmed", "Memory was already confirmed");
+            }
+            execute(connection, "UPDATE memory_proposals SET skipped=1 WHERE project_id=? AND session_id=? AND id=?",
+                projectId, sessionId, id);
+            if (scope.runId() == null) {
+                appendEvent(connection, projectId, "memory.skipped",
+                    JSON.createObjectNode().put("id", id).put("sessionId", sessionId));
+            }
+            return null;
+        });
+    }
+
+    PersonalConversations.Deleted deleteConversation(String projectId, String sessionId, PersonalConversations.Delete input) {
+        initialize();
+        return PersonalConversations.delete(store, projectId, sessionId, input);
+    }
+
+    List<Finding> saved(String projectId, String sessionId) {
+        initialize();
+        return store.database().read(connection -> {
+            if (!session(connection, projectId, sessionId).isPersonalConversation(KernelStore.project(connection, projectId))) {
+                throw KernelProblem.missing("Personal conversation");
+            }
+            return list(connection, """
+                SELECT seq, id, kind, body, task_id, source_session_id, source_message_id, confirmed_at
+                FROM memory_findings WHERE project_id=? AND source_session_id=? AND scope_run_id IS NULL ORDER BY seq
+                """, row -> indexed(row, projectId, sessionId, false).finding(), projectId, sessionId);
+        });
+    }
+
     Finding confirm(String projectId, String sessionId, String id, boolean confirmed) {
         if (!confirmed) throw KernelProblem.invalid("Explicit owner confirmation is required");
         initialize();
@@ -149,7 +200,7 @@ final class MemoryStore {
 
         var vector = pack(model.embed(proposal.text(), false));
         return store.database().write(connection -> {
-            var scope = ensureScope(connection, proposal);
+            var scope = ensureScope(connection, proposal(connection, projectId, sessionId, id));
             message(connection, projectId, sessionId, proposal.messageId());
             var prior = select(connection, projectId, sessionId, id, null, null, 1);
             if (!prior.isEmpty()) return prior.getFirst().finding();
@@ -222,7 +273,7 @@ final class MemoryStore {
     }
 
     private static Proposal proposal(Connection connection, String projectId, String sessionId, String id) throws SQLException {
-        var pending = one(connection, "SELECT content FROM memory_proposals WHERE project_id=? AND session_id=? AND id=?",
+        var pending = one(connection, "SELECT content FROM memory_proposals WHERE project_id=? AND session_id=? AND id=? AND skipped=0",
             row -> JSON.readValue(row.getString(1), Proposal.class), projectId, sessionId, id);
         if (pending == null) throw KernelProblem.missing("Memory proposal");
         return pending;
@@ -261,7 +312,7 @@ final class MemoryStore {
 
     private static Indexed indexed(ResultSet row, String projectId, String sessionId, boolean semantic) throws SQLException {
         var id = row.getString("id");
-        var url = "/api/v1/kernel/projects/" + projectId + "/sessions/" + sessionId + "/memory/" + id + "/source";
+        var url = row.getString("source_session_id") == null ? null : "/api/v1/kernel/projects/" + projectId + "/sessions/" + sessionId + "/memory/" + id + "/source";
         var value = new Finding(id, row.getLong("seq"), row.getString("kind"), row.getString("body"),
             row.getString("task_id"), row.getString("source_session_id"), row.getString("source_message_id"),
             Instant.parse(row.getString("confirmed_at")), url);

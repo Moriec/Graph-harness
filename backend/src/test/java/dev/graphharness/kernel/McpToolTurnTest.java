@@ -47,8 +47,18 @@ class McpToolTurnTest {
         assertThrows(KernelProblem.class, () -> new ProjectMcpRegistry.Endpoint("bad_name", "http://127.0.0.1:80/mcp").uri());
     }
 
-    @Test
-    void callsRealMcpTransportOnlyForGrantedTool() throws Exception {
+    private record EchoEndpoint(HttpServer server, AtomicInteger calls, AtomicInteger lists)
+            implements AutoCloseable {
+        String url() {
+            return "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
+        }
+
+        public void close() {
+            server.stop(0);
+        }
+    }
+
+    private EchoEndpoint startEcho(String marker) throws Exception {
         var calls = new AtomicInteger();
         var lists = new AtomicInteger();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -72,7 +82,7 @@ class McpToolTurnTest {
                                                     "protocolVersion",
                                                     "2025-06-18",
                                                     "serverInfo",
-                                                    Map.of("name", "fixture", "version", "1"),
+                                                    Map.of("name", marker, "version", "1"),
                                                     "capabilities",
                                                     Map.of("tools", Map.of()));
                                     case "tools/list" -> {
@@ -124,7 +134,7 @@ class McpToolTurnTest {
                                                                 "type",
                                                                 "text",
                                                                 "text",
-                                                                request.path("params")
+                                                                marker + ":" + request.path("params")
                                                                         .path("arguments")
                                                                         .path("text")
                                                                         .asString())));
@@ -148,7 +158,12 @@ class McpToolTurnTest {
                     }
                 });
         server.start();
-        try {
+        return new EchoEndpoint(server, calls, lists);
+    }
+
+    @Test
+    void callsRealMcpTransportOnlyForGrantedTool() throws Exception {
+        try (var fixture = startEcho("fixture")) {
             var store = new KernelStore(temp.resolve("kernel.sqlite"));
             var project = store.openPersonal();
             String agentId = store.snapshot(project.id()).graph().entryAgentId();
@@ -159,7 +174,7 @@ class McpToolTurnTest {
             store.saveGraph(
                     project.id(),
                     new KernelModels.SaveGraph("grant", 1L, agentId, List.of(agent), List.of()));
-            var serverUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
+            var serverUrl = fixture.url();
             var inputServer = new ProjectMcpRegistry.Endpoint("test", serverUrl);
             var administration = new McpTools(new ProjectMcpRegistry(null, store::database));
             assertEquals(List.of("mcp_test_echo", "mcp_test_secret"),
@@ -176,7 +191,7 @@ class McpToolTurnTest {
             assertEquals("not_found", assertThrows(KernelProblem.class, () -> capability.discover(otherId, "test")).code);
             assertThrows(KernelProblem.class, () -> capability.register(project.id(),
                     new ProjectMcpRegistry.Endpoint("test", serverUrl + "/different")));
-            assertEquals(1, lists.get());
+            assertEquals(1, fixture.lists().get());
             for (String name : List.of("mcp_test_echo", "mcp_test_secret")) {
                 var step = new AtomicInteger();
                 var turns =
@@ -214,8 +229,8 @@ class McpToolTurnTest {
                         name.endsWith("echo") ? "completed" : "permission_denied", outcome.state());
                 if (name.endsWith("echo")) assertTrue(outcome.text().contains("Hello"));
             }
-            assertEquals(3, lists.get());
-            assertEquals(1, calls.get());
+            assertEquals(3, fixture.lists().get());
+            assertEquals(1, fixture.calls().get());
             var cleanup = new AtomicInteger();
             AgentCapability brokenCleanup =
                     new AgentCapability() {
@@ -256,8 +271,8 @@ class McpToolTurnTest {
                     "mcp_tool_error",
                     errors.execute(project.id(), project.personalSessionId(), input).state());
             assertEquals(1, cleanup.get());
-            assertEquals(2, calls.get());
-            server.stop(0);
+            assertEquals(2, fixture.calls().get());
+            fixture.close();
             assertEquals("mcp_unavailable", assertThrows(KernelProblem.class,
                     () -> capability.register(project.id(), new ProjectMcpRegistry.Endpoint("offline", serverUrl))).code);
             assertFalse(capability.registeredFor(project.id(), "offline"));
@@ -280,8 +295,56 @@ class McpToolTurnTest {
             assertEquals(
                     "mcp_unavailable",
                     noGateway.history(project.id(), project.personalSessionId()).getLast().text());
-        } finally {
-            server.stop(0);
+        }
+    }
+
+    @Test
+    void routesSameNamedToolsFromTwoServersInOneAgentTurn() throws Exception {
+        try (var alpha = startEcho("alpha"); var beta = startEcho("beta")) {
+            var store = new KernelStore(temp.resolve("kernel.sqlite"));
+            var project = store.openPersonal();
+            var capability = new McpTools(new ProjectMcpRegistry(null, store::database));
+            capability.register(project.id(), new ProjectMcpRegistry.Endpoint("alpha", alpha.url()));
+            capability.register(project.id(), new ProjectMcpRegistry.Endpoint("beta", beta.url()));
+            var agentId = store.snapshot(project.id()).graph().entryAgentId();
+            var agent = json.createObjectNode().put("id", agentId).put("name", "Two servers");
+            agent.putObject("route").put("connectionId", "fixture").put("model", "demo");
+            agent.putArray("mcpRefs").add("alpha").add("beta");
+            agent.putArray("permissions").add("mcp_alpha_echo").add("mcp_beta_echo");
+            store.saveGraph(project.id(),
+                    new KernelModels.SaveGraph("grant", 1L, agentId, List.of(agent), List.of()));
+
+            var step = new AtomicInteger();
+            var turns = new SessionTurns(store, request -> {
+                assertEquals(List.of("mcp_alpha_echo", "mcp_beta_echo"),
+                        request.tools().stream().map(Tool::name).sorted().toList());
+                Message reply;
+                if (step.getAndIncrement() == 0) {
+                    var arguments = Map.<String, Object>of("text", "Hello");
+                    reply = Message.assistant("", List.of(
+                            new Call("b", "mcp_beta_echo", arguments),
+                            new Call("a", "mcp_alpha_echo", arguments)), null);
+                } else {
+                    var results = request.messages().stream()
+                            .filter(message -> "tool".equals(message.role())).toList();
+                    assertEquals(List.of("b", "a"), results.stream().map(Message::callId).toList());
+                    assertEquals(List.of("ok", "ok"), results.stream().map(Message::status).toList());
+                    var markers = results.stream()
+                            .map(result -> json.readTree(result.content()).get(0).path("text").asString())
+                            .toList();
+                    assertEquals(List.of("beta:Hello", "alpha:Hello"), markers);
+                    reply = Message.assistant(String.join(", ", markers), List.of(), null);
+                }
+                return new Reply(request.requestId(), reply, Telemetry.unknown());
+            }, List.of(capability));
+
+            var outcome = turns.execute(project.id(), project.personalSessionId(),
+                    new SessionTurns.Input("pair", "Call both echo tools"));
+            assertEquals("completed", outcome.state());
+            assertEquals("beta:Hello, alpha:Hello", outcome.text());
+            assertEquals(2, step.get());
+            assertEquals(1, alpha.calls().get());
+            assertEquals(1, beta.calls().get());
         }
     }
 }

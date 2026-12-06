@@ -54,6 +54,45 @@ final class PresetLibrary {
             new Configuration("dispatcher", specialists, links, new Rules(3, null, null, "round-robin", true, 2, true)));
     }
 
+    static void installPracticalTeams(Connection connection) throws SQLException {
+        var developer = projectAgent("developer", "Разработчик",
+            "Прочитай задачу и код, внеси минимальное исправление в рабочей копии. Передай проверяющему список изменений и способ проверить результат.", true);
+        var verifier = projectAgent("verifier", "Проверяющий",
+            "Сверь изменения с условиями задачи. Сообщи разработчику, что прошло проверку и какие случаи ещё требуют внимания.", false);
+        installTeam(connection, "quick-fix", "Быстрое исправление", List.of(developer, verifier),
+            List.of(link("developer", "verifier"), link("verifier", "developer")));
+
+        var investigator = projectAgent("investigator", "Исследователь",
+            "Собери наблюдения по проблеме, найди относящиеся к ней файлы и передай факты диагносту.", false);
+        var diagnostician = projectAgent("diagnostician", "Диагност",
+            "Предложи объяснение наблюдений и проверку, которая отличит его от альтернатив. Передай вывод рецензенту.", false);
+        var reviewer = projectAgent("reviewer", "Рецензент",
+            "Проверь объяснение по исходным данным. Верни исследователю итог с подтверждёнными фактами и открытыми вопросами.", false);
+        installTeam(connection, "diagnosis", "Разбор проблемы", List.of(investigator, diagnostician, reviewer),
+            List.of(link("investigator", "diagnostician"), link("diagnostician", "reviewer"), link("reviewer", "investigator")));
+
+        var writer = projectAgent("writer", "Автор",
+            "Подготовь документацию в рабочей копии. Сверяй команды и примеры с проектом и передай черновик редактору.", true);
+        var editor = projectAgent("editor", "Редактор",
+            "Проверь примеры, порядок шагов и понятность текста для нового читателя. Верни автору конкретные замечания.", false);
+        installTeam(connection, "documentation", "Документация", List.of(writer, editor),
+            List.of(link("writer", "editor"), link("editor", "writer")));
+    }
+
+    private static Agent projectAgent(String id, String name, String instructions, boolean canEdit) {
+        var permissions = new ArrayList<>(List.of("list_peers", "send_message", "tasks", "review", "file_read", "file_tree"));
+        if (canEdit) permissions.add("file_edit");
+        return new Agent(id, name, null, instructions, null, List.of(), List.of(), permissions, List.of("."), 1);
+    }
+
+    private static void installTeam(Connection connection, String id, String name, List<Agent> agents,
+                                    List<Link> links) throws SQLException {
+        if (one(connection, "SELECT id FROM graph_presets WHERE id=?", row -> row.getString(1), id) == null) {
+            insert(connection, id, name, true, new Configuration(agents.getFirst().id(), agents, links,
+                new Rules(2, null, null, "round-robin", true, 1, true)));
+        }
+    }
+
     static List<Preset> listCurrent(Connection connection) throws SQLException {
         return list(connection, VERSION_QUERY + """
             WHERE v.version = (SELECT MAX(version) FROM graph_preset_versions WHERE preset_id = p.id)

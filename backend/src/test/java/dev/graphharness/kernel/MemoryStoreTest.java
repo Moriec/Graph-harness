@@ -60,6 +60,137 @@ class MemoryStoreTest {
     }
 
     @Test
+    void deletionForgetsOnlySelectedLocalMemoriesAndDetachesTheRest() {
+        var path = temp.resolve("delete.sqlite");
+        var kernel = new KernelStore(path);
+        var project = kernel.openPersonal();
+        String id = project.id();
+        var session = project.personalSessionId();
+        var sibling = kernel.openPersonalSession(id, new KernelModels.OpenPersonalSession("sibling")).id();
+        var memory = new MemoryStore(kernel, TEST_INDEX);
+        var source = kernel.appendMessage(id, session, new KernelModels.AppendMessage("message", "user", "private transcript"));
+        var keep = memory.propose(id, session, new MemoryStore.Propose("keep", source.id(), "finding", "courier pickup", null));
+        var forget = memory.propose(id, session, new MemoryStore.Propose("forget", source.id(), "finding", "obsolete", null));
+        memory.confirm(id, session, keep.id(), true);
+        memory.confirm(id, session, forget.id(), true);
+        memory.propose(id, session, new MemoryStore.Propose("pending", source.id(), "finding", "unconfirmed", null));
+        var siblingMessage = kernel.appendMessage(id, sibling, new KernelModels.AppendMessage("other-message", "user", "other"));
+        var other = memory.propose(id, sibling, new MemoryStore.Propose("other", siblingMessage.id(), "finding", "sibling memory", null));
+        memory.confirm(id, sibling, other.id(), true);
+        assertThat(memory.saved(id, session)).extracting(MemoryStore.Finding::id).containsExactly(keep.id(), forget.id());
+        assertThatThrownBy(() -> memory.deleteConversation(id, session,
+            new PersonalConversations.Delete("cross-session", List.of(forget.id(), other.id())))).isInstanceOf(KernelProblem.class);
+        assertThat(memory.saved(id, session)).hasSize(2);
+        String cursor = kernel.snapshot(id).cursor();
+        var delete = new PersonalConversations.Delete("delete", List.of(forget.id()));
+        var deleted = memory.deleteConversation(id, session, delete);
+        assertThat(deleted.personalSessionId()).isEqualTo(sibling);
+        assertThat(memory.deleteConversation(id, session, delete)).isEqualTo(deleted);
+        var reopened = new KernelStore(path);
+        var persisted = new MemoryStore(reopened, TEST_INDEX);
+        assertThat(reopened.openPersonal().personalSessionId()).isEqualTo(sibling);
+        assertThat(reopened.snapshot(id).sessions()).extracting(KernelModels.Session::id).containsExactly(sibling);
+        assertThat(reopened.events(id, cursor).events()).extracting(KernelModels.Event::type).contains("session.deleted");
+        assertThat(reopened.events(id, null).toString()).doesNotContain("private transcript");
+        assertThatThrownBy(() -> reopened.messages(id, session)).isInstanceOf(KernelProblem.class);
+        assertThatThrownBy(() -> reopened.appendMessage(id, session, new KernelModels.AppendMessage("message", "user", "private transcript")))
+            .isInstanceOf(KernelProblem.class);
+        assertThat(persisted.search(id, sibling, null, null, "delivery", 10)).extracting(hit -> hit.finding().id())
+            .containsExactly(keep.id(), other.id());
+        assertThat(persisted.search(id, sibling, keep.id(), null, null, 1)).singleElement().satisfies(hit -> {
+            assertThat(hit.finding().sourceUrl()).isNull();
+            assertThat(hit.finding().sourceSessionId()).isNull();
+        });
+        assertThatThrownBy(() -> persisted.source(id, sibling, keep.id())).isInstanceOf(KernelProblem.class);
+        assertThat(persisted.saved(id, sibling)).extracting(MemoryStore.Finding::id).containsExactly(other.id());
+        assertThat(reopened.messages(id, sibling)).containsExactly(siblingMessage);
+        assertThat(persisted.source(id, sibling, other.id()).message()).isEqualTo(siblingMessage);
+    }
+
+    @Test
+    void migratesExistingConfirmedFindingsWithoutChangingSequenceOrEmbedding() {
+        var kernel = new KernelStore(temp.resolve("legacy.sqlite"));
+        var project = kernel.openPersonal();
+        String id = project.id(), session = project.personalSessionId();
+        var message = kernel.appendMessage(id, session, new KernelModels.AppendMessage("old", "user", "courier pickup"));
+        kernel.database().write(c -> {
+            KernelDatabase.execute(c, """
+                CREATE TABLE memory_findings(
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id),
+                    id TEXT NOT NULL, scope_run_id TEXT, task_id TEXT, kind TEXT NOT NULL, body TEXT NOT NULL,
+                    source_session_id TEXT NOT NULL, source_message_id TEXT NOT NULL, confirmed_at TEXT NOT NULL,
+                    model TEXT NOT NULL, embedding BLOB NOT NULL, UNIQUE(project_id,id),
+                    FOREIGN KEY(project_id,source_session_id) REFERENCES sessions(project_id,id))
+                """);
+            KernelDatabase.execute(c, """
+                INSERT INTO memory_findings VALUES(91,?,'legacy',NULL,NULL,'finding','courier pickup',?,?,
+                    '2026-01-01T00:00:00Z','test-basis',X'3F80000000000000')
+                """, id, session, message.id());
+            return null;
+        });
+        var memory = new MemoryStore(kernel, TEST_INDEX);
+        assertThat(memory.saved(id, session)).singleElement().satisfies(f -> assertThat(f.seq()).isEqualTo(91));
+        var replacement = memory.deleteConversation(id, session, new PersonalConversations.Delete("del", List.of()));
+        var hits = memory.search(id, replacement.personalSessionId(), null, null, "delivery", 5);
+        assertThat(hits).singleElement().satisfies(hit -> {
+            assertThat(hit.finding().id()).isEqualTo("legacy");
+            assertThat(hit.score()).isEqualTo(1);
+            assertThat(hit.finding().sourceUrl()).isNull();
+        });
+    }
+
+    @Test
+    void skipsAreDurableAndCannotRaceConfirmation() {
+        var path = temp.resolve("skip.sqlite");
+        var kernel = new KernelStore(path);
+        var project = kernel.openPersonal();
+        String id = project.id(), session = project.personalSessionId();
+        var source = kernel.appendMessage(id, session, new KernelModels.AppendMessage("message", "user", "hi"));
+        var memory = new MemoryStore(kernel, TEST_INDEX);
+        var pending = memory.propose(id, session, new MemoryStore.Propose("one", source.id(), "finding", "one", null));
+        var other = kernel.openPersonalSession(id, new KernelModels.OpenPersonalSession("other")).id();
+        assertThatThrownBy(() -> memory.skip(id, other, pending.id())).isInstanceOf(KernelProblem.class);
+
+        // Skip from another connection after confirm has read the proposal but before the embedding is stored.
+        var racing = new MemoryStore(new KernelStore(path), new MemoryEmbedder() {
+            public String model() { return TEST_INDEX.model(); }
+            public float[] embed(String text, boolean query) {
+                memory.skip(id, session, pending.id());
+                return TEST_INDEX.embed(text, query);
+            }
+        });
+        assertThatThrownBy(() -> racing.confirm(id, session, pending.id(), true)).isInstanceOf(KernelProblem.class);
+        memory.skip(id, session, pending.id());
+        assertThat(new MemoryStore(new KernelStore(path), TEST_INDEX).pending(id, session)).isEmpty();
+        assertThat(memory.search(id, session, pending.id(), null, null, 1)).isEmpty();
+
+        var accepted = memory.propose(id, session, new MemoryStore.Propose("two", source.id(), "finding", "two", null));
+        memory.confirm(id, session, accepted.id(), true);
+        assertThatThrownBy(() -> memory.skip(id, session, accepted.id())).isInstanceOf(KernelProblem.class);
+        assertThat(memory.saved(id, session)).hasSize(1);
+    }
+
+    @Test
+    void deletingLastChatCreatesUsableReplacementAndGuardsActiveTurns() {
+        var kernel = new KernelStore(temp.resolve("active.sqlite"));
+        var project = kernel.openPersonal();
+        String id = project.id(), session = project.personalSessionId();
+        var memory = new MemoryStore(kernel, TEST_INDEX);
+        var journal = new TurnJournal(kernel);
+        var turn = journal.begin(id, session, new SessionTurns.Input("turn", "hello", null));
+        var request = new PersonalConversations.Delete("delete", List.of());
+        assertThatThrownBy(() -> memory.deleteConversation(id, session, request))
+            .isInstanceOf(KernelProblem.class).hasMessageContaining("завершения");
+        journal.finish(id, session, "turn", turn.leaseId(), new SessionTurns.Outcome("completed", "answer", List.of()),
+            List.of(), false, null, 10);
+        var replacement = memory.deleteConversation(id, session, request).personalSessionId();
+        assertThat(replacement).isNotEqualTo(session);
+        assertThat(kernel.openPersonal().personalSessionId()).isEqualTo(replacement);
+        assertThat(kernel.messages(id, replacement)).isEmpty();
+        kernel.appendMessage(id, replacement, new KernelModels.AppendMessage("new-user", "user", "new"));
+    }
+
+    @Test
     void isolatesProjectsAndFreezesComparisonBaselineWithoutHidingOwnWrites() throws Exception {
         var kernel = new KernelStore(temp.resolve("kernel.sqlite"));
         var a = openRepository(kernel, "a");

@@ -525,6 +525,7 @@ public final class KernelStore {
         if (!key.operation().equals(existing.operation()) || !key.fingerprint().equals(existing.fingerprint())) {
             throw KernelProblem.conflict("command_id_conflict", "Command ID already used with different content");
         }
+        if ("null".equals(existing.result())) throw KernelProblem.missing("Deleted command result");
         return JSON.readValue(existing.result(), resultType);
     }
 

@@ -103,6 +103,9 @@ export interface Harness {
   decideCommand(targetId: number, id: string, ticket: string, approve: boolean): Promise<CommandReview>;
   getMemoryProposals(targetId: number, id: string, sessionId: string): Promise<MemoryProposal[]>;
   confirmMemoryProposal(targetId: number, id: string, sessionId: string, proposalId: string): Promise<MemoryHit['finding']>;
+  skipMemoryProposal(targetId: number, id: string, sessionId: string, proposalId: string): Promise<null>;
+  getSavedConversationMemory(targetId: number, id: string, sessionId: string): Promise<MemoryHit['finding'][]>;
+  deletePersonalSession(targetId: number, id: string, sessionId: string, commandId: string, forgetMemoryIds: string[]): Promise<{ deletedSessionId: string; personalSessionId: string }>;
   searchMemory(targetId: number, id: string, sessionId: string, filter: MemoryFilter): Promise<MemoryHit[]>;
   getMemorySource(targetId: number, id: string, sessionId: string, findingId: string): Promise<MemorySource>;
   getUsageSummary(targetId: number, filter: UsageFilter): Promise<UsageSummary>;

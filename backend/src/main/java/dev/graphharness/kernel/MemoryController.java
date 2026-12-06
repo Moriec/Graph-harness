@@ -1,6 +1,7 @@
 package dev.graphharness.kernel;
 
 import java.util.List;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.ResponseStatus;
 
 @RestController
 @RequestMapping("/api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory")
@@ -27,6 +29,17 @@ final class MemoryController {
                                 @RequestParam(required = false) String query,
                                 @RequestParam(defaultValue = "10") int limit) {
         return memory.search(projectId, sessionId, id, taskId, query, limit);
+    }
+
+    @GetMapping("/saved")
+    List<MemoryStore.Finding> saved(@PathVariable String projectId, @PathVariable String sessionId) {
+        return memory.saved(projectId, sessionId);
+    }
+
+    @PostMapping("/proposals/{id}/skip")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void skip(@PathVariable String projectId, @PathVariable String sessionId, @PathVariable String id) {
+        memory.skip(projectId, sessionId, id);
     }
 
     @GetMapping("/proposals")

@@ -1,3 +1,4 @@
+import { PresetGraphPreview } from './preset-graph-preview';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage } from './llm';
@@ -123,6 +124,7 @@ export function ProjectPresetSelector({ loadPresets, createPreset, project, read
       <option value="">Выберите пресет</option>
       {list.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · версия {entry.version}</option>)}
     </select></label>
+    {preset && <PresetGraphPreview graph={preview?.after ?? preset.configuration} />}
     <div className="project-toolbar">
       <button type="button" disabled={!ready || !preset || pending} onClick={() => void loadPreview()}>Предпросмотр</button>
       {preview && <button className="primary" type="button" disabled={!ready || pending || Boolean(preview.unresolved.length)}
@@ -130,7 +132,6 @@ export function ProjectPresetSelector({ loadPresets, createPreset, project, read
     </div>
     {preview && <>
       <p>Вершины {preview.before.agents.length} → {preview.after.agents.length}, связи {preview.before.links.length} → {preview.after.links.length}</p>
-      <ul>{preview.after.agents.map((agent) => <li key={agent.id}>{agent.name}</li>)}</ul>
       {preview.unresolved.length > 0 && <form className="graph-form" key={preset?.id} onSubmit={(event) => void copyWithReplacements(event)}>
         <p className="notice warning">Эти ссылки недоступны на текущем хосте. Укажите замену в копии пресета. Пустое поле убирает ссылку из копии.</p>
         <label>Имя копии <input name="name" required maxLength={200} defaultValue={`${preset?.name ?? ''} · копия`} /></label>

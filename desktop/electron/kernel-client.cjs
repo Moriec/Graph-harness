@@ -92,6 +92,13 @@ function createKernelClient({ endpoint, token }) {
     confirmMemoryProposal: (id, sessionId, proposalId) => request(
       'POST', `${memoryPath(id, sessionId)}/proposals/${resourceId(proposalId)}/confirm`, { confirmed: true }, 23_000,
     ),
+    skipMemoryProposal: (id, sessionId, proposalId) => request(
+      'POST', `${memoryPath(id, sessionId)}/proposals/${resourceId(proposalId)}/skip`, undefined, undefined, true,
+    ),
+    savedConversationMemory: (id, sessionId) => request('GET', `${memoryPath(id, sessionId)}/saved`),
+    deletePersonalSession: (id, sessionId, commandId, forgetMemoryIds) => request(
+      'POST', `${projectPath(id)}/sessions/${resourceId(sessionId)}/delete`, { commandId, forgetMemoryIds },
+    ),
     memorySearch(id, sessionId, filter) {
       const parameters = new URLSearchParams();
       for (const name of ['query', 'id', 'taskId']) {

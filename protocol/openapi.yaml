@@ -228,6 +228,56 @@ paths:
                     status: { type: string }
                     content: { type: string }
         default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/delete:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
+    post:
+      operationId: deletePersonalConversation
+      summary: Delete a personal conversation and forget the selected memories originating there
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commandId, forgetMemoryIds]
+              properties:
+                commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                forgetMemoryIds: { type: array, items: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The deleted conversation and current default conversation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deletedSessionId, personalSessionId]
+                properties:
+                  deletedSessionId: { type: string, format: uuid }
+                  personalSessionId: { type: string, format: uuid }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/saved:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
+    get:
+      operationId: listSavedConversationMemory
+      summary: List confirmed memories originating in a personal conversation for deletion review
+      responses:
+        '200':
+          description: Confirmed memories
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/MemoryFinding' } }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory/proposals/{id}/skip:
+    parameters:
+      - { $ref: '#/components/parameters/KernelProjectId' }
+      - { $ref: '#/components/parameters/KernelSessionId' }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: skipMemoryProposal
+      summary: Dismiss a pending proposal in its originating conversation
+      responses:
+        '204': { description: Proposal dismissed }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/projects/{projectId}/sessions/{sessionId}/memory:
     parameters: [ { $ref: '#/components/parameters/KernelProjectId' }, { $ref: '#/components/parameters/KernelSessionId' } ]
     get:
@@ -2129,10 +2179,10 @@ components:
         kind: { enum: [finding, artifact, decision] }
         text: { type: string }
         taskId: { type: [string, 'null'], format: uuid }
-        sourceSessionId: { type: string, format: uuid }
-        sourceMessageId: { type: string, format: uuid }
+        sourceSessionId: { type: [string, 'null'], format: uuid }
+        sourceMessageId: { type: [string, 'null'], format: uuid }
         confirmedAt: { type: string, format: date-time }
-        sourceUrl: { type: string }
+        sourceUrl: { type: [string, 'null'] }
 
     OwnerTelegramStatus:
       type: object
