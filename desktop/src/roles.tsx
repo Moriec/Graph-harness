@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useCatalog } from './model-catalog';
 import type { FormEvent } from 'react';
 import { connectionName, errorMessage } from './llm';
-import type { Connection, LlmOperations, Model, Reply, Role, Settings } from './llm';
+import type { Connection, LlmOperations, Reply, Role, Settings } from './llm';
 
 interface RolesPageProps {
   api: LlmOperations;
@@ -57,39 +58,6 @@ export function RolesPage({ api, settings, onSave, onDelete, onOpenConnections }
       )}
     </div>
   );
-}
-
-interface CatalogKey {
-  connectionId: string;
-  attempt: number;
-}
-
-type Catalog = CatalogKey & (
-  | { state: 'ready'; models: Model[] }
-  | { state: 'error'; message: string }
-);
-
-function useCatalog(api: LlmOperations, connectionId: string | null) {
-  const [attempt, setAttempt] = useState(0);
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
-
-  useEffect(() => {
-    if (!connectionId) return;
-    const key = { connectionId, attempt };
-    let canceled = false;
-    void api.listLlmModels(connectionId).then(
-      (models) => { if (!canceled) setCatalog({ ...key, state: 'ready', models }); },
-      (cause: unknown) => {
-        if (!canceled) setCatalog({ ...key, state: 'error', message: errorMessage(cause, 'Не удалось загрузить модели.') });
-      },
-    );
-    return () => { canceled = true; };
-  }, [api, connectionId, attempt]);
-
-  return {
-    catalog: catalog?.connectionId === connectionId && catalog.attempt === attempt ? catalog : null,
-    reload: () => setAttempt((previous) => previous + 1),
-  };
 }
 
 interface RoleCardProps {

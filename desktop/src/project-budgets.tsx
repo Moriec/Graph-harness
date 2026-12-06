@@ -83,7 +83,7 @@ function BudgetForm({ project, runId, ready }: { project: ProjectResource; runId
       <p>Осталось токенов {view.remaining.tokens ?? 'нет данных'} из {view.policy.tokenLimit}</p>}
     {view?.policy.moneyLimit && <p>Осталось {view.remaining.money === null ? 'нет данных' : view.remaining.money / 1_000_000}
       {' '}{view.policy.moneyLimit.currency}</p>}
-    <label className="checkbox-row">
+    <label className="checkbox">
       <input type="checkbox" checked={unlimited} onChange={(event) => setUnlimited(event.target.checked)} /> Разрешить работу без лимита
     </label>
     <fieldset className="comparison-fieldset graph-form" disabled={unlimited || !ready || view === undefined || pending}>
