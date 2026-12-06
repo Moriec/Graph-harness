@@ -266,7 +266,8 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
       <span className="field-note">Ревизия {graph.revision}</span>
     </div>
     {adding === 'agent' && <AgentForm llm={llm} active={ready && visible} editable={editable} onSave={saveAgent} onClose={() => setAdding(null)} />}
-    {adding === 'template' && <AddAgentTemplate project={project} revision={graph.revision} editable={editable}
+    {adding === 'template' && <AddAgentTemplate project={project} projectId={snapshot.project.id} llm={llm}
+      revision={graph.revision} editable={editable}
       onAdd={(updated) => {
         setSelected(updated.agents.at(-1)?.id ?? null);
         setNeighbors(false);

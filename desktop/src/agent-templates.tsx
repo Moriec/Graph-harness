@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { AgentConfiguration, AgentTemplate, AgentTemplatesApi, AgentTemplateSelection } from './agent-template-api';
-import { errorMessage } from './llm';
+import { connectionName, errorMessage } from './llm';
 import type { LlmOperations, Role } from './llm';
 import { useVertexRoute, VertexRouteFields } from './vertex-route';
 import type { KernelGraph, ProjectResource } from './project-api';
@@ -187,8 +187,10 @@ const resourceLabels: Record<string, string> = {
   connection: 'Подключение', model: 'Модель', skill: 'Навык', mcp: 'MCP-сервер', permission: 'Право',
 };
 
-export function AddAgentTemplate({ project, revision, editable, onAdd, onClose }: {
+export function AddAgentTemplate({ project, projectId, llm, revision, editable, onAdd, onClose }: {
   project: ProjectResource;
+  projectId: string;
+  llm: LlmOperations;
   revision: number;
   editable: boolean;
   onAdd: (graph: KernelGraph) => void;
@@ -200,10 +202,22 @@ export function AddAgentTemplate({ project, revision, editable, onAdd, onClose }
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [connection, setConnection] = useState<{ id: string; label: string } | null>(null);
   const retry = useRef<{ key: string; commandId: string } | null>(null);
   const selected = items?.find((item) => item.id === choice);
   const previewMatches = preview && selected?.id === preview.selection.templateId &&
     selected.version === preview.selection.version;
+  const blockedConnection = previewMatches ? preview.keys.find(({ type }) => type === 'connection')?.key : undefined;
+
+  useEffect(() => {
+    if (!blockedConnection) return;
+    let current = true;
+    void llm.getLlmSettings().then(({ connections }) => {
+      const match = connections.find(({ id }) => id === blockedConnection);
+      if (current && match) setConnection({ id: match.id, label: connectionName(match) });
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [llm, blockedConnection]);
 
   useEffect(() => {
     let current = true;
@@ -258,7 +272,14 @@ export function AddAgentTemplate({ project, revision, editable, onAdd, onClose }
     {selected && !previewMatches && !error && <p role="status">Проверяю доступ проекта…</p>}
     {previewMatches && Boolean(preview.keys.length) && <div>
       <p>Проекту недоступны:</p>
-      <ul>{preview.keys.map(({ type, key }) => <li key={`${type}:${key}`}>{resourceLabels[type] ?? type} · {key}</li>)}</ul>
+      <ul>{preview.keys.map(({ type, key }) => <li key={`${type}:${key}`}>
+        {resourceLabels[type] ?? type} · {type === 'connection' && connection?.id === key ? connection.label : key}
+      </li>)}</ul>
+      {blockedConnection && <p className="field-note">
+        Проверьте подключение в настройках. Владелец службы может разрешить подключение
+        <code> {blockedConnection}</code> проекту <code>{projectId}</code> в файле
+        <code> HARNESS_PRESET_CONNECTION_GRANTS_FILE</code> на хосте службы.
+      </p>}
     </div>}
     {error && <p className="notice error" role="alert">{error}</p>}
     <div className="project-toolbar">
