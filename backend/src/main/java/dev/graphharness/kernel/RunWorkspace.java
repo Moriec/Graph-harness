@@ -1,17 +1,14 @@
 package dev.graphharness.kernel;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import tools.jackson.databind.json.JsonMapper;
 
 /** A run's writable files and trusted Git metadata are sibling directories. */
@@ -49,11 +46,11 @@ public final class RunWorkspace {
             var checkout = new Checkout(staging,run.gitBase(),null);
             Files.createDirectory(checkout.copy());
             var source = Path.of(project.directory()).toRealPath();
-            git(staging,null,List.of("clone","--bare","--local","--no-hardlinks","--template=","--",
+            RepositoryGit.run(staging,null,List.of("clone","--bare","--local","--no-hardlinks","--template=","--",
                     source.toString(),staging.resolve("git").toString()),4096);
             checkout.invoke(null,List.of("read-tree","--reset","-u",run.gitBase()),4096);
             // Capture the branch of the pinned checkout only if its tip is still the run base.
-            String branch = new String(git(staging,null,List.of("-C",source.toString(),"rev-parse","--symbolic-full-name","HEAD"),
+            String branch = new String(RepositoryGit.run(staging,null,List.of("-C",source.toString(),"rev-parse","--symbolic-full-name","HEAD"),
                     4096),StandardCharsets.UTF_8).strip();
             if (!(branch.equals("HEAD") || branch.startsWith("refs/heads/")) || !run.gitBase().equals(new String(
                     checkout.invoke(null,List.of("rev-parse","--verify",branch),4096),StandardCharsets.UTF_8).strip())) branch = null;
@@ -105,45 +102,7 @@ public final class RunWorkspace {
         private byte[] invoke(Path index,List<String> args,int limit) throws IOException,InterruptedException {
             var argv = new ArrayList<>(List.of("--git-dir=" + directory.resolve("git"),"--work-tree=" + copy()));
             argv.addAll(args);
-            return git(copy(),index,argv,limit);
-        }
-    }
-
-    private static byte[] git(Path cwd,Path index,List<String> args,int limit) throws IOException,InterruptedException {
-        String nullFile = System.getProperty("os.name").startsWith("Windows") ? "NUL" : "/dev/null";
-        var argv = new ArrayList<>(List.of("git","-c","core.hooksPath=" + nullFile,"-c","core.autocrlf=false",
-                "-c","core.fsmonitor=false","-c","core.attributesFile=" + nullFile));
-        argv.addAll(args);
-        var pb = new ProcessBuilder(argv).directory(cwd.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
-        var env = pb.environment();
-        env.keySet().removeIf(k -> k.toUpperCase(java.util.Locale.ROOT).startsWith("GIT_"));
-        env.put("GIT_CONFIG_NOSYSTEM","1");
-        env.put("GIT_CONFIG_GLOBAL",nullFile);
-        env.put("GIT_TERMINAL_PROMPT","0");
-        if (index != null) env.put("GIT_INDEX_FILE",index.toString());
-        var process = pb.start();
-        var output = new ByteArrayOutputStream();
-        var failure = new java.util.concurrent.atomic.AtomicReference<IOException>();
-        var reader = Thread.ofVirtual().start(() -> {
-            try (var stream = process.getInputStream()) {
-                byte[] chunk = new byte[8192];
-                for (int n; (n = stream.read(chunk)) != -1;) {
-                    if (output.size()+n > limit) throw new IOException("Git output exceeds limit");
-                    output.write(chunk,0,n);
-                }
-            } catch (IOException e) {
-                failure.set(e);
-                process.destroyForcibly();
-            }
-        });
-        try {
-            if (!process.waitFor(45,TimeUnit.SECONDS)) throw new IOException("Git operation timed out");
-            if (!reader.join(Duration.ofSeconds(2))) throw new IOException("Git output did not close");
-            if (failure.get() != null) throw failure.get();
-            if (process.exitValue() != 0) throw new IOException("Git failed preparing the run checkout or patch");
-            return output.toByteArray();
-        } finally {
-            process.destroyForcibly();
+            return RepositoryGit.run(copy(),index,argv,limit);
         }
     }
 }

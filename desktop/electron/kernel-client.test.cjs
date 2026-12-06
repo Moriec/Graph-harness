@@ -43,6 +43,32 @@ test('previews exact personal calendar proposals and submits only the selected I
   assert.deepEqual(await client.confirmCalendarProposal(draft.id), { id: 'calendar-event', summary: draft.summary });
 });
 
+test('lists pending session notes and retries confirmation of the same proposal after a gateway failure', async (t) => {
+  const sessionId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
+  const proposal = { id: 'proposal-1', sessionId, messageId: 'message-2', kind: 'finding', text: 'Наблюдение' };
+  const finding = { id: proposal.id, text: proposal.text, sourceMessageId: proposal.messageId };
+  const proposalsPath = `/api/v1/kernel/projects/${projectId}/sessions/${sessionId}/memory/proposals`;
+  let gatewayReady = false;
+  const client = await fixture(t, async (request, response) => {
+    if (request.method === 'GET') {
+      assert.equal(request.url, proposalsPath);
+      response.end(JSON.stringify([proposal]));
+      return;
+    }
+    assert.equal(request.method, 'POST');
+    assert.equal(request.url, proposalsPath + '/proposal-1/confirm');
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    assert.deepEqual(JSON.parse(body), { confirmed: true });
+    if (gatewayReady) response.end(JSON.stringify(finding));
+    else response.writeHead(503).end(JSON.stringify({ message: 'Memory embedding gateway is not configured' }));
+  });
+  assert.deepEqual(await client.memoryProposals(projectId, sessionId), [proposal]);
+  await assert.rejects(client.confirmMemoryProposal(projectId, sessionId, proposal.id), /503/);
+  gatewayReady = true;
+  assert.deepEqual(await client.confirmMemoryProposal(projectId, sessionId, proposal.id), finding);
+});
+
 test('reads missed events from the exact cursor without changing the selected project', async (t) => {
   const cursor = `${projectId}:42`;
   const page = { nextCursor: `${projectId}:43`, events: [{ cursor: `${projectId}:43`, type: 'session.message' }] };
@@ -296,5 +322,49 @@ test('saves templates and copies the previewed version to exactly the selected p
     ['PUT', '/api/v1/kernel/agent-templates/reviewer', { expectedVersion: 3, configuration }],
     ['POST', path + '/agent-template-preview', selection],
     ['POST', path + '/agent-template', add],
+  ]);
+});
+
+test('registers a project MCP URL and reads its exact tool catalog from the selected service', async (t) => {
+  const endpoint = { id: 'notes', url: 'http://127.0.0.1:8809/mcp' };
+  const path = `/api/v1/kernel/projects/${projectId}/mcp-servers`;
+  const tools = [{ name: 'mcp_notes_find', description: 'Find a note' }];
+  const client = await fixture(t, async (request, response) => {
+    if (request.method === 'POST') {
+      assert.equal(request.url, path);
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      assert.deepEqual(JSON.parse(body), endpoint);
+      return response.end(JSON.stringify(tools));
+    }
+    assert.equal(request.method, 'GET');
+    if (request.url === path) return response.end(JSON.stringify([endpoint]));
+    assert.equal(request.url, path + '/notes/tools');
+    response.end(JSON.stringify(tools));
+  });
+  assert.deepEqual(await client.registerMcpServer(projectId, endpoint), tools);
+  assert.deepEqual(await client.listMcpServers(projectId), [endpoint]);
+  assert.deepEqual(await client.discoverMcpTools(projectId, endpoint.id), tools);
+});
+
+test('reads and saves project documents using the authenticated selected service', async (t) => {
+  const calls = [];
+  const client = await fixture(t, async (request, response) => {
+    let text = '';
+    for await (const chunk of request) text += chunk;
+    calls.push([request.method, request.url, text && JSON.parse(text)]);
+    response.end('{}');
+  });
+  const edit = { expectedRevision: 'initial', skill: 'review-code', content: 'text' };
+  const path = '/api/v1/kernel/projects/' + projectId;
+  await client.documents(projectId);
+  await client.document(projectId, null);
+  await client.document(projectId, 'review-code');
+  await client.saveDocument(projectId, edit);
+  assert.deepEqual(calls, [
+    ['GET', path + '/documents', ''],
+    ['GET', path + '/document', ''],
+    ['GET', path + '/document?skill=review-code', ''],
+    ['PUT', path + '/document', edit],
   ]);
 });

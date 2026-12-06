@@ -12,10 +12,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
 import java.net.URI;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -27,7 +24,7 @@ final class McpTools implements AgentCapability {
     private static final JsonMapper JSON = new JsonMapper();
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
-    record Server(String url, List<String> projects) {}
+    record Descriptor(String name, String description) {}
 
     private record Entry(String id, URI uri) {}
 
@@ -37,7 +34,7 @@ final class McpTools implements AgentCapability {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentMap<Key, List<Tool>> catalogs =
             new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<String, Server> servers;
+    private final ProjectMcpRegistry registry;
 
     private McpSyncClient connection(Context context, Entry entry) {
         return clients.computeIfAbsent(
@@ -62,40 +59,40 @@ final class McpTools implements AgentCapability {
                 });
     }
 
-    McpTools(Path configuration) {
-        try {
-            servers =
-                    configuration == null
-                            ? Map.of()
-                            : Map.copyOf(
-                                    JSON.readValue(
-                                            Files.readString(configuration),
-                                            new TypeReference<Map<String, Server>>() {}));
-        } catch (IOException e) {
-            throw new IllegalArgumentException("Cannot read registered MCP servers", e);
-        }
-        for (var e : servers.entrySet()) {
-            var uri = URI.create(e.getValue().url());
-            if (!e.getKey().matches("[a-z][a-z0-9]{0,15}")
-                    || !"http".equals(uri.getScheme())
-                    || !"127.0.0.1".equals(uri.getHost())
-                    || uri.getPort() < 1
-                    || uri.getPort() > 65535
-                    || uri.getRawQuery() != null
-                    || uri.getUserInfo() != null
-                    || uri.getFragment() != null
-                    || e.getValue().projects() == null)
-                throw new IllegalArgumentException("Invalid MCP registration");
-        }
+    McpTools(ProjectMcpRegistry registry) {
+        this.registry = registry;
     }
 
     boolean registeredFor(String projectId, String id) {
-        return registeredServer(projectId, id) != null;
+        return registry.lookup(projectId, id) != null;
     }
 
-    private Server registeredServer(String projectId, String id) {
-        var server = servers.get(id);
-        return server != null && server.projects().contains(projectId) ? server : null;
+    List<ProjectMcpRegistry.Endpoint> servers(String projectId) {
+        return registry.servers(projectId);
+    }
+
+    List<Descriptor> register(String projectId, ProjectMcpRegistry.Endpoint endpoint) {
+        registry.checkRegistration(projectId, endpoint);
+        var tools = discover(endpoint);
+        registry.save(projectId, endpoint);
+        return tools;
+    }
+
+    List<Descriptor> discover(String projectId, String id) {
+        var endpoint = registry.projectEndpoint(projectId, id);
+        if (endpoint == null) throw KernelProblem.missing("MCP");
+        return discover(endpoint);
+    }
+
+    private static List<Descriptor> discover(ProjectMcpRegistry.Endpoint endpoint) {
+        var entry = new Entry(endpoint.id(), endpoint.uri());
+        try (var client = open(entry)) {
+            return list(client, entry).stream().map(t -> new Descriptor(t.name(), t.description())).toList();
+        } catch (RuntimeException unavailable) {
+            throw new KernelProblem(org.springframework.http.HttpStatus.BAD_GATEWAY, "mcp_unavailable",
+                    "Не удалось получить инструменты MCP. Проверьте URL и доступность сервера на компьютере службы.",
+                    unavailable);
+        }
     }
 
     private List<Entry> configured(Context ctx) {
@@ -104,13 +101,13 @@ final class McpTools implements AgentCapability {
             return result;
         for (var ref : ctx.agent().path("mcpRefs")) {
             String id = ref.asString("");
-            var server = registeredServer(ctx.project().id(), id);
+            var server = registry.lookup(ctx.project().id(), id);
             if (server != null
                     && ctx.agent()
                             .path("permissions")
                             .valueStream()
                             .anyMatch(g -> g.asString("").startsWith("mcp_" + id + "_"))) {
-                result.add(new Entry(id, URI.create(server.url())));
+                result.add(new Entry(id, server.uri()));
             }
         }
         return result;
@@ -120,7 +117,7 @@ final class McpTools implements AgentCapability {
         String base = e.uri().getScheme() + "://" + e.uri().getRawAuthority();
         var transport =
                 HttpClientStreamableHttpTransport.builder(base)
-                        .endpoint(e.uri().getRawPath())
+                        .endpoint(e.uri().getRawPath().isEmpty() ? "/" : e.uri().getRawPath())
                         .openConnectionOnStartup(false)
                         .resumableStreams(false)
                         .build();

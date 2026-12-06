@@ -27,12 +27,24 @@ class McpToolTurnTest {
         Files.writeString(config, """
             {"fixture":{"url":"http://127.0.0.1:8809/mcp","projects":["permitted-project"]}}
             """);
-        var tools = new McpTools(config);
+        var store = new KernelStore(temp.resolve("kernel.sqlite"));
+        var tools = new McpTools(new ProjectMcpRegistry(config, store::database));
         assertTrue(tools.registeredFor("permitted-project", "fixture"));
         assertFalse(tools.registeredFor("another-project", "fixture"));
         assertFalse(tools.registeredFor("permitted-project", "unknown"));
         Files.writeString(config, "{}");
-        assertFalse(new McpTools(config).registeredFor("permitted-project", "fixture"));
+        assertFalse(new McpTools(new ProjectMcpRegistry(config, store::database)).registeredFor("permitted-project", "fixture"));
+    }
+
+    @Test
+    void rejectsNonLocalDestinationsBeforeProbing() {
+        for (String invalid : List.of("https://127.0.0.1:8809/mcp", "http://example.invalid:80/mcp",
+                "http://127.0.0.1/mcp", "http://127.0.0.1:99999/mcp",
+                "http://user@127.0.0.1:8809/mcp", "http://127.0.0.1:8809/mcp?token=invalid",
+                "http://127.0.0.1:8809/mcp#fragment", "http://127.0.0.1:8809//example.invalid/path")) {
+            assertThrows(KernelProblem.class, () -> new ProjectMcpRegistry.Endpoint("test", invalid).uri());
+        }
+        assertThrows(KernelProblem.class, () -> new ProjectMcpRegistry.Endpoint("bad_name", "http://127.0.0.1:80/mcp").uri());
     }
 
     @Test
@@ -147,20 +159,24 @@ class McpToolTurnTest {
             store.saveGraph(
                     project.id(),
                     new KernelModels.SaveGraph("grant", 1L, agentId, List.of(agent), List.of()));
-            Path config = temp.resolve("mcp.json");
-            Files.writeString(
-                    config,
-                    json.writeValueAsString(
-                            Map.of(
-                                    "test",
-                                    Map.of(
-                                            "url",
-                                            "http://127.0.0.1:"
-                                                    + server.getAddress().getPort()
-                                                    + "/mcp",
-                                            "projects",
-                                            List.of(project.id())))));
-            var capability = new McpTools(config);
+            var serverUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
+            var inputServer = new ProjectMcpRegistry.Endpoint("test", serverUrl);
+            var administration = new McpTools(new ProjectMcpRegistry(null, store::database));
+            assertEquals(List.of("mcp_test_echo", "mcp_test_secret"),
+                    administration.register(project.id(), inputServer).stream().map(McpTools.Descriptor::name).toList());
+            // Open a fresh registry against the same database, as after restarting the service.
+            var reopened = new KernelStore(temp.resolve("kernel.sqlite"));
+            var capability = new McpTools(new ProjectMcpRegistry(null, reopened::database));
+            assertEquals(List.of(inputServer), capability.servers(project.id()));
+            var otherRepo = Files.createDirectory(temp.resolve("other-project"));
+            KernelGit.command(otherRepo, "fixture", "-c", "init.templateDir=", "init", "--quiet");
+            var otherId = reopened.openProject(otherRepo.toString()).id();
+            assertTrue(capability.servers(otherId).isEmpty());
+            assertFalse(capability.registeredFor(otherId, "test"));
+            assertEquals("not_found", assertThrows(KernelProblem.class, () -> capability.discover(otherId, "test")).code);
+            assertThrows(KernelProblem.class, () -> capability.register(project.id(),
+                    new ProjectMcpRegistry.Endpoint("test", serverUrl + "/different")));
+            assertEquals(1, lists.get());
             for (String name : List.of("mcp_test_echo", "mcp_test_secret")) {
                 var step = new AtomicInteger();
                 var turns =
@@ -198,7 +214,7 @@ class McpToolTurnTest {
                         name.endsWith("echo") ? "completed" : "permission_denied", outcome.state());
                 if (name.endsWith("echo")) assertTrue(outcome.text().contains("Hello"));
             }
-            assertEquals(2, lists.get());
+            assertEquals(3, lists.get());
             assertEquals(1, calls.get());
             var cleanup = new AtomicInteger();
             AgentCapability brokenCleanup =
@@ -242,6 +258,9 @@ class McpToolTurnTest {
             assertEquals(1, cleanup.get());
             assertEquals(2, calls.get());
             server.stop(0);
+            assertEquals("mcp_unavailable", assertThrows(KernelProblem.class,
+                    () -> capability.register(project.id(), new ProjectMcpRegistry.Endpoint("offline", serverUrl))).code);
+            assertFalse(capability.registeredFor(project.id(), "offline"));
             var noGateway =
                     new SessionTurns(
                             store,

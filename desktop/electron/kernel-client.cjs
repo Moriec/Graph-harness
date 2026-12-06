@@ -84,6 +84,10 @@ function createKernelClient({ endpoint, token }) {
       if (typeof approve !== 'boolean') throw new Error('Подтвердите или отклоните указанную команду.');
       return request('POST', `${projectPath(id)}/command-reviews/${resourceId(review)}/decision`, { approve }, 45_000);
     },
+    memoryProposals: (id, sessionId) => request('GET', `${memoryPath(id, sessionId)}/proposals`),
+    confirmMemoryProposal: (id, sessionId, proposalId) => request(
+      'POST', `${memoryPath(id, sessionId)}/proposals/${resourceId(proposalId)}/confirm`, { confirmed: true }, 23_000,
+    ),
     memorySearch(id, sessionId, filter) {
       const parameters = new URLSearchParams();
       for (const name of ['query', 'id', 'taskId']) {
@@ -106,6 +110,9 @@ function createKernelClient({ endpoint, token }) {
       undefined, undefined, true),
     previewAgentTemplate: (id, selection) => request('POST', `${projectPath(id)}/agent-template-preview`, selection),
     addAgentTemplate: (id, body) => request('POST', `${projectPath(id)}/agent-template`, body),
+    listMcpServers: (id) => request('GET', `${projectPath(id)}/mcp-servers`),
+    registerMcpServer: (id, server) => request('POST', `${projectPath(id)}/mcp-servers`, { id: server.id, url: server.url }, 25_000),
+    discoverMcpTools: (id, server) => request('GET', `${projectPath(id)}/mcp-servers/${resourceId(server)}/tools`, undefined, 25_000),
     listPresets: () => request('GET', '/presets'),
     createPreset: (body) => request('POST', '/presets', body),
     preset: (id, version) => request('GET',
@@ -152,6 +159,9 @@ function createKernelClient({ endpoint, token }) {
     ),
     sessionWork: (id, sessionId) => request('GET', `${projectPath(id)}/sessions/${resourceId(sessionId)}/work`),
     board: (id) => request('GET', `${projectPath(id)}/board`),
+    documents: (id) => request('GET', `${projectPath(id)}/documents`),
+    document: (id, skill) => request('GET', `${projectPath(id)}/document${skill === null ? '' : '?' + new URLSearchParams({ skill })}`),
+    saveDocument: (id, edit) => request('PUT', `${projectPath(id)}/document`, edit, 30_000),
     saveGraph: (id, graph) => request('PUT', `${projectPath(id)}/graph`, graph),
     savePosition: (id, agentId, commandId, { x, y }) => request(
       'PUT', `${projectPath(id)}/layout/${resourceId(agentId)}`, { commandId, x, y },

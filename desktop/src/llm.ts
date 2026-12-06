@@ -1,9 +1,11 @@
 import type {
   AgentConfiguration, AgentTemplate, AgentTemplateAdd, AgentTemplateEdit, AgentTemplatePreview, AgentTemplateSelection,
 } from './agent-template-api';
+import type { McpServer, McpTool } from './project-mcp-api';
+import type { DocumentCatalog, DocumentEdit, DocumentVersion } from './project-document-api';
 import type { WorkDecisions } from './project-owner-api';
 import type { SessionWork } from './graph-activity';
-import type { CalendarProposal, CommandReview, MemoryFilter, MemoryHit, MemorySource, OwnerCalendarEvent } from './project-owner-api';
+import type { CalendarProposal, CommandReview, MemoryFilter, MemoryHit, MemoryProposal, MemorySource, OwnerCalendarEvent } from './project-owner-api';
 import type { RunCheck, RunTrace, UsageFilter, UsageSummary } from './observability-api';
 import type {
   ApplyPatch, ClaimTask, CompleteTask, ComparisonInput, ComparisonPlan, ComparisonReport, ComparisonSummary, CreatePreset, GraphChange, GraphLayout, KernelBoard, KernelChanges, KernelGraph,
@@ -83,6 +85,9 @@ export interface BudgetView {
 }
 
 export interface Harness {
+  listProjectMcpServers(targetId: number, project: string): Promise<McpServer[]>;
+  registerProjectMcpServer(targetId: number, project: string, server: McpServer): Promise<McpTool[]>;
+  discoverProjectMcpTools(targetId: number, project: string, serverId: string): Promise<McpTool[]>;
   listAgentTemplates(targetId: number): Promise<AgentTemplate[]>;
   createAgentTemplate(targetId: number, configuration: AgentConfiguration): Promise<AgentTemplate>;
   editAgentTemplate(targetId: number, id: string, input: AgentTemplateEdit): Promise<AgentTemplate>;
@@ -96,6 +101,8 @@ export interface Harness {
   getCommandReview(targetId: number, project: string, ticket: string): Promise<CommandReview>;
   getCommandReviews(targetId: number, id: string): Promise<CommandReview[]>;
   decideCommand(targetId: number, id: string, ticket: string, approve: boolean): Promise<CommandReview>;
+  getMemoryProposals(targetId: number, id: string, sessionId: string): Promise<MemoryProposal[]>;
+  confirmMemoryProposal(targetId: number, id: string, sessionId: string, proposalId: string): Promise<MemoryHit['finding']>;
   searchMemory(targetId: number, id: string, sessionId: string, filter: MemoryFilter): Promise<MemoryHit[]>;
   getMemorySource(targetId: number, id: string, sessionId: string, findingId: string): Promise<MemorySource>;
   getUsageSummary(targetId: number, filter: UsageFilter): Promise<UsageSummary>;
@@ -130,6 +137,9 @@ export interface Harness {
   confirmCalendarProposal(targetId: number, id: string): Promise<OwnerCalendarEvent>;
   getSessionWork(targetId: number, id: string, sessionId: string): Promise<SessionWork>;
   getKernelBoard(targetId: number, id: string): Promise<KernelBoard>;
+  getProjectDocuments(targetId: number, id: string): Promise<DocumentCatalog>;
+  getProjectDocument(targetId: number, id: string, skill: string | null): Promise<DocumentVersion>;
+  saveProjectDocument(targetId: number, id: string, edit: DocumentEdit): Promise<DocumentVersion>;
   saveKernelGraph(targetId: number, id: string, graph: GraphChange): Promise<KernelGraph>;
   saveKernelPosition(targetId: number, id: string, agentId: string, commandId: string,
     position: { x: number; y: number }): Promise<GraphLayout>;

@@ -44,8 +44,9 @@ class TurnConfiguration {
     }
 
     @Bean
-    McpTools mcpTools(@Value("${HARNESS_MCP_CONFIG_FILE:}") String file) {
-        return new McpTools(file.isBlank() ? null : Path.of(file));
+    McpTools mcpTools(@Value("${HARNESS_MCP_CONFIG_FILE:}") String file, ObjectProvider<KernelStore> store) {
+        return new McpTools(new ProjectMcpRegistry(file.isBlank() ? null : Path.of(file),
+                () -> store.getObject().database()));
     }
 
     @Bean
