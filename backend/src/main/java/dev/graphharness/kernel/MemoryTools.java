@@ -15,11 +15,13 @@ final class MemoryTools implements AgentCapability {
         Map.of("type", "object", "properties", Map.of(
             "query", textSchema(1000), "id", textSchema(200), "taskId", textSchema(200)),
             "additionalProperties", false));
-    private static final Tool PROPOSE = new Tool("memory_propose", "Propose a sourced finding for owner confirmation",
+    private static final Tool PROPOSE = new Tool("memory_propose",
+        "Propose a memory for owner confirmation. The current user message is the default source. "
+            + "Omit messageId unless citing a known earlier message in this conversation.",
         Map.of("type", "object", "properties", Map.of(
             "messageId", textSchema(200), "kind", Map.of("type", "string", "enum", List.of("finding", "decision", "artifact")),
             "text", textSchema(4000), "taskId", textSchema(200)),
-            "required", List.of("messageId", "kind", "text"), "additionalProperties", false));
+            "required", List.of("kind", "text"), "additionalProperties", false));
     private final MemoryStore memory;
 
     MemoryTools(MemoryStore memory) {
@@ -50,9 +52,9 @@ final class MemoryTools implements AgentCapability {
         validate(args, Set.of("messageId", "kind", "text", "taskId"));
         var commandKey = UUID.nameUUIDFromBytes(("memory:" + session + ":" + call.callId())
             .getBytes(StandardCharsets.UTF_8)).toString();
+        var sourceId = (String) args.getOrDefault("messageId", context.userMessageId());
         var pending = memory.propose(project, session, new MemoryStore.Propose(commandKey,
-            (String) args.get("messageId"), (String) args.get("kind"), (String) args.get("text"),
-            (String) args.get("taskId")));
+            sourceId, (String) args.get("kind"), (String) args.get("text"), (String) args.get("taskId")));
         return JSON.writeValueAsString(Map.of("proposalId", pending.id(), "state", "waiting_for_owner"));
     }
 

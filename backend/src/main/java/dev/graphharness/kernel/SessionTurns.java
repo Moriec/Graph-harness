@@ -134,7 +134,7 @@ final class SessionTurns {
                     }
                     return reply;
                 });
-                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation.leaseId()),
+                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation),
                         entry -> {
                             observations.gateway(correlation, entry);
                             trace.add(entry);
@@ -239,12 +239,14 @@ final class SessionTurns {
         private final Route route;
         private final Key key;
         private final String lease;
+        private final String userMessageId;
 
-        GraphTools(String goal, Route route, Key key, String lease) {
+        GraphTools(String goal, Route route, Key key, TurnJournal.Reservation reservation) {
             this.goal = goal;
             this.route = route;
             this.key = key;
-            this.lease = lease;
+            this.lease = reservation.leaseId();
+            this.userMessageId = reservation.userMessageId();
         }
 
         public List<Tool> allowed(Scope scope) {
@@ -265,7 +267,7 @@ final class SessionTurns {
             var agent = findAgent(graph,scope.agentId());
             if (agent == null) return null;
             var run = snap.runs().stream().filter(r -> scope.runId().equals(r.id())).findFirst().orElse(null);
-            return new AgentCapability.Context(scope,snap.project(),run,agent);
+            return new AgentCapability.Context(scope, snap.project(), run, agent, userMessageId);
         }
         public String executeAuthorized(Scope scope,Call call) {
             var graph = checkRoute(scope,route,key,lease,"sent",Telemetry.unknown());

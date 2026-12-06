@@ -50,6 +50,7 @@ class PersonalTurnToolsTest {
     @TempDir static Path data;
     @LocalServerPort private int port;
     @Autowired private KernelStore store;
+    @Autowired private MemoryStore memory;
     @Autowired private OwnerCalendar calendar;
     @Autowired private CalendarTransport transport;
     @Autowired private OwnerChannel channel;
@@ -59,6 +60,31 @@ class PersonalTurnToolsTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         registry.add("HARNESS_KERNEL_DB_FILE", () -> data.resolve("personal-tools.sqlite").toString());
+    }
+
+    @Test
+    void memoryProposalUsesTheUserMessageThatStartedThisTurn() {
+        var personal = store.openPersonal();
+        var session = personal.personalSessionId();
+        configure(personal, "memory_propose");
+        var prompt = new SessionTurns.Input("remember-decision", "Remember our cover colour");
+        var turns = new SessionTurns(store, request -> {
+            if ("user".equals(request.messages().getLast().role())) {
+                assertThat(request.tools()).singleElement().satisfies(tool ->
+                    assertThat(tool.inputSchema().get("required")).isEqualTo(List.of("kind", "text")));
+                store.appendMessage(personal.id(), session,
+                    new KernelModels.AppendMessage("later-message", "user", "A different message"));
+                return reply(request, new Call("cover-colour", "memory_propose",
+                    Map.of("kind", "decision", "text", "Use an amber cover")));
+            }
+            return new Reply(request.requestId(), Message.assistant("Proposed", List.of(), null), Telemetry.unknown());
+        }, capabilities);
+        assertThat(turns.execute(personal.id(), session, prompt).state()).isEqualTo("completed");
+        assertThat(turns.execute(personal.id(), session, prompt).state()).isEqualTo("completed");
+        var original = store.messages(personal.id(), session).stream()
+            .filter(message -> prompt.text().equals(message.text())).findFirst().orElseThrow();
+        assertThat(memory.pending(personal.id(), session)).filteredOn(p -> p.text().equals("Use an amber cover"))
+            .singleElement().satisfies(p -> assertThat(p.messageId()).isEqualTo(original.id()));
     }
 
     @Test

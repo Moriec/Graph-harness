@@ -106,6 +106,9 @@ class MemoryStoreTest {
         var wrongMessage = kernel.appendMessage(project.id(), second.entrySessionId(),
             new KernelModels.AppendMessage("foreign-origin", "user", "Courier"));
         var memory = new MemoryStore(kernel, TEST_INDEX);
+        assertThatThrownBy(() -> memory.propose(project.id(), session,
+            new MemoryStore.Propose("foreign-source", wrongMessage.id(), "finding", "courier pickup", null)))
+            .isInstanceOf(KernelProblem.class);
         assertThatThrownBy(() -> memory.propose(project.id(), second.entrySessionId(),
             new MemoryStore.Propose("wrong-run", wrongMessage.id(), "finding", "courier pickup", "task")))
             .isInstanceOf(KernelProblem.class);

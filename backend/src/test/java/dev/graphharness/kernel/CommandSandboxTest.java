@@ -85,7 +85,7 @@ class CommandSandboxTest {
                 new CommandGate.Policy(
                         0, List.of(bash), List.of(), List.of(pwsh), "review", "b", true, true));
         var scope = new Scope(project.id(), run.id(), "a", run.entrySessionId(), null);
-        var context = new AgentCapability.Context(scope, project, run, agent);
+        var context = new AgentCapability.Context(scope, project, run, agent, null);
         for (var operation : List.of(bash, pwsh)) {
             var ticket = gate.submit(context, operation.shell(), operation);
             assertEquals("done", ticket.state());
