@@ -137,6 +137,7 @@ final class SessionTurns {
                 outcome = new Outcome("unsupported_route",null,List.of());
             } else {
                 var history = new ArrayList<Message>();
+                history.add(HarnessInstructions.MESSAGE);
                 var run = session.runId() == null ? null : store.getRun(project,runId);
                 String goal = run == null ? input.text() : run.goal();
                 var system = agent.path("instructions").asString("");

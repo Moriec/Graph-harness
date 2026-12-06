@@ -173,7 +173,7 @@ final class CommandCapability implements AgentCapability {
                             UUID.randomUUID(),
                             scope,
                             JSON.treeToValue(reviewer.get("route"), Route.class),
-                            List.of(instructions, Message.user(detail)),
+                            List.of(HarnessInstructions.MESSAGE, instructions, Message.user(detail)),
                             List.of(DECISION),
                             256,
                             Instant.now().plusSeconds(20));
