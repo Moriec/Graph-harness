@@ -207,9 +207,10 @@ export function projectApi(api: Harness, targetId: number) {
     create: (name: string, commandId: string) => api.createKernelProject(targetId, name, commandId),
     open: (directory: string) => api.openKernelProject(targetId, directory),
     openPersonal: () => api.openKernelPersonal(targetId),
-    calendarProposals: () => api.getCalendarProposals(targetId),
-    confirmCalendarProposal: (id: string) => api.confirmCalendarProposal(targetId, id),
+    calendarProposals: (sessionId: string) => api.getCalendarProposals(targetId, sessionId),
+    confirmCalendarProposal: (id: string, sessionId: string) => api.confirmCalendarProposal(targetId, id, sessionId),
     forProject: (id: string) => ({
+      createPersonalSession: (commandId: string) => api.createKernelPersonalSession(targetId, id, commandId),
       listMcpServers: () => api.listProjectMcpServers(targetId, id),
       registerMcpServer: (server: McpServer) => api.registerProjectMcpServer(targetId, id, server),
       discoverMcpTools: (serverId: string) => api.discoverProjectMcpTools(targetId, id, serverId),

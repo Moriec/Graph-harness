@@ -106,7 +106,7 @@ final class SessionTurns {
                 int systemMessages = history.size();
                 var recorded = reservation.history();
                 history.addAll(recorded.all());
-                boolean personal = PersonalTools.isPersonalSession(snapshot.project(), sessionId);
+                boolean personal = session.isPersonalConversation(snapshot.project());
                 var loop = new TurnLoop(request -> {
                     var candidate = request;
                     if (personal) {

@@ -62,8 +62,9 @@ class GatewayAccountingTest {
         String agent = store.snapshot(project.id()).graph().entryAgentId();
         var first = new GatewayAccounting.Invocation("first", project.id(), "correlation-1", agent,
             project.personalSessionId(), "provider", "model");
+        var sibling = store.openPersonalSession(project.id(), new KernelModels.OpenPersonalSession("open-sibling"));
         var second = new GatewayAccounting.Invocation("second", project.id(), "correlation-2", agent,
-            project.personalSessionId(), "provider", "model");
+            sibling.id(), "provider", "model");
         ledger.putRoute(new GatewayAccounting.RoutePolicy("provider", "model", Instant.EPOCH, 60, null));
         assertThat(tryReserve(ledger, first, Instant.now())).isEqualTo("budget_policy_missing");
         ledger.register(new GatewayAccounting.BudgetPolicy(project.id(), null, 0, 100L, null));
@@ -72,16 +73,25 @@ class GatewayAccountingTest {
             "other-session", "provider", "model");
         assertThat(tryReserve(ledger, unrelatedSession, Instant.now())).isEqualTo("budget_policy_missing");
         assertThat(tryReserve(new GatewayAccounting(store, 10), first, Instant.now())).isEqualTo("budget_policy_missing");
-        var reservation = ledger.reserve(first, "payload", 10, Instant.now());
+        var run = store.startRun(project.id(), new KernelModels.StartRun("open-run", "Goal", List.of(), null));
+        for (var invalid : List.of(
+            new GatewayAccounting.Invocation("wrong-agent", project.id(), "correlation", "other-agent",
+                sibling.id(), "provider", "model"),
+            new GatewayAccounting.Invocation("real-run", project.id(), run.id(), agent, sibling.id(), "provider", "model"),
+            new GatewayAccounting.Invocation("run-session", project.id(), "correlation", agent,
+                run.entrySessionId(), "provider", "model"))) {
+            assertThat(tryReserve(ledger, invalid, Instant.now())).isEqualTo("budget_policy_missing");
+        }
+        var reservation = ledger.reserve(second, "payload", 10, Instant.now());
         var entry = ledger.finish(reservation, new GatewayAccounting.Measurement("completed", "sent", 30L, 0L,
             1L, List.of(), "model", null));
-        var reused = new GatewayAccounting.Invocation("first", project.id(), "different-correlation", agent,
-            project.personalSessionId(), "provider", "model");
+        var reused = new GatewayAccounting.Invocation("second", project.id(), "different-correlation", agent,
+            sibling.id(), "provider", "model");
         assertThatThrownBy(() -> ledger.reserve(reused, "payload", 10, Instant.now()))
             .isInstanceOf(GatewayAccounting.Refusal.class).hasMessage("id_conflict");
         assertThat(entry.invocation().runId()).isNull();
-        assertThat(entry.invocation().sessionId()).isEqualTo(project.personalSessionId());
-        assertThat(tryReserve(ledger, second, Instant.now())).isEqualTo("budget_exhausted");
+        assertThat(entry.invocation().sessionId()).isEqualTo(sibling.id());
+        assertThat(tryReserve(ledger, first, Instant.now())).isEqualTo("budget_exhausted");
         assertThat(ledger.entries()).hasSize(1);
     }
 

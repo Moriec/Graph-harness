@@ -174,18 +174,24 @@ final class BoardSessions {
 
     static KernelBoard.WorkSession begin(Connection connection, String projectId, String sessionId)
         throws SQLException {
+        return begin(connection, projectId, session(connection, projectId, sessionId), false);
+    }
+
+    private static KernelBoard.WorkSession begin(Connection connection, String projectId, KernelModels.Session session,
+                                                 boolean interactivePersonal) throws SQLException {
+        var sessionId = session.id();
         var current = state(connection, projectId, sessionId);
         if (OUTCOME_UNKNOWN.equals(current.status())) {
             throw KernelProblem.conflict("turn_outcome_unknown", "Previous turn outcome must be reconciled before resuming");
         }
-        var session = session(connection, projectId, sessionId);
         var pinned = ComparisonStore.pinnedGraph(connection, projectId, session.runId());
         GraphPermissions.agent(pinned == null ? graph(connection, projectId) : pinned, session.agentId());
         if (modelBusy(connection, projectId, session.agentId())) {
             throw KernelProblem.conflict("agent_model_busy", "Agent model slot is occupied");
         }
         String comparisonRunId = pinned == null ? null : session.runId();
-        if (!sessionId.equals(nextReady(connection, projectId, session.agentId(), comparisonRunId))) {
+        if (!READY.equals(current.status()) || (!interactivePersonal
+            && !sessionId.equals(nextReady(connection, projectId, session.agentId(), comparisonRunId)))) {
             throw KernelProblem.conflict("session_not_ready", "Session is not next in the ready queue");
         }
         return set(connection, projectId, sessionId, RUNNING);
@@ -193,10 +199,15 @@ final class BoardSessions {
 
     static String attachTurn(Connection connection, String projectId, String sessionId, String lease, String command)
         throws SQLException {
-        requireRunning(connection, projectId, session(connection, projectId, sessionId).runId());
-        String activeLease = lease == null ? begin(connection, projectId, sessionId).leaseId() : lease;
-        var current = active(connection, projectId, sessionId, activeLease, null);
         var session = session(connection, projectId, sessionId);
+        requireRunning(connection, projectId, session.runId());
+        String activeLease = lease;
+        if (activeLease == null) {
+            boolean interactivePersonal = session.runId() == null
+                && session.isPersonalConversation(KernelStore.project(connection, projectId));
+            activeLease = begin(connection, projectId, session, interactivePersonal).leaseId();
+        }
+        var current = active(connection, projectId, sessionId, activeLease, null);
         GraphPermissions.agent(graphForRun(connection, projectId, session.runId()), session.agentId());
         execute(connection, "UPDATE board_sessions SET turn_command_id = ? WHERE project_id = ? AND session_id = ?",
             command, projectId, sessionId);

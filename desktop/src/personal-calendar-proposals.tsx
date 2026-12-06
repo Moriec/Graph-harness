@@ -5,11 +5,12 @@ import type { CalendarProposal } from './project-owner-api';
 
 interface Props {
   service: ProjectApi;
+  sessionId: string;
   cursor: string;
   turnRefresh: number;
 }
 
-export function PersonalCalendarProposals({ service, cursor, turnRefresh }: Props) {
+export function PersonalCalendarProposals({ service, sessionId, cursor, turnRefresh }: Props) {
   const [proposals, setProposals] = useState<CalendarProposal[]>([]);
   const [confirming, setConfirming] = useState<string>();
   const [confirmed, setConfirmed] = useState('');
@@ -18,12 +19,12 @@ export function PersonalCalendarProposals({ service, cursor, turnRefresh }: Prop
 
   useEffect(() => {
     let current = true;
-    void service.calendarProposals().then(
+    void service.calendarProposals(sessionId).then(
       (pending) => { if (current) { setProposals(pending); setLoadError(''); } },
       (failure: unknown) => { if (current) setLoadError(errorMessage(failure, 'Не удалось прочитать черновики календаря.')); },
     );
     return () => { current = false; };
-  }, [service, cursor, turnRefresh]);
+  }, [service, sessionId, cursor, turnRefresh]);
 
   async function confirm(id: string) {
     if (confirming) return;
@@ -31,7 +32,7 @@ export function PersonalCalendarProposals({ service, cursor, turnRefresh }: Prop
     setConfirmed('');
     setError('');
     try {
-      const event = await service.confirmCalendarProposal(id);
+      const event = await service.confirmCalendarProposal(id, sessionId);
       setProposals((current) => current.filter((entry) => entry.id !== id));
       setConfirmed(event.summary);
     } catch (failure) {

@@ -119,6 +119,8 @@ class PersonalTurnToolsTest {
     @Test
     void calendarNeedsSeparatePrivateReadAccessAndTheOwnersExactConfirmation() throws Exception {
         var personal = store.openPersonal();
+        int previousEvents = transport.created.size();
+        int previousPosts = transport.posts.get();
         configure(personal, "personal_calendar_propose");
         var denied = new SessionTurns(store, request -> {
             assertThat(request.tools()).extracting(tool -> tool.name()).containsExactly("calendar_propose_event");
@@ -140,7 +142,7 @@ class PersonalTurnToolsTest {
         assertThat(draft.path("state").asString()).isEqualTo("waiting_for_owner");
         assertThat(draft.path("startsAt").asString()).isEqualTo("2099-12-07T08:30:00+03:00");
         assertThat(draft.path("endsAt").asString()).isEqualTo("2099-12-07T09:00:00+03:00");
-        assertThat(transport.created).isEmpty();
+        assertThat(transport.created).hasSize(previousEvents);
 
         var forged = new SessionTurns(store, request -> reply(request, new Call("forged-confirm", "calendar_confirm_event",
             Map.of("id", id, "confirmed", true))), capabilities);
@@ -150,7 +152,7 @@ class PersonalTurnToolsTest {
             Map.of("summary", "Forged", "startsAt", START, "endsAt", END, "zone", ZONE, "confirmed", true))), capabilities);
         assertThat(withFlag.execute(personal.id(), personal.personalSessionId(), input("model-flag")).state())
             .isEqualTo("tool_error");
-        assertThat(transport.created).isEmpty();
+        assertThat(transport.created).hasSize(previousEvents);
 
         try (var client = HttpClient.newHttpClient()) {
             var pending = ownerRequest(client, "GET", "/proposals", true);
@@ -159,17 +161,17 @@ class PersonalTurnToolsTest {
                 .contains(id);
             String confirmation = "/proposals/" + id + "/confirm";
             assertThat(ownerRequest(client, "POST", confirmation, false).statusCode()).isEqualTo(401);
-            assertThat(transport.created).isEmpty();
+            assertThat(transport.created).hasSize(previousEvents);
 
             var confirmed = ownerRequest(client, "POST", confirmation, true);
             assertThat(confirmed.statusCode()).isEqualTo(200);
             assertThat(JSON.readTree(confirmed.body()).path("summary").asString()).isEqualTo("Exact owner event");
             assertThat(ownerRequest(client, "POST", confirmation, true).body()).isEqualTo(confirmed.body());
             var reopened = new CalendarDrafts(new KernelStore(data.resolve("personal-tools.sqlite")), calendar);
-            assertThat(reopened.confirm(id).id()).isEqualTo(JSON.readTree(confirmed.body()).path("id").asString());
+            assertThat(reopened.confirm(id, null).id()).isEqualTo(JSON.readTree(confirmed.body()).path("id").asString());
         }
-        assertThat(transport.created).hasSize(1);
-        assertThat(transport.posts).hasValue(1);
+        assertThat(transport.created).hasSize(previousEvents + 1);
+        assertThat(transport.posts).hasValue(previousPosts + 1);
     }
 
     @Test
@@ -223,6 +225,32 @@ class PersonalTurnToolsTest {
     }
 
     @Test
+    void siblingChatKeepsItsOwnPrivateHistoryAndCalendarConfirmation() throws Exception {
+        var personal = store.openPersonal();
+        String session = store.openPersonalSession(personal.id(), new KernelModels.OpenPersonalSession("open-private")).id();
+        configure(personal, "personal_calendar_read", "personal_calendar_propose");
+        var result = runToolsInSession(personal, session, "sibling-private",
+            new Call("sibling-events", "calendar_events", WINDOW), proposal("sibling-draft", "Sibling event"));
+        String id = JSON.readTree(result.getLast()).path("id").asString();
+        String confirmation = "/proposals/" + id + "/confirm";
+        try (var client = HttpClient.newHttpClient()) {
+            assertThat(ownerRequest(client, "GET", "/proposals?sessionId=" + session, true).body()).contains(id);
+            assertThat(ownerRequest(client, "GET", "/proposals", true).body()).doesNotContain(id);
+            assertThat(ownerRequest(client, "POST", confirmation, true).statusCode()).isEqualTo(404);
+            assertThat(ownerRequest(client, "POST", confirmation + "?sessionId=" + session, false).statusCode()).isEqualTo(401);
+            var confirmed = ownerRequest(client, "POST", confirmation + "?sessionId=" + session, true);
+            assertThat(confirmed.statusCode()).isEqualTo(200);
+            assertThat(confirmed.body()).contains("Sibling event");
+        }
+        configure(personal);
+        var turns = new SessionTurns(store, request -> {
+            assertThat(JSON.writeValueAsString(request.messages())).doesNotContain(PRIVATE_EVENT, "live-ref-sibling-private");
+            return new Reply(request.requestId(), Message.assistant("No access", List.of(), null), Telemetry.unknown());
+        }, capabilities);
+        assertThat(turns.execute(personal.id(), session, input("after-revoke")).text()).isEqualTo("No access");
+    }
+
+    @Test
     void refusesToWriteWhenThePermissionIsRevokedAfterSlotLookup() {
         var personal = store.openPersonal();
         configure(personal, "personal_calendar_propose");
@@ -231,7 +259,7 @@ class PersonalTurnToolsTest {
         int posts = transport.posts.get();
         transport.afterAvailability.set(() -> configure(personal));
         var drafts = new CalendarDrafts(store, calendar);
-        assertThatThrownBy(() -> drafts.confirm(id))
+        assertThatThrownBy(() -> drafts.confirm(id, null))
             .isInstanceOfSatisfying(KernelProblem.class, problem -> assertThat(problem.code).isEqualTo("calendar_proposal_stale"));
         assertThat(transport.posts).hasValue(posts);
     }
@@ -246,7 +274,7 @@ class PersonalTurnToolsTest {
             var scope = new dev.graphharness.turn.TurnLoop.Scope(personal.id(), null,
                 store.snapshot(personal.id()).graph().entryAgentId(), personal.personalSessionId(), null);
             var proposed = drafts.propose(scope, "missing-oauth", "Unavailable fixture", START, END, ZONE);
-            assertThatThrownBy(() -> drafts.confirm(proposed.id())).isInstanceOfSatisfying(KernelProblem.class, problem -> {
+            assertThatThrownBy(() -> drafts.confirm(proposed.id(), null)).isInstanceOfSatisfying(KernelProblem.class, problem -> {
                 assertThat(problem.code).isEqualTo("calendar_unavailable");
                 assertThat(problem.status.value()).isEqualTo(503);
             });
@@ -343,7 +371,7 @@ class PersonalTurnToolsTest {
         var migrated = new KernelStore(path);
         assertThat(migrated.openPersonal()).isEqualTo(personal);
         assertThat(migrated.snapshot(personal.id()).graph().agents().getFirst().has("permissions")).isFalse();
-        assertThat(new CalendarDrafts(migrated, calendar).pending()).isEmpty();
+        assertThat(new CalendarDrafts(migrated, calendar).pending(null)).isEmpty();
     }
 
     private HttpResponse<String> ownerRequest(HttpClient client, String method, String path, boolean authenticated)
@@ -359,6 +387,10 @@ class PersonalTurnToolsTest {
     }
 
     private List<String> runTools(KernelModels.Project personal, String id, Call... calls) {
+        return runToolsInSession(personal, personal.personalSessionId(), id, calls);
+    }
+
+    private List<String> runToolsInSession(KernelModels.Project personal, String sessionId, String id, Call... calls) {
         var contents = new AtomicReference<List<String>>();
         var turns = new SessionTurns(store, request -> {
             if (request.messages().stream().noneMatch(message -> "tool".equals(message.role())
@@ -371,7 +403,7 @@ class PersonalTurnToolsTest {
                 .stream().map(Message::content).toList());
             return new Reply(request.requestId(), Message.assistant("Fixture completed", List.of(), null), Telemetry.unknown());
         }, capabilities);
-        assertThat(turns.execute(personal.id(), personal.personalSessionId(), input(id)).state()).isEqualTo("completed");
+        assertThat(turns.execute(personal.id(), sessionId, input(id)).state()).isEqualTo("completed");
         return contents.get();
     }
 

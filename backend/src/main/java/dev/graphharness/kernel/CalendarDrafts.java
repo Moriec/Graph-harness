@@ -49,41 +49,43 @@ final class CalendarDrafts {
         });
     }
 
-    List<Draft> pending() {
+    List<Draft> pending(String requestedSession) {
         var personal = store.openPersonal();
+        String session = requestedSession == null ? personal.personalSessionId() : requestedSession;
         return store.database().read(connection -> list(connection, """
             SELECT input, expires_at FROM owner_calendar_drafts
             WHERE project_id = ? AND session_id = ? AND result IS NULL AND expires_at > ?
             ORDER BY expires_at DESC LIMIT 20
             """, row -> view(input(row), Instant.ofEpochMilli(row.getLong("expires_at"))),
-            personal.id(), personal.personalSessionId(), Instant.now().toEpochMilli()));
+            personal.id(), session, Instant.now().toEpochMilli()));
     }
 
-    synchronized OwnerCalendar.CalendarEvent confirm(String id) {
+    synchronized OwnerCalendar.CalendarEvent confirm(String id, String requestedSession) {
         var personal = store.openPersonal();
-        var stored = store.database().read(connection -> read(connection, personal, id));
+        String session = requestedSession == null ? personal.personalSessionId() : requestedSession;
+        var stored = store.database().read(connection -> read(connection, personal.id(), session, id));
         if (stored.result() != null) {
             return stored.result();
         }
-        check(personal, stored);
+        check(personal, session, stored);
         var input = stored.input();
         var event = calendar.create(new OwnerCalendar.EventInput(input.commandId(), input.summary(), input.startsAt(),
-            input.endsAt(), input.zone(), true), () -> check(personal, stored));
+            input.endsAt(), input.zone(), true), () -> check(personal, session, stored));
         return store.database().write(connection -> {
             execute(connection, "UPDATE owner_calendar_drafts SET result = ? WHERE project_id = ? AND id = ?",
                 JSON.writeValueAsString(event), personal.id(), id);
             appendEvent(connection, personal.id(), "calendar.event_created", Map.of(
-                "id", id, "sessionId", personal.personalSessionId()));
+                "id", id, "sessionId", session));
             return event;
         });
     }
 
-    private void check(KernelModels.Project personal, Stored stored) {
+    private void check(KernelModels.Project personal, String session, Stored stored) {
         if (!stored.expiresAt().isAfter(Instant.now())) {
             throw KernelProblem.conflict("calendar_proposal_expired", "Срок предложения истёк. Попросите создать новый черновик.");
         }
         var allowed = store.database().read(connection -> {
-            var scope = new Scope(personal.id(), null, stored.agentId(), personal.personalSessionId(), null);
+            var scope = new Scope(personal.id(), null, stored.agentId(), session, null);
             try {
                 return PersonalTools.requireGrant(connection, personal, scope, CALENDAR_PROPOSE).revision()
                     == stored.graphRevision();
@@ -97,14 +99,14 @@ final class CalendarDrafts {
         }
     }
 
-    private static Stored read(Connection connection, KernelModels.Project personal, String id) throws SQLException {
+    private static Stored read(Connection connection, String projectId, String session, String id) throws SQLException {
         var stored = one(connection, """
             SELECT agent_id, graph_revision, calendar_target, expires_at, input, result FROM owner_calendar_drafts
             WHERE project_id = ? AND session_id = ? AND id = ?
             """, row -> new Stored(row.getString("agent_id"), row.getLong("graph_revision"), row.getString("calendar_target"),
                 Instant.ofEpochMilli(row.getLong("expires_at")), input(row),
                 row.getString("result") == null ? null : JSON.readValue(row.getString("result"), OwnerCalendar.CalendarEvent.class)),
-            personal.id(), personal.personalSessionId(), id);
+            projectId, session, id);
         if (stored == null) {
             throw KernelProblem.missing("Calendar proposal");
         }

@@ -108,6 +108,12 @@ final class KernelController {
         return store.getRun(projectId, runId);
     }
 
+    @PostMapping("/projects/{projectId}/personal-sessions")
+    @ResponseStatus(HttpStatus.CREATED)
+    Session openPersonalSession(@PathVariable String projectId, @RequestBody OpenPersonalSession request) {
+        return store.openPersonalSession(projectId, request);
+    }
+
     @PostMapping("/projects/{projectId}/runs/{runId}/sessions")
     @ResponseStatus(HttpStatus.CREATED)
     Session openRunSession(@PathVariable String projectId, @PathVariable String runId, @RequestBody OpenSession request) {

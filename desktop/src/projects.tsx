@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { NewWork } from './new-work';
 import { WorkOverview } from './work-overview';
 import type { WorkDecision } from './work-overview';
-import { restoreProject } from './work-overview-model';
+import { personalChatChoices, personalChatTitle, restoreProject } from './work-overview-model';
 import type { FormEvent } from 'react';
 import { errorMessage } from './llm';
 import type { Harness, ServiceTarget } from './llm';
@@ -164,14 +164,14 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
   const [selectedSession, setSelectedSession] = useState('');
   const [selectedRun, setSelectedRun] = useState('');
   const [comparisonGraphs, setComparisonGraphs] = useState<Record<string, KernelGraph>>({});
-  const [prompt, setPrompt] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [chatTitles, setChatTitles] = useState<Record<string, string>>({});
   const [turnPending, setTurnPending] = useState(false);
   const [turnState, setTurnState] = useState('');
   const [turnRefresh, setTurnRefresh] = useState(0);
-  const [messages, setMessages] = useState<KernelMessage[]>([]);
+  const [history, setHistory] = useState<{ sessionId: string; messages: KernelMessage[]; error: string }>();
   const [readError, setReadError] = useState('');
   const [boardError, setBoardError] = useState('');
-  const [historyError, setHistoryError] = useState('');
   const [runError, setRunError] = useState('');
   const [goal, setGoal] = useState('');
   const [pending, setPending] = useState(false);
@@ -182,12 +182,19 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
   const [boardLoaded,setBoardLoaded] = useState(false);
   const overviewScroll=useRef(0);
   const cursor = useRef('');
-  const turn = useRef<{ id: string; sessionId: string; text: string } | null>(null);
+  const turnCommands = useRef(new Map<string, { id: string; text: string }>());
   const visibleSession = useRef<string | undefined>(undefined);
+  const createPersonalCommand = useRef<string | null>(null);
+  const creatingPersonal = useRef(false);
   const pendingCommand = useRef<{ id: string; goal: string } | null>(null);
   const sessionId = selectedSession || project.personalSessionId || snapshot?.sessions[0]?.id;
   visibleSession.current = sessionId;
   const session = snapshot?.sessions.find((entry) => entry.id === sessionId);
+  const personalChoices = project.kind === 'personal' && snapshot
+    ? personalChatChoices(snapshot.sessions, project.personalSessionId, chatTitles) : [];
+  const personalChoice = personalChoices.find(choice => choice.id === sessionId);
+  const prompt = sessionId ? drafts[sessionId] ?? '' : '';
+  const shownHistory = history?.sessionId === sessionId ? history : undefined;
   const activeGraph = session?.runId ? comparisonGraphs[session.runId] ?? snapshot?.graph : snapshot?.graph;
   const selectedAgent = activeGraph?.agents.find((agent) => agent.id === session?.agentId);
   const agentName = (id: string) => (comparisonGraphs[selectedRun] ?? snapshot?.graph)?.agents.find((agent) => agent.id === id)?.name ?? id;
@@ -270,11 +277,24 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
     if (!ready || !sessionId) return;
     let active = true;
     void api.messages(sessionId).then(
-      (history) => { if (active) { setMessages(history); setHistoryError(''); } },
-      (failure: unknown) => { if (active) setHistoryError(errorMessage(failure, 'Не удалось прочитать историю разговора.')); },
+      (messages) => {
+        if (!active) return;
+        setHistory({ sessionId, messages, error: '' });
+        if (project.kind === 'personal') {
+          const title = personalChatTitle(messages);
+          if (title) setChatTitles(current => current[sessionId] === title ? current : { ...current, [sessionId]: title });
+        }
+      },
+      (failure: unknown) => {
+        if (!active) return;
+        setHistory(current => ({
+          sessionId, messages: current?.sessionId === sessionId ? current.messages : [],
+          error: errorMessage(failure, 'Не удалось прочитать историю разговора.'),
+        }));
+      },
     );
     return () => { active = false; };
-  }, [api, ready, sessionId, events, turnRefresh]);
+  }, [api, ready, sessionId, events, turnRefresh, project.kind]);
 
   useEffect(() => {
     if (!ready || project.kind === 'personal') return;
@@ -315,14 +335,35 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
     setOverviewTask(contextTask);
     if (!contextTask) setWorkOrigin('');
     if (sessionId !== id) {
-      setMessages([]);
-      setPrompt('');
+      setHistory(undefined);
       setTurnState('');
+      visibleSession.current = id;
     }
     setSelectedSession(id);
     const runId = snapshot?.sessions.find(entry => entry.id === id)?.runId;
-    if (runId) setSelectedRun(runId);
+    if (runId !== undefined) setSelectedRun(runId ?? '');
     setPage('history'); requestAnimationFrame(()=>projectBody.current?.querySelector<HTMLElement>('.conversation-heading h2')?.focus());
+  }
+
+  async function createPersonalChat() {
+    if (!ready || creatingPersonal.current) return;
+    creatingPersonal.current = true;
+    createPersonalCommand.current ??= crypto.randomUUID();
+    setPending(true);
+    setRunError('');
+    try {
+      const created = await api.createPersonalSession(createPersonalCommand.current);
+      createPersonalCommand.current = null;
+      setSnapshot(current => !current || current.sessions.some(item => item.id === created.id)
+        ? current : { ...current, sessions: [...current.sessions, created] });
+      setSelectedRun('');
+      openSession(created.id);
+    } catch (failure) {
+      setRunError(errorMessage(failure, 'Не удалось открыть новый разговор. Попробуйте ещё раз.'));
+    } finally {
+      creatingPersonal.current = false;
+      setPending(false);
+    }
   }
 
   function openComparisonRun(side: ComparisonSide) {
@@ -354,23 +395,24 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
   async function sendPrompt(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = prompt.trim();
-    if (!text || !sessionId || !ready || turnPending) return;
-    if (turn.current?.sessionId !== sessionId || turn.current.text !== text) {
-      turn.current = { id: crypto.randomUUID(), sessionId, text };
+    if (!text || !sessionId || !ready || turnPending || creatingPersonal.current) return;
+    let sending = turnCommands.current.get(sessionId);
+    if (!sending || sending.text !== text) {
+      sending = { id: crypto.randomUUID(), text };
+      turnCommands.current.set(sessionId, sending);
     }
-    const sending = turn.current;
     setTurnPending(true);
     setTurnState('');
     try {
       const outcome = await api.executeTurn(sessionId, sending.id, text);
       if (outcome.state !== 'running') {
-        if (visibleSession.current === sending.sessionId) setPrompt('');
-        turn.current = null;
+        setDrafts(current => current[sessionId]?.trim() === text ? { ...current, [sessionId]: '' } : current);
+        turnCommands.current.delete(sessionId);
       }
-      if (outcome.state !== 'completed' && visibleSession.current === sending.sessionId) setTurnState(turnStatus(outcome.state, project.kind));
+      if (outcome.state !== 'completed' && visibleSession.current === sessionId) setTurnState(turnStatus(outcome.state, project.kind));
       setTurnRefresh((value) => value + 1);
     } catch (failure) {
-      if (visibleSession.current === sending.sessionId) {
+      if (visibleSession.current === sessionId) {
         setTurnState(errorMessage(failure, 'Не удалось подтвердить отправку.'));
       }
     } finally {
@@ -397,11 +439,13 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
     </details>
     {snapshot && <>
       <nav className="project-toolbar overview-nav" aria-label="Раздел проекта">
+        {project.kind === 'personal' && <button type="button" disabled={!ready || pending} onClick={() => void createPersonalChat()}>Новый разговор</button>}
+        {project.kind === 'personal' && <button aria-pressed={page === 'history'} onClick={() => setPage('history')}>Разговоры</button>}
         {project.kind==='repository' && <button aria-pressed={page==='overview'} onClick={backToOverview}>Обзор</button>}
         <button aria-pressed={page==='graph'} onClick={()=>returnAgent?returnToGraph():setPage('graph')}>Граф</button>
         {project.kind==='repository' && <button aria-pressed={page==='board'} onClick={()=>{setReturnAgent('');setPage('board');}}>Доска</button>}
         <details className="workspace-tools"><summary>Инструменты</summary><div>{([
-          ['history','Разговоры и запуски'],['memory','Память'],['budgets','Бюджет'],['mcp','Серверы MCP'],...(project.kind==='repository' ? [['documents','Навыки и инструкции'],['presets','Пресеты'],['comparisons','Сравнение'],['commands','Команды']] : []),
+          ...(project.kind === 'repository' ? [['history','Разговоры и запуски']] : []),['memory','Память'],['budgets','Бюджет'],['mcp','Серверы MCP'],...(project.kind==='repository' ? [['documents','Навыки и инструкции'],['presets','Пресеты'],['comparisons','Сравнение'],['commands','Команды']] : []),
         ] as [ProjectPage,string][]).map(([id,label])=><button key={id} onClick={event=>{event.currentTarget.closest('details')!.open=false;setOverviewTask(undefined);setWorkOrigin('');setPage(id);}}>{label}</button>)}</div></details>
       </nav>
       {project.kind==='repository' && <div hidden={page!=='overview'}><WorkOverview activePage={page==='overview'} project={api} snapshot={snapshot} tasks={tasks} boardLoaded={boardLoaded} boardError={boardError} activity={activity} syncError={readError} ready={ready}
@@ -475,9 +519,15 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         : <p className="field-note">Откройте разговор в проекте для поиска по памяти.</p>)}
       <div hidden={page !== 'history'} className="project-history">
         {workOrigin && <button className="link-button" onClick={backToOverview}>← К обзору</button>}
-        <div className="conversation-heading"><h2 tabIndex={-1}>{overviewTask?.title ?? (project.kind==='personal'?'Личный разговор':'Разговор')}</h2>
+        {project.kind === 'personal' && <label className="session-select">Личные разговоры
+          <select value={personalChoice?.id ?? ''} disabled={!ready || pending} onChange={event => openSession(event.target.value)}>
+            {!personalChoice && <option value="" disabled>Выберите личный разговор</option>}
+            {personalChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+          </select>
+        </label>}
+        <div className="conversation-heading"><h2 tabIndex={-1}>{overviewTask?.title ?? personalChoice?.label ?? snapshot.runs.find(run => run.id === session?.runId)?.goal ?? 'Разговор'}</h2>
           {selectedAgent && <p>{selectedAgent.name}{overviewTask && !overviewTask.sessionId && ' · Автор поручения'}</p>}</div>
-        <details className="session-runs"><summary>Разговоры по целям проекта</summary>
+        {(project.kind === 'repository' || snapshot.runs.length > 0) && <details className="session-runs"><summary>Разговоры по целям проекта</summary>
         <ul>{snapshot.runs.map((run) => <li key={run.id}>
           <button type="button" aria-pressed={selectedRun === run.id} onClick={() => {
             setSelectedRun(run.id);
@@ -485,10 +535,10 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
           }}>{run.goal}</button>
           <p className="field-note">Ответственный {agentName(run.responsibleAgentId)}</p>
         </li>)}</ul>
-        </details><h3>Сообщения</h3>
+        </details>}<h3>Сообщения</h3>
 
-        {historyError && <p className="notice error" role="alert">{historyError}</p>}
-        <ul className="conversation-messages">{messages.map(message=><li key={message.id}><strong>{{user:'Вы',assistant:selectedAgent?.name ?? 'Агент',tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong><p>{message.text}</p></li>)}</ul>
+        {shownHistory?.error && <p className="notice error" role="alert">{shownHistory.error}</p>}
+        <ul className="conversation-messages">{shownHistory?.messages.map(message=><li key={message.id}><strong>{{user:'Вы',assistant:selectedAgent?.name ?? 'Агент',tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong><p>{message.text}</p></li>)}</ul>
         {sessionId && (!selectedAgent?.route?.connectionId || !selectedAgent.route.model) && <p className="notice">Выберите подключение и модель, чтобы написать этому агенту. <button onClick={()=>{
             setPage('graph');
             requestAnimationFrame(()=>{
@@ -499,13 +549,16 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
               if(settings) settings.open=true;
             });
           }}>Настроить агента</button></p>}
-        {selectedAgent?.route?.connectionId && selectedAgent.route.model && <form className="graph-form" onSubmit={(event) => void sendPrompt(event)}>
-          <label>Сообщение для {selectedAgent.name} <textarea name="prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)}
+        {sessionId && selectedAgent?.route?.connectionId && selectedAgent.route.model && <form className="graph-form" onSubmit={(event) => void sendPrompt(event)}>
+          <label>Сообщение для {selectedAgent.name} <textarea name="prompt" value={prompt} onChange={(event) => {
+            const text = event.target.value;
+            setDrafts(current => ({ ...current, [sessionId]: text }));
+          }}
             required maxLength={32000} /></label>
-          <button type="submit" disabled={!ready || turnPending}>Отправить</button>
+          <button type="submit" disabled={!ready || turnPending || pending}>Отправить</button>
         </form>}
-        {project.kind === 'personal' && sessionId === project.personalSessionId && ready && page === 'history' &&
-          <PersonalCalendarProposals service={service} cursor={snapshot.cursor} turnRefresh={turnRefresh} />}
+        {personalChoice && ready && page === 'history' &&
+          <PersonalCalendarProposals key={personalChoice.id} sessionId={personalChoice.id} service={service} cursor={snapshot.cursor} turnRefresh={turnRefresh} />}
         {turnState && <p className="notice" role="status">{turnState}</p>}
         <details className="session-runs"><summary>Результат, расходы и события</summary>
         {selectedRun && <RunObservability key={`observability:${selectedRun}`} project={api} runId={selectedRun}

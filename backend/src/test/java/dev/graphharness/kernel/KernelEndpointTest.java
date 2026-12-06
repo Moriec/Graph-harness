@@ -221,6 +221,33 @@ class KernelEndpointTest {
     }
 
     @Test
+    void createsIsolatedRunlessPersonalSessionsAndReplaysCreation() throws Exception {
+        var personal = request("POST", "/personal", null, 200);
+        String project = projectPath(personal.path("id").asString());
+        String command = """
+            {"commandId":"separate-personal-chat"}
+            """;
+        var snapshot = request("GET", project + "/snapshot", null, 200);
+        var created = request("POST", project + "/personal-sessions", command, 201);
+        assertThat(created.path("id").asString()).isNotEqualTo(personal.path("personalSessionId").asString());
+        assertThat(created.path("runId").isNull()).isTrue();
+        assertThat(created.path("agentId")).isEqualTo(snapshot.path("graph").path("entryAgentId"));
+        assertThat(request("POST", project + "/personal-sessions", command, 201)).isEqualTo(created);
+        var updated = request("GET", project + "/snapshot", null, 200);
+        assertThat(updated.path("runs")).isEqualTo(snapshot.path("runs"));
+        assertThat(updated.path("sessions").size()).isEqualTo(snapshot.path("sessions").size() + 1);
+        assertThat(updated.path("project")).isEqualTo(personal);
+        String history = project + "/sessions/" + created.path("id").asString() + "/messages";
+        assertThat(request("GET", history, null, 200).size()).isZero();
+        request("POST", history, """
+            {"commandId":"private-chat-message","role":"user","text":"Only in the new chat"}
+            """, 201);
+        assertThat(request("GET", project + "/sessions/" + personal.path("personalSessionId").asString()
+            + "/messages", null, 200).findValuesAsString("text")).doesNotContain("Only in the new chat");
+        request("POST", projectPath(open("repository-no-personal")) + "/personal-sessions", command, 400);
+    }
+
+    @Test
     void streamsLiveEventsAndResumesFromLastEventId() throws Exception {
         String project = open("stream");
         String other = open("stream-other");

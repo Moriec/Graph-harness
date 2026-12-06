@@ -22,6 +22,27 @@ async function fixture(t, handle) {
   });
 }
 
+test('creates a personal conversation and scopes its calendar reads and confirmations to the new session', async (t) => {
+  const sessionId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf76';
+  const session = { id: sessionId, agentId: 'entry', runId: null };
+  const calls = [];
+  const client = await fixture(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    calls.push([request.method, request.url, body ? JSON.parse(body) : null]);
+    response.end(JSON.stringify(calls.length === 1 ? session : []));
+  });
+  const commandId = 'f7f55666-714b-46c2-9512-f71431240093';
+  assert.deepEqual(await client.createPersonalSession?.(projectId, commandId), session);
+  await client.calendarProposals(sessionId);
+  await client.confirmCalendarProposal('draft', sessionId);
+  assert.deepEqual(calls, [
+    ['POST', `/api/v1/kernel/projects/${projectId}/personal-sessions`, { commandId }],
+    ['GET', `/api/v1/kernel/personal/calendar/proposals?sessionId=${sessionId}`, null],
+    ['POST', `/api/v1/kernel/personal/calendar/proposals/draft/confirm?sessionId=${sessionId}`, null],
+  ]);
+});
+
 test('previews exact personal calendar proposals and submits only the selected ID', async (t) => {
   const draft = { id: '92edbf2c-e287-4f2e-8a91-a4b587abdcb0', summary: 'Personal test',
     startsAt: '2026-12-07T08:30:00+03:00', endsAt: '2026-12-07T09:00:00+03:00', zone: 'Europe/Moscow' };

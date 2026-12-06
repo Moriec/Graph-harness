@@ -33,7 +33,12 @@ public final class KernelModels {
             this(id, goal, criteria, gitBase, graphRevision, responsibleAgentId, entrySessionId, null);
         }
     }
-    public record Session(String id, String runId, String agentId) {}
+    public record Session(String id, String runId, String agentId) {
+        boolean isPersonalConversation(Project project) {
+            return runId == null && "personal".equals(project.kind());
+        }
+    }
+    public record OpenPersonalSession(String commandId) {}
     public record OpenSession(String commandId, String agentId) {}
     public record AgentPosition(String agentId, double x, double y) {}
     public record SavePosition(String commandId, Double x, Double y) {}
