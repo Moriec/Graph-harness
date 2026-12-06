@@ -63,6 +63,9 @@ function createKernelClient({ endpoint, token }) {
     if (allowEmpty && response.status === 204) return null;
     const value = await response.json().catch(() => null);
     if (!response.ok || value === null) {
+      if (value?.code === 'preset_grants_managed') {
+        throw new Error('Доступом к подключениям управляет администратор службы. Попросите его разрешить подключение для этого проекта.');
+      }
       const referenceError = value?.code === 'preset_reference_unresolved' || value?.code === 'agent_template_reference_unresolved';
       const message = referenceError
         ? 'Для входного агента недоступен ресурс. Проверьте подключение, навыки и MCP в настройках графа и допуск проекта к подключению на хосте службы.'
@@ -170,6 +173,8 @@ function createKernelClient({ endpoint, token }) {
     startComparison: (id, body) => request('POST', `${projectPath(id)}/comparisons`, body),
     comparison: (id, comparisonId) => request('GET', `${projectPath(id)}/comparisons/${resourceId(comparisonId)}`),
     previewPreset: (id, selection) => request('POST', `${projectPath(id)}/preset-preview`, selection),
+    allowPresetConnection: (id, connection) => request('PUT',
+      `${projectPath(id)}/preset-connections/${resourceId(connection)}`, { confirmed: true }, 8_000, true),
     applyPreset: (id, body) => request('POST', `${projectPath(id)}/preset`, body),
     listProjects: () => request('GET', '/projects'),
     createProject(name, commandId) {

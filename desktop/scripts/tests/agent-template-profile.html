@@ -6,7 +6,7 @@
 <script type="module">
   import { act, createElement } from 'react';
   import { createRoot } from 'react-dom/client';
-  import { AgentTemplatesPage } from '../../src/agent-templates.tsx';
+  import { AddAgentTemplate, AgentTemplatesPage } from '../../src/agent-templates.tsx';
 
   window.IS_REACT_ACT_ENVIRONMENT = true;
   const settings = {
@@ -64,6 +64,29 @@
     await selectProfile('');
     check(!preview(), 'Blank selection retained stale profile details');
     check(name() === 'Правка черновика', 'Blank selection replaced the draft');
+    const grants = [];
+    let applied = false;
+    const project = {
+      templates,
+      previewAgentTemplate: async () => ({ unresolved: grants.length ? [] : [{ type: 'connection', key: 'test-key' }] }),
+      allowPresetConnection: async id => { grants.push(id); },
+      addAgentTemplate: async () => { applied = true; return {}; },
+    };
+    await act(async () => root.render(createElement(AddAgentTemplate, {
+      project, projectId: 'target-project', llm, revision: 1, editable: true, onAdd: () => {}, onClose: () => {},
+    })));
+    await act(async () => {
+      query('select').value = 'existing';
+      query('select').dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const button = text => [...document.querySelectorAll('button')].find(item => item.textContent.includes(text));
+    check(button('Добавить копию').disabled && !grants.length, 'Preview must not grant access');
+    check(button('Разрешить подключение'), 'Missing explicit project connection grant');
+    await act(async () => button('Разрешить подключение').click());
+    check(grants.length === 1 && grants[0] === 'test-key' && !applied, 'Grant must match the selected reference only');
+    check(!button('Добавить копию').disabled, 'Grant must refresh the preview');
+    await act(async () => button('Добавить копию').click());
+    check(applied, 'Confirmed copy did not use the refreshed preview');
     await act(async () => root.unmount());
     query('#result').textContent = 'PASS';
   } catch (error) {

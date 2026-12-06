@@ -6,6 +6,7 @@ import static dev.graphharness.kernel.KernelDatabase.one;
 import static dev.graphharness.kernel.KernelModels.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import dev.graphharness.llm.LlmSettings;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -38,10 +39,13 @@ public final class KernelStore {
 
     private final KernelDatabase storage;
     private final PresetReferenceAccess presetAccess;
+    private final LlmSettings llm;
 
     @Autowired
-    KernelStore(@Value("${HARNESS_KERNEL_DB_FILE:}") String filename, ObjectProvider<PresetReferenceAccess> presetAccess) {
-        this(filename.isBlank() ? null : Path.of(filename), presetAccess.getIfAvailable(() -> (project, reference) -> false));
+    KernelStore(@Value("${HARNESS_KERNEL_DB_FILE:}") String filename, ObjectProvider<PresetReferenceAccess> presetAccess,
+                ObjectProvider<LlmSettings> llm) {
+        this(filename.isBlank() ? null : Path.of(filename),
+            presetAccess.getIfAvailable(() -> (project, reference) -> false), llm.getIfAvailable());
     }
 
     public KernelStore(Path filename) {
@@ -49,6 +53,11 @@ public final class KernelStore {
     }
 
     KernelStore(Path filename, PresetReferenceAccess presetAccess) {
+        this(filename, presetAccess, null);
+    }
+
+    private KernelStore(Path filename, PresetReferenceAccess presetAccess, LlmSettings llm) {
+        this.llm = llm;
         storage = filename == null ? null : new KernelDatabase(filename);
         this.presetAccess = presetAccess;
     }
@@ -104,6 +113,7 @@ public final class KernelStore {
     }
 
     List<AgentTemplateLibrary.Template> agentTemplates() {
+        configureBuiltinRoutes();
         return database().read(AgentTemplateLibrary::all);
     }
 
@@ -112,7 +122,11 @@ public final class KernelStore {
     }
 
     AgentTemplateLibrary.Template editAgentTemplate(String id, AgentTemplateLibrary.Edit input) {
-        return database().write(connection -> AgentTemplateLibrary.edit(connection, id, input));
+        return database().write(connection -> {
+            var template = AgentTemplateLibrary.edit(connection, id, input);
+            BuiltinAgentTemplates.templateEdited(connection, id);
+            return template;
+        });
     }
 
     void removeAgentTemplate(String id, Long version) {
@@ -161,11 +175,21 @@ public final class KernelStore {
     }
 
     public List<PresetModels.Preset> listPresets() {
+        configureBuiltinRoutes();
         return database().read(PresetLibrary::listCurrent);
     }
 
     public PresetModels.Preset getPreset(String id, Long version) {
+        if (version == null) configureBuiltinRoutes();
         return database().read(connection -> PresetLibrary.get(connection, id, version));
+    }
+
+    private void configureBuiltinRoutes() {
+        if (llm == null || !database().read(BuiltinAgentTemplates::hasUnconfiguredSeeds)) return;
+        database().write(connection -> {
+            BuiltinAgentTemplates.configureRoutes(connection, llm);
+            return null;
+        });
     }
 
     public PresetModels.Preset createPreset(PresetModels.Create input) {

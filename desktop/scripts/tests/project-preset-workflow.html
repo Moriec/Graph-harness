@@ -2,13 +2,12 @@
 <meta charset="utf-8">
 <title>Preset graph and comparison workflow regression</title>
 <link rel="stylesheet" href="../../src/styles.css">
-<div id="root"></div><output id="result" hidden>Running</output>
+<div id="root"></div><output id="result">Running</output>
 <script type="module">
   import '@xyflow/react/dist/style.css';
   import { act, createElement } from 'react';
   import { createRoot } from 'react-dom/client';
   import { ProjectPresets } from '../../src/project-presets.tsx';
-  import { ProjectPresetSelector } from '../../src/project-preset-selector.tsx';
   import { ProjectComparison } from '../../src/project-comparison.tsx';
 
   window.IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,8 +24,15 @@
   const base = '1'.repeat(40);
   const graph = { revision: 3, entryAgentId: null, agents: [], links: [] };
   const lookup = id => presets.find(preset => preset.id === id);
-  const service = { presets: async () => presets };
-  const state = { applied: [], started: [] };
+  const service = { presets: async () => presets, preset: async (id, version) => ({
+    ...lookup(id), version, configuration: { ...lookup(id).configuration, agents: [
+      { id: 'owner', name: 'Предыдущая версия' }, { id: 'review', name: 'Рецензент' },
+    ] },
+  }) };
+  const state = { applied: [], started: [], revision: 3, granted: [] };
+  presets[0].version = 2;
+  let delayFirstPreview, failApply, failPreview;
+  const before = { ...graph, agents: [{ id: 'previous', name: 'Существующий агент' }] };
   const result = {
     observations: [], reviewState: null, application: null, budgetState: 'registered', turnState: 'completed',
     usage: { gatewayTurns: 1, measuredInput: 1, measuredCachedInput: 1, measuredOutput: 1, inputTokens: 25,
@@ -39,10 +45,20 @@
       perSide: input.perSide, total: { tokens: input.perSide.tokens * 2 }, memoryBaselineSequence: 0 };
   }
   const project = {
-    previewPreset: async ({ presetId }) => ({
-      before: graph, after: { ...graph, ...lookup(presetId).configuration }, unresolved: [],
-    }),
-    applyPreset: async application => { state.applied.push(application); return graph; },
+    previewPreset: async ({ presetId, version }) => {
+      if (failPreview) throw new Error(failPreview);
+      const current = { ...before, revision: state.revision };
+      if (presetId === presets[0].id && version === 2) await new Promise(resolve => { delayFirstPreview = resolve; });
+      const entry = version < lookup(presetId).version ? await service.preset(presetId, version) : lookup(presetId);
+      return { before: current, after: { ...graph, ...entry.configuration },
+        unresolved: presetId === presets[1].id && !state.granted.includes('llm-offline') ? [{ agentId: 'owner', type: 'connection', key: 'llm-offline' }] : [] };
+    },
+    applyPreset: async application => {
+      state.applied.push(application);
+      if (failApply) throw new Error(failApply);
+      return { ...graph, ...lookup(application.selection.presetId).configuration, revision: state.revision + 1 };
+    },
+    allowPresetConnection: async id => { state.granted.push(id); },
     comparisons: async () => [],
     previewComparison: async input => { state.preview = input; return plan(input); },
     startComparison: async input => {
@@ -76,11 +92,11 @@
     for (let n = 0; n < 50 && !figure.querySelector('.react-flow__edge-path'); n++) {
       await act(async () => new Promise(resolve => setTimeout(resolve, 40)));
     }
+    check(figure.querySelectorAll('.react-flow__edge-path').length === 1, 'Expected one directed connection');
     const nodes = [...figure.querySelectorAll('.react-flow__node')];
     check(nodes.length === 2 && nodes.every(node => node.checkVisibility()), 'Missing graph nodes');
     const entry = nodes.find(node => node.textContent.includes(preset.configuration.agents[0].name));
     check(entry && entry.textContent.includes('Начало разговора'), 'Entry node not marked');
-    check(figure.querySelectorAll('.react-flow__edge-path').length === 1, 'Expected one directed connection');
   }
   function disclosure(text) {
     const summary = elements('summary').find(item => item.textContent.trim().startsWith(text));
@@ -92,20 +108,64 @@
     const libraryPicker = elements('select').find(element => [...element.options].some(option => option.value === presets[0].id));
     await select(libraryPicker, presets[0].id);
     await checkGraph(presets[0]);
-    await click('Предпросмотр применения');
-    await checkGraph(presets[0]);
-    check(!state.applied.length, 'Preview applied the preset');
+    const applyButton = () => elements('button').find(button => button.textContent.trim() === 'Применить команду');
+    check(typeof delayFirstPreview === 'function' && applyButton()?.disabled,
+      'Selection must check the graph revision immediately and wait before applying');
+    check(!elements('button').some(button => button.checkVisibility() && button.textContent.includes('Предпросмотр')),
+      'Redundant preview action');
+    await act(async () => disclosure('Настроить версию пресета').querySelector('summary').click());
+    const versionInput = query('input[type="number"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(versionInput, '1');
+      versionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Открыть версию');
+    await act(async () => delayFirstPreview());
+    check(query('[aria-label="Граф пресета"]').textContent.includes('Предыдущая версия')
+      && libraryPicker.selectedOptions[0].text.includes('версия 1'), 'Historical graph or visible version mismatch');
+    check(!state.applied.length && !applyButton().disabled, 'Selection must stay read-only');
+    await click('Применить команду');
+    check(state.applied[0].selection.version === 1 && state.applied[0].expectedRevision === 3,
+      'Applied another version or revision');
 
-    await render(ProjectPresetSelector, { loadPresets: service.presets, onApplied() {} });
+    await render(ProjectPresets, { key: 'graph', compact: true, projectId: 'project', onApplied() {} });
+    await select(query('select'), presets[0].id);
+    await select(query('select'), presets[1].id);
+    await act(async () => delayFirstPreview());
+    check(applyButton()?.disabled && document.querySelector('#root').innerText.includes('llm-offline')
+      && query('[aria-label="Замена llm-offline"]'), 'Unavailable resource or editable replacement missing');
+    await click('Разрешить подключение');
+    check(!applyButton().disabled && state.granted.length === 1 && state.applied.length === 1,
+      'An explicit grant must recheck the project without applying the team');
     await select(query('select'), presets[2].id);
     await checkGraph(presets[2]);
-    await click('Предпросмотр');
-    await checkGraph(presets[2]);
-    check(!state.applied.length, 'Project preview applied the preset');
-    await click('Применить пресет');
-    const [application] = state.applied;
-    check(application?.confirmed && application.expectedRevision === graph.revision
-      && application.selection.presetId === presets[2].id, 'Wrong confirmed preset application');
+    check(query('#root').innerText.includes('модель'), 'Explain how to connect an unconfigured team');
+    check(!applyButton().disabled && query('#root').innerText.includes('замен'), 'Replacement must be disclosed before apply');
+    check(!elements('button').some(button => button.checkVisibility() && button.textContent.includes('Предпросмотр')),
+      'Remove duplicate preview from the graph page');
+    failApply = 'Graph revision has changed (HTTP 409)';
+    state.revision = 4;
+    await click('Применить команду');
+    check(state.applied.length === 2 && state.applied[1].expectedRevision === 3 && !applyButton().disabled,
+      'Conflict must refresh preview and wait for another click');
+    failApply = 'Нет связи с выбранной службой.';
+    await click('Применить команду');
+    failApply = '';
+    await click('Применить команду');
+    const application = state.applied[3];
+    check(application?.confirmed && application.expectedRevision === 4 && application.selection.presetId === presets[2].id
+      && application.commandId === state.applied[2].commandId && application.commandId !== state.applied[1].commandId,
+      'Retry must preserve command identity for the same selection and expected revision');
+
+    failPreview = 'Нет связи с выбранной службой.';
+    await select(query('select'), presets[2].id);
+    check(applyButton().disabled && query('[role="alert"]')?.textContent.includes('Нет связи'), 'Failed preview must block applying');
+    failPreview = '';
+    await click('Проверить ещё раз');
+    check(!applyButton().disabled && state.applied.length === 4, 'Retry should enable explicit application');
+    failApply = 'A running session prevents this edit (HTTP 409)';
+    await click('Применить команду');
+    check(query('[role="alert"]')?.textContent.includes('running session'), 'Do not hide non-revision conflicts');
 
     await render(ProjectComparison, { suggestedBase: base, onOpenRun() {} });
     const settings = disclosure('Настройки сравнения');

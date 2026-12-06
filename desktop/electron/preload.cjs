@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('harness', {
   discoverProjectMcpTools: (targetId, id, serverId) => ipcRenderer.invoke('kernel:mcp-tools', targetId, id, serverId),
   listKernelPresets: (targetId) => ipcRenderer.invoke('kernel:presets', targetId),
   previewKernelPreset: (targetId, id, selection) => ipcRenderer.invoke('kernel:preset-preview', targetId, id, selection),
+  allowPresetConnection: (targetId, id, connection) => ipcRenderer.invoke('kernel:preset-connection', targetId, id, connection),
   applyKernelPreset: (targetId, id, body) => ipcRenderer.invoke('kernel:preset-apply', targetId, id, body),
   listKernelProjects: (targetId) => ipcRenderer.invoke('kernel:projects', targetId),
   chooseKernelFolder: (targetId) => ipcRenderer.invoke('kernel:choose-folder', targetId),

@@ -139,6 +139,7 @@ export interface Harness {
   getKernelComparison(targetId: number, id: string, comparisonId: string): Promise<ComparisonReport>;
   listKernelPresets(targetId: number): Promise<KernelPreset[]>;
   previewKernelPreset(targetId: number, id: string, selection: PresetSelection): Promise<PresetPreview>;
+  allowPresetConnection(targetId: number, project: string, connectionId: string): Promise<null>;
   applyKernelPreset(targetId: number, id: string, body: PresetApplication): Promise<KernelGraph>;
   listKernelProjects(targetId: number): Promise<KernelProject[]>;
   chooseKernelFolder(targetId: number): Promise<KernelProject | null>;

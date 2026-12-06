@@ -11,6 +11,9 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -20,6 +23,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "harness.api.token=test-token")
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class AgentTemplateEndpointTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String KERNEL = "/api/v1/kernel";
@@ -134,6 +138,60 @@ class AgentTemplateEndpointTest {
             var reopened = new KernelStore(data.resolve("templates.sqlite"));
             assertThat(reopened.snapshot(firstId).graph().agents()).containsExactly(firstAgent);
             assertThat(reopened.snapshot(secondId).graph().agents()).containsExactly(secondAgent);
+        }
+    }
+
+    @Test
+    @Order(1)
+    void builtinTeamsPinEditableLibraryTemplatesWithThePersonalModelAndRoleEffort() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var unbound = expect(client, "GET", KERNEL + "/agent-templates", null, 200);
+            assertThat(unbound.size()).as("preconfigured role templates").isGreaterThanOrEqualTo(7);
+            assertThat(unbound.valueStream()).allSatisfy(item -> java.util.UUID.fromString(item.path("id").stringValue()));
+            assertThat(unbound.valueStream().map(item -> item.path("configuration").path("name").asString()))
+                .doesNotHaveDuplicates();
+            assertThat(unbound.valueStream()).allMatch(item -> item.path("configuration").path("route").isNull());
+            var connection = expect(client, "POST", "/api/v1/llm/connections/openai", """
+                {"label":"seed-route","apiKey":"test-placeholder-never-used"}
+                """, 201).path("id").stringValue();
+            var personal = expect(client, "POST", KERNEL + "/personal", null, 200).path("id").stringValue();
+            var personalGraph = graph(client, personal);
+            var entry = personalGraph.path("entryAgentId").stringValue();
+            expect(client, "PUT", KERNEL + "/projects/" + personal + "/graph", """
+                {"commandId":"set-personal-model","expectedRevision":1,"entryAgentId":"%s",
+                 "agents":[{"id":"%s","name":"Owner","route":{"connectionId":"%s","model":"gpt-5.4"}}],"links":[]}
+                """.formatted(entry, entry, connection), 200);
+
+            var templates = expect(client, "GET", KERNEL + "/agent-templates", null, 200);
+            var presets = expect(client, "GET", KERNEL + "/presets", null, 200);
+            for (var preset : presets) {
+                if (!preset.path("builtIn").booleanValue()) continue;
+                for (var agent : preset.path("configuration").path("agents")) {
+                    var source = agent.path("sourceTemplate");
+                    assertThat(source.path("templateId").asString("")).as("template for %s", agent).isNotBlank();
+                    var template = templates.valueStream().filter(item -> item.path("id").equals(source.path("templateId")))
+                        .findFirst().orElseThrow();
+                    assertThat(template.path("version")).isEqualTo(source.path("version"));
+                    assertThat(template.path("configuration").path("instructions")).isEqualTo(agent.path("instructions"));
+                    assertThat(agent.path("route")).isEqualTo(template.path("configuration").path("route"));
+                    assertThat(agent.path("route").path("connectionId").stringValue()).isEqualTo(connection);
+                    assertThat(agent.path("route").path("model").stringValue()).isEqualTo("gpt-5.4");
+                    assertThat(agent.path("route").path("effort").stringValue()).isIn("low", "medium", "high");
+                }
+            }
+            var fix = expect(client, "GET", KERNEL + "/presets/quick-fix", null, 200);
+            var agents = fix.path("configuration").path("agents");
+            var first = agents.path(0);
+            assertThat(first.path("route").path("effort")).isNotEqualTo(agents.path(1).path("route").path("effort"));
+            var source = first.path("sourceTemplate");
+            var edit = JSON.createObjectNode().put("expectedVersion", source.path("version").longValue());
+            edit.set("configuration", JSON.createObjectNode().put("name", "My developer"));
+            expect(client, "PUT", KERNEL + "/agent-templates/" + source.path("templateId").stringValue(), edit.toString(), 200);
+            var updated = expect(client, "GET", KERNEL + "/presets/quick-fix", null, 200);
+            assertThat(updated.path("version").longValue()).isGreaterThan(fix.path("version").longValue());
+            assertThat(updated.path("configuration").path("agents").path(0).path("name").stringValue()).isEqualTo("My developer");
+            assertThat(expect(client, "GET", KERNEL + "/presets/quick-fix?version=" + fix.path("version").longValue(), null, 200))
+                .isEqualTo(fix);
         }
     }
 

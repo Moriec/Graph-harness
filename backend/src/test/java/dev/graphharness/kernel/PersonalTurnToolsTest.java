@@ -421,6 +421,8 @@ class PersonalTurnToolsTest {
             List.of(oldAgent), List.of()));
         legacy.database().write(connection -> {
             try (var sql = connection.createStatement()) {
+                sql.execute("DROP TABLE builtin_preset_members");
+                sql.execute("DROP TABLE builtin_preset_heads");
                 sql.execute("DROP TABLE agent_template_copies");
                 sql.execute("DROP TABLE agent_templates");
                 sql.execute("DROP TABLE owner_calendar_drafts");

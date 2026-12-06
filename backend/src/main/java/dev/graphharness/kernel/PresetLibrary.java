@@ -265,7 +265,7 @@ final class PresetLibrary {
         }
         positive(agent.taskLimit());
         return new Agent(agent.id(), agent.name(), agent.description(), agent.instructions(), route,
-            references(agent.skillRefs()), references(agent.mcpRefs()), references(agent.permissions()), fileRoots(agent.fileRoots()), agent.taskLimit());
+            references(agent.skillRefs()), references(agent.mcpRefs()), references(agent.permissions()), fileRoots(agent.fileRoots()), agent.taskLimit(), agent.sourceTemplate());
     }
 
     private static List<String> references(List<String> values) {

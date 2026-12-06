@@ -30,7 +30,11 @@ final class AgentTemplateLibrary {
     }
 
     static Template create(Connection connection, PresetModels.Agent input) throws SQLException {
-        var template = new Template(UUID.randomUUID().toString(), 1, configuration(input));
+        return insert(connection, UUID.randomUUID().toString(), input);
+    }
+
+    static Template insert(Connection connection, String id, PresetModels.Agent input) throws SQLException {
+        var template = new Template(id, 1, configuration(input));
         execute(connection, "INSERT INTO agent_templates VALUES (?, ?, ?)", template.id(), template.version(),
             JSON.writeValueAsString(template.configuration()));
         return template;
@@ -105,7 +109,7 @@ final class AgentTemplateLibrary {
             input.fileRoots(), input.taskLimit()));
     }
 
-    private static Template read(ResultSet row) throws SQLException {
+    static Template read(ResultSet row) throws SQLException {
         return new Template(row.getString("id"), row.getLong("version"),
             JSON.readValue(row.getString("configuration"), PresetModels.Agent.class));
     }

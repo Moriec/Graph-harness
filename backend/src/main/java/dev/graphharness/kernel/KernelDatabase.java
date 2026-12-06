@@ -30,7 +30,7 @@ final class KernelDatabase {
             }
             write(connection -> {
                 int current = one(connection, "PRAGMA user_version", row -> row.getInt(1));
-                if (current < 0 || current > 5) {
+                if (current < 0 || current > 7) {
                     throw new SQLException("Unsupported kernel schema version: " + current);
                 }
                 if (current < 1) {
@@ -50,6 +50,11 @@ final class KernelDatabase {
                     migrate(connection, 5);
                 }
                 PresetLibrary.installPracticalTeams(connection);
+                if (current < 6) {
+                    migrate(connection, 6);
+                    BuiltinAgentTemplates.install(connection);
+                }
+                if (current < 7) migrate(connection, 7);
                 return null;
             });
         } catch (IOException | SQLException exception) {

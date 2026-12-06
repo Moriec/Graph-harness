@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
-  Background, Controls, MarkerType, Position, ReactFlow,
+  Background, Controls, ReactFlow,
 } from '@xyflow/react';
-import type { Edge, Node, NodeChangeset, Viewport, XYPosition } from '@xyflow/react';
+import type { Node, NodeChangeset, Viewport, XYPosition } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { errorMessage } from './llm';
 import type { LlmOperations } from './llm';
@@ -11,13 +11,15 @@ import { useVertexRoute, VertexRouteFields } from './vertex-route';
 import type { RouteSelection } from './route-selection';
 import { AddAgentTemplate } from './agent-templates';
 import { templateConfiguration } from './agent-template-api';
+import { agentConnections, connectAgents } from './graph-connections';
+import { connectionEdge, connectionEdgeTypes, initialCardGeometry } from './connection-edges';
 import { withoutVertex } from './remove-vertex';
 import { ProjectSkillFields } from './project-documents';
 import { VertexMcp } from './vertex-mcp';
 import { SessionInspector } from './session-inspector';
 import type { GraphActivity } from './graph-activity';
 import type {
-  GraphAgent, GraphLink, KernelGraph, KernelSnapshot, KernelTask, ProjectResource,
+  GraphAgent, KernelGraph, KernelSnapshot, KernelTask, ProjectResource,
 } from './project-api';
 
 interface ProjectGraphProps {
@@ -88,6 +90,8 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
   const [busy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adding, setAdding] = useState<'agent' | 'link' | 'template' | null>(null);
+  const [extraPermission, setExtraPermission] = useState<'task' | 'handoff'>();
+  const [linkNotice, setLinkNotice] = useState('');
   const [templateSaved, setTemplateSaved] = useState<string | null>(null);
   const [removal, setRemoval] = useState<{ id: string; revision: number } | null>(null);
   const persistedViewport = useMemo(() => viewportFromStorage(viewportKey), [viewportKey]);
@@ -101,6 +105,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
   }, []);
 
   const agent = graph.agents.find((entry) => entry.id === selected);
+  const connecting = adding === 'link' && Boolean(agent);
   const center = neighbors ? agent?.id ?? null : null;
   const scopedAgents = useMemo(() => visibleAgents(graph, center), [center, graph]);
   const scopedIds = useMemo(() => new Set(scopedAgents.map(({ id }) => id)), [scopedAgents]);
@@ -115,7 +120,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
         const active = states.filter(state => state === 'running').length;
         const waiting = states.filter(state => state === 'waiting').length;
         return {
-          ...currentNodes.get(id), id, sourcePosition: Position.Right, targetPosition: Position.Left,
+          ...initialCardGeometry, ...currentNodes.get(id), id,
           position: localPositions.current.get(id) ?? positions.get(id) ??
             positionFallback(graph.agents.findIndex((entry) => entry.id === id)),
           data: { label: <div className="node-body">
@@ -128,24 +133,17 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
             </span>
           </div> },
           className: id === highlighted ? 'graph-agent highlighted' : 'graph-agent',
-          selected: id === selected, draggable: ready,
+          selected: id === selected, draggable: ready && !connecting, selectable: !connecting,
         };
       });
     });
-  }, [graph, layout, selected, highlighted, ready, scopedIds, snapshot.sessions, activity.states]);
+  }, [graph, layout, selected, highlighted, ready, scopedIds, snapshot.sessions, activity.states, connecting]);
 
-  const edges = graph.links.flatMap((link, index): Edge[] => {
-    if (!scopedIds.has(link.fromAgentId) || !scopedIds.has(link.toAgentId)) return [];
-    const lit = (highlighted ?? selected) === link.fromAgentId || (highlighted ?? selected) === link.toAgentId;
-    const stroke = lit ? 'var(--accent)' : 'var(--edge)';
-    return [{
-      id: `${link.fromAgentId}:${link.toAgentId}:${index}`,
-      source: link.fromAgentId,
-      target: link.toAgentId,
-      markerEnd: { type: MarkerType.ArrowClosed, color: stroke },
-      style: { stroke, strokeWidth: lit ? 2 : 1 },
-    }];
-  });
+  const connections = useMemo(() => agentConnections(graph.links), [graph.links]);
+  const focused = highlighted ?? selected;
+  const edges = connections.filter(pair => scopedIds.has(pair.source) && scopedIds.has(pair.target))
+    .map(pair => connectionEdge(pair, pair.source === focused || pair.target === focused));
+  const selectedConnections = connections.filter(pair => pair.source === selected || pair.target === selected);
 
   function queuePosition(id: string, position: XYPosition) {
     window.clearTimeout(movementTimers.current.get(id));
@@ -175,7 +173,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
   function changeNodes(changes: NodeChangeset<Node>) {
     setNodes((current) => changes.applyTo(current));
     for (const change of changes) {
-      if (change.type === 'select' && change.selected) setSelected(change.id);
+      if (!connecting && change.type === 'select' && change.selected) setSelected(change.id);
       if (change.type !== 'position' || !change.position || !ready) continue;
       localPositions.current.set(change.id, change.position);
       if (!change.dragging) queuePosition(change.id, change.position);
@@ -192,6 +190,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
   async function save(next: Omit<KernelGraph, 'revision'>) {
     if (!ready || busy) return;
     setBusy(true);
+    setLinkNotice('');
     try {
       const saved = await project.saveGraph({
         ...next, commandId: crypto.randomUUID(), expectedRevision: graph.revision,
@@ -245,24 +244,20 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
     void save({ entryAgentId, agents, links: graph.links });
   }
 
-  function addLink(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const fromAgentId = String(form.get('from') ?? '');
-    const toAgentId = String(form.get('to') ?? '');
-    if (fromAgentId === toAgentId) {
-      setError('Выберите две разные вершины.');
+  async function linkTo(targetId: string) {
+    if (!ready || busy || !agent || !graph.agents.some(item => item.id === targetId)) return;
+    if (agent.id === targetId) {
+      setError('Выберите другую вершину.');
       return;
     }
-    const permission = String(form.get('permission') ?? '');
-    const existing = graph.links.find((link) => link.fromAgentId === fromAgentId && link.toAgentId === toAgentId);
-    if (existing?.permissions?.includes(permission)) {
-      setError('Это взаимодействие уже разрешено.');
+    const links = connectAgents(graph.links, agent.id, targetId, extraPermission);
+    if (links === graph.links) {
+      setError('У этой пары уже есть выбранные разрешения.');
       return;
     }
-    const link: GraphLink = { ...existing, fromAgentId, toAgentId, permissions: [...(existing?.permissions ?? []), permission] };
-    const links = existing ? graph.links.map((item) => item === existing ? link : item) : [...graph.links, link];
-    void save({ entryAgentId: graph.entryAgentId, agents: graph.agents, links });
+    if (await save({ entryAgentId: graph.entryAgentId, agents: graph.agents, links })) {
+      setLinkNotice('Связь сохранена. Оба агента могут писать друг другу.');
+    }
   }
 
   async function saveTemplate(agent: GraphAgent) {
@@ -281,14 +276,26 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
   }
 
   const editable = ready && !busy;
-  const linkSource = agent?.id ?? graph.agents[0]?.id;
-  return <section className="graph-workspace" aria-label="Граф проекта">
+  const name = (id: string) => graph.agents.find(item => item.id === id)?.name ?? id;
+  return <section className="graph-workspace" aria-label="Граф проекта" onKeyDownCapture={event => {
+    if (connecting && !busy && event.key === 'Escape') {
+      event.stopPropagation();
+      setError('');
+      setAdding(null);
+    }
+  }}>
     <div className="project-toolbar">
       <button type="button" disabled={!editable || snapshot.project.kind === 'personal'} onClick={() => setAdding('agent')}>Создать вершину</button>
       {snapshot.project.kind === 'repository' && <button type="button" disabled={!editable}
         onClick={() => { setError(''); setAdding('template'); }}>Добавить из шаблона</button>}
-      <button type="button" disabled={!editable || graph.agents.length < 2} onClick={() => setAdding('link')}>Добавить связь</button>
-      <button type="button" disabled={!agent} aria-pressed={neighbors} onClick={() => setNeighbors(!neighbors)}>
+      <button type="button" disabled={!editable || !agent || graph.agents.length < 2} aria-pressed={connecting} onClick={() => {
+        setError('');
+        setLinkNotice('');
+        setExtraPermission(undefined);
+        setNeighbors(false);
+        setAdding(connecting ? null : 'link');
+      }}>Связать с…</button>
+      <button type="button" disabled={!agent || connecting} aria-pressed={neighbors} onClick={() => setNeighbors(!neighbors)}>
         {neighbors ? 'Весь граф' : 'Соседи'}
       </button>
       <span className="field-note">Ревизия {graph.revision}</span>
@@ -302,41 +309,57 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
         setAdding(null);
         onGraph(updated);
       }} onClose={() => setAdding(null)} />}
-    {adding === 'link' && <form className="surface graph-form" onSubmit={addLink}>
-      <label>Отправитель <select name="from" defaultValue={linkSource}>
-        {graph.agents.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-      </select></label>
-      <label>Адресат <select name="to" defaultValue={graph.agents.find(({ id }) => id !== linkSource)?.id}>
-        {graph.agents.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-      </select></label>
-      <label>Разрешённое взаимодействие <select name="permission">
-        <option value="question">Вопрос</option>
-        <option value="handoff">Передача поручения</option>
-        <option value="task">Задача</option>
-      </select></label>
+    {connecting && agent && <form className="surface graph-form" aria-label="Новая связь" onSubmit={event => {
+      event.preventDefault();
+      void linkTo(String(new FormData(event.currentTarget).get('target')));
+    }}>
+      <p>Выберите вершину на карте, чтобы связать её с «{agent.name}». Оба агента смогут писать друг другу.</p>
       <div className="project-toolbar">
-        <button type="submit" className="primary" disabled={!editable}>Сохранить связь</button>
-        <button type="button" onClick={() => setAdding(null)}>Отмена</button>
+        <label>Или выберите из списка <select required name="target" defaultValue="" disabled={!editable}>
+          <option value="" disabled>Выберите вершину</option>
+          {graph.agents.filter(item => item.id !== agent.id).map(item =>
+            <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+        <button type="submit" className="primary" disabled={!editable}>Связать</button>
+        <button type="button" disabled={busy} onClick={() => { setError(''); setAdding(null); }}>Отмена</button>
       </div>
+      <details><summary>Дополнительные разрешения</summary>
+        <label>Что ещё разрешить агенту «{agent.name}» <select value={extraPermission ?? ''} disabled={!editable}
+          onChange={event => setExtraPermission(event.target.value === 'task' ? 'task'
+            : event.target.value === 'handoff' ? 'handoff' : undefined)}>
+          <option value="">Только переписка</option>
+          <option value="handoff">Передавать поручения выбранному агенту</option>
+          <option value="task">Ставить задачи выбранному агенту</option>
+        </select></label>
+      </details>
     </form>}
+    {linkNotice && <p className="field-note" role="status">{linkNotice}</p>}
     {error && <p className="notice error" role="alert">{error}</p>}
     {positionError && <p className="notice error" role="alert">{positionError}</p>}
     <div className="graph-split">
       <div className="graph-canvas-panel">
         <div className="canvas-heading"><h3>Карта агентов</h3><span>Вершины {scopedAgents.length} · Связи {edges.length}</span></div>
-        <div className="graph-canvas" onFocusCapture={(event) => {
+        <div className={connecting ? 'graph-canvas choosing-peer' : 'graph-canvas'} onKeyDownCapture={event => {
+          if (!connecting || (event.key !== 'Enter' && event.key !== ' ')) return;
+          const node = (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node');
+          if (node?.dataset.id) {
+            event.preventDefault();
+            event.stopPropagation();
+            void linkTo(node.dataset.id);
+          }
+        }} onFocusCapture={(event) => {
           const target = event.target as HTMLElement;
           setHighlighted(target.closest<HTMLElement>('.react-flow__node')?.dataset.id ?? null);
         }} onBlurCapture={() => setHighlighted(null)}>
-          <ReactFlow nodes={nodes} edges={edges}
+          <ReactFlow nodes={nodes} edges={edges} edgeTypes={connectionEdgeTypes}
             fitView={!persistedViewport}
             defaultViewport={persistedViewport}
             onMoveEnd={(_event, value) => persistViewport(viewportKey, value)}
             onNodesChange={changeNodes}
-            onNodeClick={(_event, item) => setSelected(item.id)}
+            onNodeClick={(_event, item) => { if (connecting) void linkTo(item.id); else setSelected(item.id); }}
             onNodeMouseEnter={(_event, item) => setHighlighted(item.id)}
             onNodeMouseLeave={() => setHighlighted(null)}
-            onPaneClick={() => { setSelected(null); setNeighbors(false); }}
+            onPaneClick={() => { if (!connecting) { setSelected(null); setNeighbors(false); } }}
             nodesConnectable={false}
             deleteKeyCode={null}
             maxZoom={2.5}
@@ -352,7 +375,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
-        <p className="graph-legend"><span aria-hidden="true">⟶</span> Разрешённое взаимодействие</p>
+        <p className="graph-legend"><span aria-hidden="true">―</span> Взаимная связь <span aria-hidden="true">→</span> В одну сторону</p>
       </div>
       <aside className="graph-agent-card" aria-label="Инспектор вершины">
       {agent ? <>
@@ -364,18 +387,21 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
           personal={snapshot.project.kind === 'personal'} editable={editable} onSave={saveAgent} />
         <button type="button" disabled={!editable} onClick={() => { void saveTemplate(agent); }}>Сохранить как шаблон</button>
         {templateSaved === agent.id && <p role="status">Шаблон сохранён в разделе «Агенты».</p>}
-        {graph.links.some((link) => link.fromAgentId === agent.id || link.toAgentId === agent.id) && <h4>Связи</h4>}
-        <ul>{graph.links.map((link, index) => {
-          if (link.fromAgentId !== agent.id && link.toAgentId !== agent.id) return null;
-          const name = (id: string) => graph.agents.find((item) => item.id === id)?.name ?? id;
-          return <li key={index} className="project-toolbar">
-            {name(link.fromAgentId)} → {name(link.toAgentId)}
-            <button type="button" disabled={!editable} onClick={() => {
+        {selectedConnections.length > 0 && <><h4>Связи</h4>
+          <ul>{selectedConnections.map(pair => <li key={pair.id}>
+            <strong>{name(pair.source)} {pair.reciprocal ? '—' : '→'} {name(pair.target)}</strong>
+            <ul>{pair.directions.map((direction, index) => <li key={index}>
+              {name(direction.fromAgentId)} → {name(direction.toAgentId)} · {direction.permissions?.map(right =>
+                ({ question: 'переписка', task: 'задачи', handoff: 'передача поручений' })[right] ?? right).join(', ') || 'нет разрешений'}
+              {pair.reciprocal && <button type="button" disabled={!editable} onClick={() =>
+                void save({ entryAgentId: graph.entryAgentId, agents: graph.agents, links: graph.links.filter(link => link !== direction) })
+              }>Удалить направление</button>}
+            </li>)}</ul>
+            <button type="button" disabled={!editable} onClick={() =>
               void save({ entryAgentId: graph.entryAgentId, agents: graph.agents,
-                links: graph.links.filter((_item, current) => current !== index) });
-            }}>Удалить связь</button>
-          </li>;
-        })}</ul>
+                links: graph.links.filter(link => !pair.directions.includes(link)) })
+            }>Удалить связь</button>
+          </li>)}</ul></>}
         </details>
         {snapshot.project.kind === 'repository' && (removal?.id === agent.id && removal.revision === graph.revision
           ? <form className="surface graph-form" aria-label="Подтверждение удаления агента" onSubmit={async event => {
@@ -389,8 +415,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
             }
           }}>
             <h4>Удалить «{agent.name}» из графа?</h4>
-            <p>Вместе с агентом будут удалены его связи ({graph.links.filter(link =>
-              link.fromAgentId === agent.id || link.toAgentId === agent.id).length}).</p>
+            <p>Вместе с агентом будут удалены его связи ({selectedConnections.length}).</p>
             {agent.id === graph.entryAgentId && (graph.agents.length > 1
               ? <label>Кто будет принимать новые поручения?
                 <select required name="replacement" defaultValue="" disabled={busy}>
