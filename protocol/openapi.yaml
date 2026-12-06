@@ -781,6 +781,115 @@ paths:
           $ref: '#/components/responses/LlmReply'
         default:
           $ref: '#/components/responses/LlmProblem'
+  /api/v1/kernel/agent-templates:
+    get:
+      operationId: listAgentTemplates
+      responses:
+        '200':
+          description: Saved agent configurations in the selected service
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AgentTemplate' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    post:
+      operationId: createAgentTemplate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentTemplateConfiguration' }
+      responses:
+        '201': { $ref: '#/components/responses/AgentTemplate' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/agent-templates/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      operationId: editAgentTemplate
+      summary: Update the library configuration independently of existing project copies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, configuration]
+              properties:
+                expectedVersion: { type: integer, minimum: 1 }
+                configuration: { $ref: '#/components/schemas/AgentTemplateConfiguration' }
+      responses:
+        '200': { $ref: '#/components/responses/AgentTemplate' }
+        default: { $ref: '#/components/responses/KernelProblem' }
+    delete:
+      operationId: removeAgentTemplate
+      parameters:
+        - name: version
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '204':
+          description: Template removed from the library
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/agent-template-preview:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+    post:
+      operationId: previewAgentTemplate
+      summary: Check resource access for a template in a repository project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentTemplateSelection' }
+      responses:
+        '200':
+          description: Resource references unavailable to the receiving project
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unresolved]
+                properties:
+                  unresolved:
+                    type: array
+                    items:
+                      type: object
+                      required: [type, key]
+                      properties:
+                        type: { enum: [connection, model, skill, mcp, permission] }
+                        key: { type: string }
+        default: { $ref: '#/components/responses/KernelProblem' }
+  /api/v1/kernel/projects/{projectId}/agent-template:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+    post:
+      operationId: addAgentTemplate
+      summary: Add a new independent vertex after checking current project permissions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/AgentTemplateSelection'
+                - type: object
+                  required: [commandId, expectedRevision]
+                  properties:
+                    commandId: { $ref: '#/components/schemas/KernelCommandId' }
+                    expectedRevision: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Updated project graph
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KernelGraph' }
+        default: { $ref: '#/components/responses/KernelProblem' }
   /api/v1/kernel/presets:
     get:
       operationId: listGraphPresets
@@ -1726,6 +1835,11 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    AgentTemplate:
+      description: Saved template and its current version
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AgentTemplate' }
     GraphPreset:
       description: Preset label and selected configuration version
       content:
@@ -1760,6 +1874,40 @@ components:
               code: { type: string }
               message: { type: string }
   schemas:
+    AgentTemplate:
+      type: object
+      required: [id, version, configuration]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        configuration: { $ref: '#/components/schemas/AgentTemplateConfiguration' }
+    AgentTemplateSelection:
+      type: object
+      required: [templateId, version]
+      properties:
+        templateId: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+    AgentTemplateConfiguration:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: [string, 'null'] }
+        instructions: { type: [string, 'null'] }
+        route:
+          type: [object, 'null']
+          required: [connectionId, model]
+          properties:
+            connectionId: { $ref: '#/components/schemas/GraphPresetLogicalId' }
+            model: { type: string }
+            effort: { type: [string, 'null'] }
+        permissions: { $ref: '#/components/schemas/GraphPresetLogicalIds' }
+        skillRefs: { $ref: '#/components/schemas/GraphPresetLogicalIds' }
+        mcpRefs: { $ref: '#/components/schemas/GraphPresetLogicalIds' }
+        fileRoots:
+          type: [array, 'null']
+          items: { type: string }
+        taskLimit: { type: [integer, 'null'], minimum: 1 }
     CommandReviewOperation:
       type: object
       required: [shell, cwd, script]

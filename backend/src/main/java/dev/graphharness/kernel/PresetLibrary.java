@@ -190,7 +190,7 @@ final class PresetLibrary {
         return new Configuration(input.entryAgentId(), agents, links, rules);
     }
 
-    private static Agent agentFromGraph(JsonNode node) {
+    static Agent agentFromGraph(JsonNode node) {
         if (node instanceof ObjectNode object && object.has("fileRoots") && object.path("fileRoots").isNull()) {
             var copy = object.deepCopy();
             copy.set("fileRoots", JSON.createArrayNode());
@@ -216,7 +216,7 @@ final class PresetLibrary {
         return List.copyOf(values);
     }
 
-    private static Agent portableAgent(Agent agent) {
+    static Agent portableAgent(Agent agent) {
         var route = agent.route();
         if (route != null) {
             reference(route.connectionId());

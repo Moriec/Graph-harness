@@ -1,3 +1,5 @@
+import { agentTemplatesApi } from './agent-template-api';
+import type { AgentTemplateAdd, AgentTemplateSelection } from './agent-template-api';
 import type { BudgetInput, Harness } from './llm';
 import type { MemoryFilter } from './project-owner-api';
 
@@ -204,6 +206,9 @@ export function projectApi(api: Harness, targetId: number) {
     calendarProposals: () => api.getCalendarProposals(targetId),
     confirmCalendarProposal: (id: string) => api.confirmCalendarProposal(targetId, id),
     forProject: (id: string) => ({
+      templates: agentTemplatesApi(api, targetId),
+      previewAgentTemplate: (selection: AgentTemplateSelection) => api.previewAgentTemplate(targetId, id, selection),
+      addAgentTemplate: (input: AgentTemplateAdd) => api.addAgentTemplate(targetId, id, input),
       readBudget: (runId: string | null) => api.getGatewayBudget(targetId, id, runId),
       saveBudget: (runId: string | null, policy: BudgetInput) => api.saveGatewayBudget(targetId, id, runId, policy),
       registerComparisonBudget: (runId: string) => api.registerComparisonBudget(targetId, id, runId),

@@ -271,3 +271,30 @@ test('distinguishes a missing capability on an older service from an empty owner
   const client = await fixture(t, (_, response) => response.writeHead(404).end(JSON.stringify({status:404,error:'Not Found'})));
   await assert.rejects(client.commandReviews(projectId), /HTTP 404/);
 });
+
+test('saves templates and copies the previewed version to exactly the selected project', async (t) => {
+  const calls = [];
+  const client = await fixture(t, async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    calls.push([request.method, request.url, body ? JSON.parse(body) : undefined]);
+    response.end(JSON.stringify({}));
+  });
+  const configuration = { name: 'Reviewer', instructions: 'Check the patch', permissions: ['read_goal'] };
+  const selection = { templateId: 'reviewer', version: 3 };
+  const add = { ...selection, expectedRevision: 7, commandId: 'copy-once' };
+  const path = '/api/v1/kernel/projects/' + projectId;
+  await client.listAgentTemplates();
+  await client.createAgentTemplate(configuration);
+  await client.editAgentTemplate('reviewer', { expectedVersion: 3, configuration });
+  await client.previewAgentTemplate(projectId, selection);
+  await client.addAgentTemplate(projectId, add);
+  assert.throws(() => client.addAgentTemplate('../../foreign', add), /ID проекта/);
+  assert.deepEqual(calls, [
+    ['GET', '/api/v1/kernel/agent-templates', undefined],
+    ['POST', '/api/v1/kernel/agent-templates', configuration],
+    ['PUT', '/api/v1/kernel/agent-templates/reviewer', { expectedVersion: 3, configuration }],
+    ['POST', path + '/agent-template-preview', selection],
+    ['POST', path + '/agent-template', add],
+  ]);
+});
