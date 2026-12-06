@@ -101,8 +101,13 @@ public final class AcceptanceStore {
     }
 
     public Patch publishPatch(String projectId, String runId, PublishPatch input) {
+        return publishPatch(projectId, runId, input, null);
+    }
+
+    Patch publishPatch(String projectId, String runId, PublishPatch input, KernelDatabase.Operation<Void> authorize) {
         return update(projectId, runId, input.commandId(), "acceptance.patch_published", input, Patch.class,
             (connection, run, state) -> {
+                if (authorize != null) authorize.run(connection);
                 checkRevision(input.expectedVersion(), state.pair().patchVersion());
                 if (run.gitBase() == null || !run.gitBase().equals(input.base())) {
                     throw KernelProblem.conflict("patch_base_mismatch", "Patch base does not match the run");

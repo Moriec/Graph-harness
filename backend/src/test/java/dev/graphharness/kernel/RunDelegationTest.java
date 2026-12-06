@@ -370,6 +370,163 @@ class RunDelegationTest {
         assertEquals("pending\n", Files.readString(repo.resolve("answer")));
     }
 
+    private void saveFeedbackGraph(boolean reverseHandoff, boolean restrictedDeveloper) {
+        var graph = store.snapshot(project).graph();
+        var links = new ArrayList<>(graph.links());
+        links.removeIf(link -> link.path("fromAgentId").asString().equals("tester"));
+        if (reverseHandoff) {
+            var reverse = json.createObjectNode().put("fromAgentId", "tester").put("toAgentId", "developer");
+            reverse.putArray("permissions").add("handoff");
+            links.add(reverse);
+        }
+        var agents = graph.agents().stream().map(agent -> {
+            if (!agent.path("id").asString().equals("developer") || !restrictedDeveloper) return agent;
+            var restricted = (tools.jackson.databind.node.ObjectNode) agent.deepCopy();
+            restricted.putArray("fileRoots").add("answer");
+            return (tools.jackson.databind.JsonNode) restricted;
+        }).toList();
+        store.saveGraph(project, new KernelModels.SaveGraph("feedback-" + graph.revision(), graph.revision(),
+            "dispatcher", agents, links));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"accepted", "revise_twice", "edge_revoked", "restricted", "dirty", "repair_used",
+        "unchanged", "superseded_during_fix", "dirty_during_fix", "dirty_after_edit", "superseded_after_turn", "revoked_after_turn", "dirty_in_edit", "replaced_target"})
+    void sendsOnlyAuthorizedFeedbackAndReviewsTheNewCheckedPatch(String scenario) throws Exception {
+        saveTeamGraph(true, false);
+        saveFeedbackGraph(true, scenario.equals("restricted"));
+        newTeamRun();
+        var copy = workspaces.prepare(store.snapshot(project).project(), store.getRun(project, run)).copy();
+        var feedback = "Handle a negative operand.\nСохрани знак.";
+        var developerSessions = new ArrayList<String>();
+        var reviewerSessions = new ArrayList<String>();
+        var scripts = new ArrayList<String>();
+        var edits = new AtomicInteger();
+        var edit = new AgentCapability() {
+            public List<Tool> tools(Context context) {
+                return List.of(new Tool("file_edit", "Edit answer", Map.of("type", "object")));
+            }
+            public String execute(Context context, Call call) {
+                int version = edits.incrementAndGet();
+                try {
+                    Files.writeString(copy.resolve("answer"), (String)call.arguments().get("after"));
+                    if (version == 2 && scenario.equals("dirty_in_edit")) writeForeignEdit(copy);
+                    if (version == 2 && scenario.equals("replaced_target")) Files.writeString(copy.resolve("answer"), "foreign contents");
+                } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                return "edited";
+            }
+            public void afterTurn(String projectId, String sessionId) {
+                if (edits.get() != 2 || developerSessions.isEmpty() || !developerSessions.getFirst().equals(sessionId)) return;
+                if (scenario.equals("superseded_after_turn")) {
+                    acceptance.recordReport(project, run, new AcceptanceModels.RecordReport("later", new AcceptanceModels.Pair(1, 1),
+                        "owner-check", "later-check", "failed", "new result", "owner"));
+                }
+                if (scenario.equals("revoked_after_turn")) saveFeedbackGraph(false, false);
+            }
+        };
+        Gateway gateway = req -> {
+            var prompt = req.messages().getLast();
+            Message reply = switch (req.scope().agentId()) {
+                case "dispatcher" -> Message.assistant("Fix the answer", List.of(), null);
+                case "developer" -> {
+                    if ("tool".equals(prompt.role())) {
+                        if (developerSessions.size() == 2 && scenario.equals("dirty_after_edit")) writeForeignEdit(copy);
+                        yield Message.assistant("Saved", List.of(), null);
+                    }
+                    developerSessions.add(req.scope().sessionId());
+                    if (developerSessions.size() == 2 && !scenario.equals("repair_used")) {
+                        assertTrue(prompt.text().contains(feedback), prompt.text());
+                        if (scenario.equals("dirty_during_fix")) writeForeignEdit(copy);
+                        if (scenario.equals("superseded_during_fix")) {
+                            acceptance.recordReport(project, run, new AcceptanceModels.RecordReport("later", new AcceptanceModels.Pair(1, 1),
+                                "owner-check", "later-check", "failed", "new result", "owner"));
+                        }
+                    }
+                    yield Message.assistant("", List.of(new Call("edit-" + edits.get(), "file_edit", Map.of(
+                        "path", "answer", "before", edits.get() == 0 ? "pending\n" : "fixed1\n",
+                        "after", edits.get() == 0 || scenario.equals("unchanged") ? "fixed1\n" : "fixed2\n"))), null);
+                }
+                case "tester" -> {
+                    reviewerSessions.add(req.scope().sessionId());
+                    int patch = scripts.size();
+                    assertTrue(prompt.text().contains("Patch version " + patch));
+                    assertTrue(prompt.text().contains("+fixed" + patch));
+                    assertTrue(prompt.text().contains("checked fixed" + patch));
+                    if (scenario.equals("edge_revoked")) saveFeedbackGraph(false, false);
+                    if (scenario.equals("dirty")) writeForeignEdit(copy);
+                    String vote = reviewerSessions.size() == 2 && !scenario.equals("revise_twice") ? "PASS" : "REVISE";
+                    yield Message.assistant(json.writeValueAsString(Map.of("verdict", vote, "review",
+                        reviewerSessions.size() == 1 ? feedback : "Second evaluation")), List.of(), null);
+                }
+                default -> throw new AssertionError(req.scope());
+            };
+            return new Reply(req.requestId(), reply, Telemetry.unknown());
+        };
+        var service = new RunDelegation(store, board, acceptance, new SessionTurns(store, gateway, List.of(edit)), workspaces,
+            (checkout, script) -> {
+                scripts.add(script);
+                return new ContainerRunner.Result(scenario.equals("repair_used") && scripts.size() == 1 ? 7 : 0, false,
+                    "checked " + Files.readString(checkout.copy().resolve("answer")), false);
+            }, Runnable::run);
+        var job = service.start(project, run, teamStart());
+        var result = service.status(project, run);
+        var reviews = json.valueToTree(result.team()).path("reviews");
+        boolean reviewedTwice = List.of("accepted", "revise_twice").contains(scenario);
+        boolean twoChecks = reviewedTwice || scenario.equals("repair_used");
+        assertEquals(reviewedTwice ? 2 : 1, reviews.size(), result.toString());
+        assertEquals(scenario.equals("repair_used") ? 2 : 1, reviews.get(0).path("patchVersion").asInt());
+        assertEquals(1, reviews.get(0).path("criteriaVersion").asInt());
+        assertEquals("REVISE", reviews.get(0).path("verdict").asString());
+        assertEquals(feedback, reviews.get(0).path("review").asString());
+        boolean delivered = reviewedTwice || List.of("unchanged", "superseded_during_fix", "dirty_during_fix", "dirty_after_edit",
+            "superseded_after_turn", "revoked_after_turn", "dirty_in_edit", "replaced_target").contains(scenario);
+        assertEquals(delivered, reviews.get(0).path("feedbackDelivered").asBoolean());
+        var messages = new SessionTurns(store, gateway, List.of(edit)).history(project, job.sessionId());
+        assertEquals(delivered, messages.stream().anyMatch(m -> m.text() != null && m.text().contains(feedback)));
+        assertEquals(delivered || scenario.equals("repair_used") ? 2 : 1, developerSessions.size());
+        assertTrue(developerSessions.stream().allMatch(job.sessionId()::equals));
+        assertEquals(reviewedTwice ? 2 : 1, reviewerSessions.size());
+        assertTrue(reviewerSessions.stream().allMatch(job.team().testerSessionId()::equals));
+        assertEquals(twoChecks ? List.of("true", "true") : List.of("true"), scripts);
+        var evidence = acceptance.snapshot(project, run);
+        assertEquals(scripts.size(), evidence.patches().size());
+        assertNull(evidence.application());
+        assertEquals("pending\n", Files.readString(repo.resolve("answer")));
+        for (var review : reviews) {
+            assertTrue(evidence.reports().stream().anyMatch(report ->
+                report.pair().patchVersion() == review.path("patchVersion").asLong()
+                    && report.checkId().equals(review.path("checkId").asString())));
+        }
+        var events = store.events(project, null).events();
+        assertEquals(reviewerSessions.size(), events.stream().filter(e -> e.type().equals("delegation.reviewing")).count());
+        assertEquals(reviews.size(), events.stream().filter(e -> e.type().equals("delegation.review_recorded")).count());
+        assertEquals(delivered ? 1 : 0, events.stream().filter(e -> e.type().equals("delegation.developing")
+            && e.data().path("fromAgentId").asString("").equals("tester")
+            && e.data().path("toAgentId").asString("").equals("developer")).count());
+        if (reviewedTwice) {
+            assertEquals(2, reviews.get(1).path("patchVersion").asInt());
+            assertEquals(1, reviews.get(1).path("criteriaVersion").asInt());
+            assertEquals(scenario.equals("accepted") ? "PASS" : "REVISE", reviews.get(1).path("verdict").asString());
+            assertEquals("Second evaluation", result.team().review());
+            assertFalse(reviews.get(1).path("feedbackDelivered").asBoolean());
+        }
+        assertEquals(scenario.equals("accepted") ? "passed" : "failed", result.state());
+        assertEquals(switch (scenario) {
+            case "edge_revoked", "revoked_after_turn" -> "feedback_link_denied";
+            case "restricted" -> "feedback_scope_denied";
+            case "dirty", "dirty_during_fix", "dirty_after_edit", "dirty_in_edit", "replaced_target" -> "workspace_changed";
+            case "superseded_during_fix", "superseded_after_turn" -> "check_superseded";
+            case "unchanged" -> "unchanged_diff";
+            case "accepted" -> null;
+            default -> "tester_revise";
+        }, result.reason());
+    }
+
+    private static void writeForeignEdit(Path copy) {
+        try { Files.writeString(copy.resolve("unrelated"), "foreign edit"); }
+        catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+    }
+
     private String git(String... args) throws Exception {
         var command = new ArrayList<>(List.of("git", "-C", repo.toString()));
         command.addAll(List.of(args));

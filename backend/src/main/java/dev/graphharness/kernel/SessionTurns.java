@@ -79,12 +79,19 @@ final class SessionTurns {
 
     record DelegatedOutcome(Outcome outcome, boolean edited) {}
 
-    DelegatedOutcome executeDelegated(String project, String sessionId, Input input) {
-        var edited = new AtomicBoolean();
-        return new DelegatedOutcome(execute(project, sessionId, input, TurnMode.FILE_EDITING, edited, null), edited.get());
+    DelegatedOutcome executeDelegated(String project, String sessionId, Input input,
+                                      KernelDatabase.Operation<String> authorizeHandoff, RunWorkspace.RevisionEdits revision) {
+        var edited = new FileEdits(revision);
+        return new DelegatedOutcome(execute(project, sessionId, input, TurnMode.FILE_EDITING, edited, authorizeHandoff), edited.completed);
     }
 
-    private Outcome execute(String project, String sessionId, Input input, TurnMode mode, AtomicBoolean edited,
+    private static final class FileEdits {
+        final RunWorkspace.RevisionEdits revision;
+        boolean completed;
+        FileEdits(RunWorkspace.RevisionEdits revision) { this.revision = revision; }
+    }
+
+    private Outcome execute(String project, String sessionId, Input input, TurnMode mode, FileEdits edited,
                             KernelDatabase.Operation<String> resolveSession) {
         if (input == null || input.commandId() == null || input.commandId().isBlank()
                 || input.commandId().length() > 200 || input.text() == null || input.text().isBlank()
@@ -160,13 +167,13 @@ final class SessionTurns {
                     }
                     return reply;
                 });
-                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation, mode),
+                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation, mode, edited),
                         entry -> {
                             observations.gateway(correlation, entry);
                             trace.add(entry);
                         }, entry -> {
                             observations.tool(correlation, entry);
-                            if (edited != null && "file_edit".equals(entry.name()) && "ok".equals(entry.state())) edited.set(true);
+                            if (edited != null && "file_edit".equals(entry.name()) && "ok".equals(entry.state())) edited.completed = true;
                         }, cancelled::get,
                         Instant.now().plusSeconds(90), 8, mode == TurnMode.REVIEW ? 4096 : 1024);
                 delta = result.messages().subList(history.size(),result.messages().size());
@@ -280,8 +287,10 @@ final class SessionTurns {
         private final String lease;
         private final String userMessageId;
         private final TurnMode mode;
+        private final FileEdits edits;
 
-        GraphTools(String goal, Route route, Key key, TurnJournal.Reservation reservation, TurnMode mode) {
+        GraphTools(String goal, Route route, Key key, TurnJournal.Reservation reservation, TurnMode mode, FileEdits edits) {
+            this.edits = edits;
             this.mode = mode;
             this.goal = goal;
             this.route = route;
@@ -318,6 +327,9 @@ final class SessionTurns {
             if (context != null) {
                 for (var capability : capabilities) {
                     if (capability.tools(context).stream().anyMatch(tool -> tool.name().equals(call.name()))) {
+                        if (edits != null && edits.revision != null && "file_edit".equals(call.name())) {
+                            return edits.revision.edit(call, () -> capability.execute(context, call));
+                        }
                         return capability.execute(context,call);
                     }
                 }

@@ -1,14 +1,20 @@
 package dev.graphharness.kernel;
 
+import dev.graphharness.sandbox.WorkspaceTools;
+import dev.graphharness.turn.TurnLoop.Call;
+import dev.graphharness.turn.TurnLoop.ToolFailure;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 import tools.jackson.databind.json.JsonMapper;
 
 /** A run's writable files and trusted Git metadata are sibling directories. */
@@ -113,9 +119,7 @@ public final class RunWorkspace {
                 invoke(index,List.of("read-tree",base),4096);
                 String indexEntries = new String(invoke(index,List.of("ls-files","--stage"),PATCH_LIMIT),StandardCharsets.UTF_8);
                 if (indexEntries.lines().anyMatch(line -> line.startsWith("160000 "))) throw new IOException("Submodule patch capture is unsupported");
-                invoke(index,List.of("add","-A","--","."),4096);
-                return invoke(index,List.of("diff","--cached","--binary","--full-index","--no-ext-diff",
-                        "--no-textconv",base,"--","."),PATCH_LIMIT);
+                return stageAndDiff(copy(), index);
             } finally {
                 Files.deleteIfExists(temp.resolve("index.lock"));
                 Files.deleteIfExists(index);
@@ -124,9 +128,91 @@ public final class RunWorkspace {
         }
 
         private byte[] invoke(Path index,List<String> args,int limit) throws IOException,InterruptedException {
-            var argv = new ArrayList<>(List.of("--git-dir=" + directory.resolve("git"),"--work-tree=" + copy()));
+            return invoke(copy(), index, args, limit);
+        }
+
+        private byte[] stageAndDiff(Path work, Path index) throws IOException, InterruptedException {
+            invoke(work, index, List.of("add", "-A", "--", "."), 4096);
+            return invoke(work, index, List.of("diff", "--cached", "--binary", "--full-index", "--no-ext-diff",
+                "--no-textconv", base, "--", "."), PATCH_LIMIT);
+        }
+
+        private byte[] invoke(Path work, Path index, List<String> args, int limit) throws IOException, InterruptedException {
+            var argv = new ArrayList<>(List.of("--git-dir=" + directory.resolve("git"), "--work-tree=" + work));
             argv.addAll(args);
-            return RepositoryGit.run(copy(),index,argv,limit);
+            return RepositoryGit.run(work, index, argv, limit);
+        }
+    }
+
+    /** Observe the exact revision between developer edits so a changed workspace cannot become the next patch. */
+    static final class RevisionEdits implements AutoCloseable {
+        private final Checkout checkout;
+        private VerificationCopy reference;
+        private byte[] expected;
+
+        RevisionEdits(Checkout checkout, byte[] reviewed) {
+            this.checkout = checkout;
+            this.expected = reviewed;
+        }
+
+        void requireCurrent(byte[] captured) {
+            if (!Arrays.equals(expected, captured)) {
+                throw KernelProblem.conflict("workspace_changed", "Workspace changed outside the revision turn");
+            }
+        }
+
+        String edit(Call call, Supplier<String> operation) {
+            synchronized (checkout.lock()) {
+                try {
+                    requireCurrent(checkout.capturePatch());
+                    var result = operation.get();
+                    // Replay just the accepted replacement on a private copy of the previous artifact.
+                    // Even an unrelated write made while file_edit was executing must not enter the next patch.
+                    if (reference == null) reference = checkout.verificationCopy(expected);
+                    replayReplacement(reference.copy(), call);
+                    expected = checkout.stageAndDiff(reference.copy(), reference.directory().resolve("index"));
+                    requireCurrent(checkout.capturePatch());
+                    return result;
+                } catch (KernelProblem problem) {
+                    throw new ToolFailure(problem.code);
+                } catch (IOException unavailable) {
+                    throw new ToolFailure("workspace_unavailable");
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    throw new ToolFailure("worker_interrupted");
+                }
+            }
+        }
+
+        private static void replayReplacement(Path work, Call call) throws IOException {
+            if (!(call.arguments().get("path") instanceof String path)
+                    || !(call.arguments().get("before") instanceof String before)
+                    || !(call.arguments().get("after") instanceof String after)) throw changed();
+            Path root = work.toRealPath();
+            Path target = root.resolve(path).normalize();
+            if (!target.startsWith(root) || target.equals(root) || !target.getParent().toRealPath().equals(target.getParent())
+                    || Files.isSymbolicLink(target)) throw changed();
+            String prior = "";
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+                        || Files.size(target) > WorkspaceTools.MAX_DOCUMENT_BYTES) throw changed();
+                prior = Files.readString(target);
+            }
+            String replacement = after;
+            if (!prior.equals(before)) {
+                int at = prior.indexOf(before);
+                if (before.isEmpty() || at < 0 || prior.indexOf(before, at + 1) >= 0) throw changed();
+                replacement = prior.substring(0, at) + after + prior.substring(at + before.length());
+            }
+            Files.writeString(target, replacement);
+        }
+
+        @Override public void close() throws IOException {
+            if (reference != null) reference.close();
+        }
+
+        private static KernelProblem changed() {
+            return KernelProblem.conflict("workspace_changed", "Edit does not match the reviewed workspace");
         }
     }
 
