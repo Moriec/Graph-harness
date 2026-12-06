@@ -44,6 +44,22 @@ class LocalApiTokenFilter extends OncePerRequestFilter {
             respondToChallenge(request, response);
             return;
         }
+        var path = request.getRequestURI();
+        boolean miniAsset = "GET".equals(request.getMethod())
+            && ("/miniapp/".equals(path) || "/miniapp/app.js".equals(path) || "/miniapp/style.css".equals(path));
+        boolean miniRead = "POST".equals(request.getMethod())
+            && ("/miniapp/overview".equals(path) || "/miniapp/conversation".equals(path));
+        if (miniAsset || miniRead) {
+            // These two reads authenticate signed Telegram launch data in the controller.
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+            response.setHeader("Referrer-Policy", "no-referrer");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self' https://telegram.org; "
+                + "style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+                + "frame-ancestors https://web.telegram.org https://*.web.telegram.org https://webk.telegram.org https://webz.telegram.org");
+            chain.doFilter(request, response);
+            return;
+        }
         var authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
         byte[] required = TURN_PATH.equals(request.getRequestURI()) && "POST".equals(request.getMethod())
                 ? inferenceCredential : expected;

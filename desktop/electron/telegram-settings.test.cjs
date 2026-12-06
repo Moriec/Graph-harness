@@ -49,6 +49,7 @@ test('selected token file and masked entry reach only the authenticated service,
     assert.equal(init.headers.Authorization, 'Bearer ' + serviceToken);
     calls.push([path, init.method, init.body ? JSON.parse(init.body) : null]);
     if (errorCode) return Response.json({ code: errorCode, message: botToken }, { status: 409 });
+    if (path.endsWith('/replacement')) return Response.json({ confirmationId: 'temporary-confirmation', botUsername: 'next_bot', token: botToken });
     return Response.json(path.endsWith('/bind') ? binding : { ...status, token: botToken });
   });
   const router = createServiceRouter({ local: async () => { throw Error('unexpected local service'); } });
@@ -61,6 +62,11 @@ test('selected token file and masked entry reach only the authenticated service,
   assert.deepEqual(await api.createTelegramBinding(target.id), binding);
   assert.deepEqual(calls, [
     [path, 'GET', null], [path, 'PUT', { token: botToken }], [path, 'PUT', { token: botToken }], [path + '/bind', 'POST', null],
+  ]);
+  assert.deepEqual(await api.previewTelegramReplacementFile(target.id), { confirmationId: 'temporary-confirmation', botUsername: 'next_bot' });
+  assert.deepEqual(await api.confirmTelegramReplacement(target.id, 'temporary-confirmation'), status);
+  assert.deepEqual(calls.slice(-2), [
+    [path + '/replacement', 'POST', { token: botToken }], [path + '/replacement/confirm', 'POST', { confirmationId: 'temporary-confirmation' }],
   ]);
   for (const [code, detail] of [
     ['telegram_bot_mismatch', /другой бот/],

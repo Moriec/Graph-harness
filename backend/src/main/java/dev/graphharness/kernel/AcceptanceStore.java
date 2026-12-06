@@ -61,15 +61,17 @@ public final class AcceptanceStore {
         AND json_extract(content,'$.rounds[#-1].pair.criteriaVersion')=json_extract(content,'$.criteria[#-1].version')
         """;
 
+    static final String UNAPPLIED_ACCEPTED_PAIR = PENDING_PAIR + """
+        AND NOT EXISTS (SELECT 1 FROM acceptance_applies a WHERE a.project_id=r.project_id AND a.run_id=r.run_id
+          AND json_extract(a.content,'$.roundId')=json_extract(r.content,'$.rounds[#-1].id'))
+        """;
+
     List<PendingPatch> pendingOwnerPatches(String projectId) {
         ensureInstalled();
         return kernel.database().read(connection -> {
             KernelStore.project(connection, projectId);
-            var sql = "SELECT run_id, " + PENDING_COLUMNS + " FROM acceptance_runs AS r WHERE project_id=? AND " + PENDING_PAIR + """
-                AND NOT EXISTS (SELECT 1 FROM acceptance_applies a WHERE a.project_id=r.project_id AND a.run_id=r.run_id
-                  AND json_extract(a.content,'$.roundId')=json_extract(r.content,'$.rounds[#-1].id'))
-                ORDER BY run_id
-                """;
+            var sql = "SELECT run_id, " + PENDING_COLUMNS + " FROM acceptance_runs AS r WHERE project_id=? AND "
+                + UNAPPLIED_ACCEPTED_PAIR + " ORDER BY run_id";
             return list(connection, sql, row -> new PendingPatch(row.getString(1), row.getString(2),
                 row.getLong(3), row.getLong(4)), projectId);
         });

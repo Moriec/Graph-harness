@@ -26,6 +26,11 @@
         check(token === '123:fixture', 'typed token missing');
         return state = { ...state, configured: true, botUsername: 'fixture_bot', modelReplies: true };
       },
+      async previewTelegramReplacementFile(id) { ids.push(id); return { confirmationId: 'replacement-1', botUsername: 'new_bot' }; },
+      async confirmTelegramReplacement(id, handle) {
+        ids.push(id); check(handle === 'replacement-1', 'incorrect confirmation');
+        return state = { ...state, configured: true, bound: false, botUsername: 'new_bot' };
+      },
       async createTelegramBinding(id) {
         ids.push(id);
         return { code: 'fixture-' + ++generation, expiresAt: new Date(Date.now() + (generation === 1 ? 500 : 60000)).toISOString() };
@@ -58,6 +63,15 @@
     await act(async () => wait(2500));
     check(text().includes('Чат привязан') && text().includes('Нет подключения к боту'), 'lost binding status during bot outage');
     check(field.labels[0].textContent.includes('Новый токен того же бота'), 'lost credential rotation constraint during outage');
+    await act(async () => button('Сменить бота').click());
+    await act(async () => button('Выбрать файл с токеном').click());
+    check(text().includes('@new_bot') && state.bound, 'preview changed the existing binding');
+    await act(async () => button('Отмена').click());
+    check(state.bound && !button('Подтвердить смену'), 'cancel failed');
+    await act(async () => button('Сменить бота').click());
+    await act(async () => button('Выбрать файл с токеном').click());
+    await act(async () => button('Подтвердить смену').click());
+    check(text().includes('@new_bot') && text().includes('/bind fixture-3') && !state.bound, 'replacement lost fresh bind');
     state = { ...state, managedExternally: true };
     await act(async () => root.render(createElement(TelegramSettings, { key: 18, api, target: { ...target, id: 18 } })));
     check(!query('input[type=password]') && !button('Выбрать файл с токеном'), 'external credentials were editable');

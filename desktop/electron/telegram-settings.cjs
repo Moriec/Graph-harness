@@ -22,15 +22,20 @@ function registerTelegramHandlers(handle, router, chooseFile) {
   handle('telegram:status', id => router.invokeKernel(id, 'telegramStatus'));
   handle('telegram:bind', id => router.invokeKernel(id, 'createTelegramBinding'));
   handle('telegram:configure', (id, token) => router.invokeKernel(id, 'configureTelegram', token));
-  handle('telegram:configure-file', async id => {
+  handle('telegram:preview-replacement', (id, token) => router.invokeKernel(id, 'previewTelegramReplacement', token));
+  handle('telegram:confirm-replacement', (id, handle) => router.invokeKernel(id, 'confirmTelegramReplacement', handle));
+  handle('telegram:configure-file', id => fromFile(id, 'configureTelegram'));
+  handle('telegram:preview-replacement-file', id => fromFile(id, 'previewTelegramReplacement'));
+
+  async function fromFile(id, method) {
     const target = router.target();
     if (target.id !== id || target.needsToken) throw Error('Сначала подключитесь к выбранной службе.');
     const path = await chooseFile(target);
     if (!path) return null;
     if (router.target().id !== id) throw Error('Выбранная служба изменилась.');
     const token = await tokenFromFile(path);
-    return router.invokeKernel(id, 'configureTelegram', token);
-  });
+    return router.invokeKernel(id, method, token);
+  }
 }
 
 module.exports = { registerTelegramHandlers };

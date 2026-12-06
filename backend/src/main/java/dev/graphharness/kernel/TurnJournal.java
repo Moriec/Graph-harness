@@ -69,6 +69,12 @@ final class TurnJournal {
         initialized = true;
     }
 
+    static boolean hasActiveTelegramTurn(Connection c) throws SQLException {
+        return KernelRouting.hasTable(c, "session_turns") && KernelDatabase.one(c,
+            "SELECT 1 FROM session_turns WHERE state='running' AND worker=? AND command_id LIKE 'telegram:%' LIMIT 1",
+            row -> true, WORKER) != null;
+    }
+
     private static void recover(Connection connection, boolean legacy) throws SQLException {
         var stranded = list(connection, """
             SELECT project_id, session_id, command_id, board_lease FROM session_turns

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Обзор поручений · Graph Harness</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <button id="back" type="button" hidden>← Назад</button>
+      <div class="heading">
+        <h1 id="title" tabindex="-1">Обзор поручений</h1>
+        <button id="refresh" type="button" hidden>Обновить</button>
+      </div>
+      <p class="project" id="project" hidden></p>
+    </header>
+    <div id="body" aria-busy="true"><p role="status">Загружаем обзор…</p></div>
+    <noscript>Включите JavaScript, чтобы открыть поручения.</noscript>
+  </main>
+</body>
+</html>
