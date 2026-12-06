@@ -1,3 +1,4 @@
+import { presetDisplayName } from './preset-name';
 import { PresetGraphPreview } from './preset-graph-preview';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -122,7 +123,7 @@ export function ProjectPresetSelector({ loadPresets, createPreset, project, read
       setError('');
     }}>
       <option value="">Выберите пресет</option>
-      {list.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · версия {entry.version}</option>)}
+      {list.map((entry) => <option key={entry.id} value={entry.id}>{presetDisplayName(entry.name, entry.id, list)} · версия {entry.version}</option>)}
     </select></label>
     {preset && <PresetGraphPreview graph={preview?.after ?? preset.configuration} />}
     <div className="project-toolbar">

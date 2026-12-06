@@ -70,6 +70,100 @@ class OwnerChannelTest {
     }
 
     @Test
+    void deletionCancelsPendingTelegramRepliesRemovesSentTextAndKeepsReceipts() {
+        bind();
+        var personal = store.openPersonal();
+        String id = personal.id(), session = personal.personalSessionId();
+        var other = store.openPersonalSession(id, new KernelModels.OpenPersonalSession("sibling"));
+        var sent = message(11,100,101,"private question");
+        channel.receive(sent, (project, command, input) -> "private answer");
+        var reserved = channel.reserveDelivery();
+        var deletion = new PersonalConversations.Delete("del", List.of());
+        assertThatThrownBy(() -> memory.deleteConversation(id, session, deletion)).hasMessageContaining("Telegram");
+        channel.sent(reserved.id(), 99);
+        var pending = message(12,100,101,"pending question");
+        channel.receive(pending, (project, command, input) -> "pending answer");
+        channel.receive(message(13,100,101,"/help"));
+        // Test a concurrent deletion after computation started, before the final queue write.
+        channel.receive(message(14,100,101,"racing question"), (project, command, input) -> {
+            memory.deleteConversation(id, session, deletion);
+            return "late private answer";
+        });
+        var remaining = channel.reserveDelivery();
+        assertThat(remaining.text()).contains("/projects");
+        channel.sent(remaining.id(), 100);
+        assertThat(channel.reserveDelivery()).isNull();
+        assertThat(outboxText()).noneMatch(text -> text.contains("answer"));
+        assertThat(channel.offset()).isEqualTo(15);
+        channel.receive(sent);
+        channel.receive(pending);
+        channel.receive(message(14,100,101,"racing question"));
+        assertThat(store.messages(id, other.id())).isEmpty();
+        assertThat(channel.reserveDelivery()).isNull();
+    }
+
+    @Test
+    void migratesLegacyTelegramRowsBySourceAndErasesOnlyTheDeletedChatScheduleCache() {
+        bind();
+        var personal = store.openPersonal();
+        String id = personal.id(), session = personal.personalSessionId();
+        var other = store.openPersonalSession(id, new KernelModels.OpenPersonalSession("other")).id();
+        var commands = new java.util.HashMap<String,String>();
+        store.database().write(c -> {
+            KernelDatabase.execute(c, "DROP INDEX telegram_conversation_outbox");
+            for (var column : List.of("source_project_id", "source_session_id", "delivery_worker")) {
+                KernelDatabase.execute(c, "ALTER TABLE telegram_outbox DROP COLUMN " + column);
+            }
+            return null;
+        });
+        for (String chat : List.of(session, other)) {
+            int update = chat.equals(session) ? 11 : 12;
+            String key = "telegram:" + update;
+            String question = "schedule query " + update;
+            commands.put(chat, key);
+            store.command(id, key, "schedule_reply", question, String.class, (c, project) -> {
+                KernelStore.insertMessage(c, id, chat, "user", question);
+                KernelStore.insertMessage(c, id, chat, "assistant", "same answer");
+                return "same answer";
+            });
+        }
+        store.appendMessage(id, session, new KernelModels.AppendMessage("telegram:13", "user", "old fallback"));
+        store.appendMessage(id, other, new KernelModels.AppendMessage("telegram:14", "user", "old sibling"));
+        var journal = new TurnJournal(store);
+        var turn = journal.begin(id, session, new SessionTurns.Input("telegram:15","model question"));
+        journal.finish(id, session, "telegram:15", turn.leaseId(), new SessionTurns.Outcome("completed","model answer",List.of()),
+            List.of(), false,null,1);
+        store.database().write(c -> {
+            for (int update = 11; update <= 15; update++) {
+                KernelDatabase.execute(c, """
+                    INSERT INTO telegram_outbox(source_key,chat_id,text,state) VALUES(?,100,?,?)
+                    """, "tg:" + update, "reply-" + update, update == 11 ? "sent" : "pending");
+                KernelDatabase.execute(c, "INSERT INTO telegram_receipts(update_id,received_at) VALUES(?,?)", update,NOW.toEpochMilli());
+            }
+            KernelDatabase.execute(c, """
+                INSERT INTO telegram_outbox(source_key,chat_id,text,reminder_id,state)
+                VALUES('reminder:open',100,'reminder','open','pending')
+                """);
+            KernelDatabase.execute(c, """
+                INSERT INTO telegram_outbox(source_key,chat_id,text,task_id,state)
+                VALUES('task:open',100,'task','open','sent')
+                """);
+            return null;
+        });
+        memory.deleteConversation(id, session, new PersonalConversations.Delete("delete",List.of()));
+        assertThat(outboxText()).contains("reply-12","reply-14","reminder","task").doesNotContain("reply-11","reply-13","reply-15");
+        assertThatThrownBy(() -> store.command(id, commands.get(session),"schedule_reply","schedule query 11",String.class,
+            (c,p) -> "recreated")).isInstanceOf(KernelProblem.class);
+        assertThat(store.command(id, commands.get(other),"schedule_reply","schedule query 12",String.class,
+            (c,p) -> "recreated")).isEqualTo("same answer");
+        assertThat(channel.offset()).isEqualTo(16);
+    }
+
+    private List<String> outboxText() {
+        return store.database().read(c -> KernelDatabase.list(c, "SELECT text FROM telegram_outbox", r -> r.getString(1)));
+    }
+
+    @Test
     void knownReplyIsRoutedByTelegramMessageIdAndTransferDeliversSameTaskResult() throws Exception {
         String first = repository("first");
         String second = repository("second");

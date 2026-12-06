@@ -21,6 +21,7 @@
       { id: 'owner', name: name + ' · автор' }, { id: 'review', name: 'Рецензент' },
     ], links: [{ fromAgentId: 'owner', toAgentId: 'review', permissions: ['question'] }] },
   }));
+  presets.push({ ...presets[0], id: 'alternate-team', builtIn: false });
   const base = '1'.repeat(40);
   const graph = { revision: 3, entryAgentId: null, agents: [], links: [] };
   const lookup = id => presets.find(preset => preset.id === id);
@@ -109,7 +110,10 @@
     await render(ProjectComparison, { suggestedBase: base, onOpenRun() {} });
     const settings = disclosure('Настройки сравнения');
     check(!settings.open, 'Advanced comparison settings should start collapsed');
-    await select(query('[aria-label="Первый пресет"]'), presets[0].id);
+    const first = query('[aria-label="Первый пресет"]');
+    const sameName = [...first.options].filter(option => option.textContent.includes(presets[0].name));
+    check(sameName.length === 2 && sameName[0].label !== sameName[1].label, 'Duplicate names must be distinct');
+    await select(first, presets[0].id);
     await select(query('[aria-label="Второй пресет"]'), presets[1].id);
     await click('Предпросмотр сравнения');
     const preview = query('[aria-label="План сравнения"]');

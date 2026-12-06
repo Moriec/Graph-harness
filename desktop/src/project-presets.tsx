@@ -1,3 +1,4 @@
+import { presetDisplayName } from './preset-name';
 import { PresetGraphPreview } from './preset-graph-preview';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -185,7 +186,7 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied }
     }}>
       <option value="">Выберите пресет</option>
       {presets.map((preset) => <option key={preset.id} value={preset.id}>
-        {preset.name} · версия {preset.version}
+        {presetDisplayName(preset.name, preset.id, presets)} · версия {preset.version}
       </option>)}
     </select></label>
     {selected && <>
