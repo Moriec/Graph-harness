@@ -103,7 +103,7 @@ final class TurnJournal {
     }
 
     record History(List<TurnLoop.Message> all, List<TurnLoop.Message> withoutCalendar, boolean hasPrivateCalendar) {}
-    record Reservation(SessionTurns.Outcome prior, History history, String leaseId, String taskId) {}
+    record Reservation(SessionTurns.Outcome prior, History history, String leaseId, String taskId, String userMessageId) {}
 
     Reservation begin(String project, String sessionId, SessionTurns.Input input) {
         initialize();
@@ -120,7 +120,7 @@ final class TurnJournal {
                         : JSON.readValue(response, SessionTurns.Outcome.class);
                 }, project, input.commandId());
             if (prior != null) {
-                return new Reservation(prior, null, null, null);
+                return new Reservation(prior, null, null, null, null);
             }
 
             String lease = BoardSessions.attachTurn(connection, project, sessionId, input.leaseId(), input.commandId());
@@ -128,13 +128,13 @@ final class TurnJournal {
                 INSERT INTO session_turns (project_id, session_id, agent_id, command_id, prompt, worker, state, board_lease)
                 VALUES (?, ?, ?, ?, ?, ?, 'running', ?)
                 """, project, sessionId, session.agentId(), input.commandId(), input.text(), WORKER, lease);
-            insertMessage(connection, project, sessionId, "user", input.text());
+            var userMessage = insertMessage(connection, project, sessionId, "user", input.text());
             String task = KernelRouting.hasTable(connection, "board_tasks")
                 ? one(connection, """
                     SELECT id FROM board_tasks WHERE project_id = ? AND session_id = ? AND status = 'accepted'
                     LIMIT 1
                     """, row -> row.getString(1), project, sessionId) : null;
-            return new Reservation(null, history(connection, project, sessionId), lease, task);
+            return new Reservation(null, history(connection, project, sessionId), lease, task, userMessage.id());
         });
     }
 

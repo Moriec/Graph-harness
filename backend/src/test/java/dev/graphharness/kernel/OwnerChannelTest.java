@@ -187,7 +187,7 @@ class OwnerChannelTest {
         channel.sent(channel.reserveDelivery().id(), 51);
         var run = store.getRun(project, task.runId());
         var scope = new dev.graphharness.turn.TurnLoop.Scope(project, run.id(), "entry", run.entrySessionId(), task.id());
-        var context = new AgentCapability.Context(scope, store.snapshot(project).project(), run, agent);
+        var context = new AgentCapability.Context(scope, store.snapshot(project).project(), run, agent, null);
         var ticket = commands.submit(context, "call", new CommandGate.Operation("BASH", ".", "pwd"));
         String args = " " + task.id() + " " + ticket.id();
         channel.receive(message(12, 100, 101, "/command " + other + args));

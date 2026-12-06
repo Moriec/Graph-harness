@@ -58,7 +58,7 @@ class CommandGateTest {
                                 null),
                         project,
                         run,
-                        agent);
+                        agent, null);
         var exact = new CommandGate.Operation("BASH", ".", "pwd");
         var blocked = new CommandGate.Operation("POWERSHELL", ".", "Remove-Item example");
         var rules =
