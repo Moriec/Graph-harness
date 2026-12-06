@@ -113,6 +113,7 @@ function registerHandlers(router) {
     'kernel:apply-patch': 'applyPatch',
     'kernel:execute-turn': 'executeTurn',
     'kernel:personal': 'openPersonal',
+    'kernel:personal-session-create': 'createPersonalSession',
     'kernel:calendar-proposals': 'calendarProposals',
     'kernel:confirm-calendar-proposal': 'confirmCalendarProposal',
     'kernel:session-work': 'sessionWork',

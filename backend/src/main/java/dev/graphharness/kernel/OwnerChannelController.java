@@ -80,13 +80,13 @@ final class OwnerChannelController {
     }
 
     @GetMapping("/calendar/proposals")
-    List<CalendarDrafts.Draft> pendingCalendarEvents() {
-        return drafts.pending();
+    List<CalendarDrafts.Draft> pendingCalendarEvents(@RequestParam(required = false) String sessionId) {
+        return drafts.pending(sessionId);
     }
 
     @PostMapping("/calendar/proposals/{id}/confirm")
-    OwnerCalendar.CalendarEvent confirmCalendarEvent(@PathVariable String id) {
-        return drafts.confirm(id);
+    OwnerCalendar.CalendarEvent confirmCalendarEvent(@PathVariable String id, @RequestParam(required = false) String sessionId) {
+        return drafts.confirm(id, sessionId);
     }
 
     @ExceptionHandler(KernelProblem.class)

@@ -63,7 +63,8 @@ final class PersonalTools implements AgentCapability {
     }
 
     @Override public List<Tool> tools(Context context) {
-        if (!isPersonalSession(context.project(), context.scope().sessionId())) {
+        // The turn service resolves the project and run from the stored session.
+        if (!"personal".equals(context.project().kind()) || context.run() != null) {
             return List.of();
         }
         return TOOLS.stream().filter(tool -> hasGrant(context.agent(), tool.permission()))
@@ -119,7 +120,11 @@ final class PersonalTools implements AgentCapability {
 
     static KernelModels.Graph requireGrant(Connection connection, KernelModels.Project project, Scope scope,
                                            String permission) throws SQLException {
-        if (!project.id().equals(scope.projectId()) || !isPersonalSession(project, scope.sessionId())) {
+        if (!project.id().equals(scope.projectId())) {
+            throw new SecurityException();
+        }
+        var session = KernelStore.session(connection, project.id(), scope.sessionId());
+        if (!session.isPersonalConversation(project) || !session.agentId().equals(scope.agentId())) {
             throw new SecurityException();
         }
         var graph = KernelStore.graph(connection, project.id());
@@ -128,10 +133,6 @@ final class PersonalTools implements AgentCapability {
             throw new SecurityException();
         }
         return graph;
-    }
-
-    static boolean isPersonalSession(KernelModels.Project project, String sessionId) {
-        return "personal".equals(project.kind()) && Objects.equals(project.personalSessionId(), sessionId);
     }
 
     static boolean hasGrant(JsonNode agent, String permission) {

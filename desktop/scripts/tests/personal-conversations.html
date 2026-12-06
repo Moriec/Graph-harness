@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Personal conversation navigation regression</title>
+<div id="root"></div>
+<output id="result">Running</output>
+<script type="module">
+  import { act, createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { Projects } from '../../src/projects.tsx';
+
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const project = { id: 'personal', kind: 'personal', directory: null, personalSessionId: 'original' };
+  const entry = { id: 'entry', name: 'Помощник', route: { model: 'test', connectionId: 'test' } };
+  const sessions = [
+    { id: 'original', agentId: entry.id, runId: null },
+    { id: 'legacy', agentId: entry.id, runId: 'run' },
+  ];
+  const messages = {
+    original: [{ id: 'a', role: 'user', text: 'Исходный вопрос' }], fresh: [],
+    legacy: [{ id: 'b', role: 'user', text: 'Прежний запуск' }],
+  };
+  const createIds = [], turns = [], calendars = [];
+  let releaseRead, releaseTurn, delayFreshRead = true;
+  const service = {
+    forTarget: () => ({}), listKernelProjects: async () => [project],
+    getKernelSnapshot: async () => ({
+      project, cursor: 'personal:1', layout: [], graph: { revision: 1, entryAgentId: entry.id, agents: [entry], links: [] },
+      sessions: [...sessions], runs: [{ id: 'run', goal: 'Прежняя цель', entrySessionId: 'legacy', responsibleAgentId: entry.id }],
+    }),
+    getKernelChanges: async () => ({ page: { events: [], nextCursor: 'personal:1' } }),
+    getSessionWork: async (_target, _project, sessionId) => ({ sessionId, status: 'ready' }),
+    getCalendarProposals: async (_target, sessionId) => { calendars.push(sessionId); return []; },
+    createKernelPersonalSession: async (_target, projectId, commandId) => {
+      check(projectId === project.id, 'Wrong project for the personal conversation');
+      createIds.push(commandId);
+      if (createIds.length === 1) throw Error('Timed out');
+      const session = { id: 'fresh', agentId: entry.id, runId: null };
+      sessions.push(session);
+      return session;
+    },
+    getKernelMessages: async (_target, _project, id) => {
+      if (id === 'fresh' && delayFreshRead) {
+        delayFreshRead = false;
+        await new Promise(resolve => { releaseRead = resolve; });
+      }
+      return messages[id];
+    },
+    executeKernelTurn: async (_target, projectId, sessionId, commandId, text) => {
+      turns.push({ projectId, sessionId, commandId, text });
+      if (turns.length === 1) throw Error('Timed out');
+      if (sessionId === 'fresh') await new Promise(resolve => { releaseTurn = resolve; });
+      messages[sessionId] = [...messages[sessionId], { id: commandId, role: 'user', text }];
+      return { state: 'completed' };
+    },
+  };
+  function check(condition, message) { if (!condition) throw Error(message); }
+  const query = selector => document.querySelector(selector);
+  const history = () => query('.conversation-messages').textContent;
+  const picker = () => query('.project-history select');
+  const field = () => query('textarea[name=prompt]');
+  async function click(text) {
+    const button = [...document.querySelectorAll('button')].find(item => item.textContent.trim() === text);
+    check(button && !button.disabled, 'Unavailable action: ' + text);
+    await act(async () => button.click());
+  }
+  async function pick(id) {
+    await act(async () => {
+      picker().value = id;
+      picker().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    check(picker().value === id, 'Wrong selected conversation');
+  }
+  async function type(text) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field(), text);
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  try {
+    const root = createRoot(query('#root'));
+    await act(async () => root.render(createElement(Projects, {
+      api: service, target: { id: 1, mode: 'remote', label: 'Fixture', address: 'test' },
+      ready: true, navigation: null, onShow: () => {},
+    })));
+    check(picker().value === 'original' && history().includes('Исходный вопрос'), 'Missing original conversation');
+    await type('Черновик основного');
+    await click('Новый разговор');
+    await click('Новый разговор');
+    check(createIds.length === 2 && createIds[0] === createIds[1], 'Duplicate creation on retry');
+    check(picker().value === 'fresh' && !history() && !field().value, 'Old history or draft in new chat');
+    await type('Новый вопрос');
+    await click('Отправить');
+    await pick('original');
+    check(field().value === 'Черновик основного', 'Lost original draft');
+    await click('Отправить');
+    await pick('fresh');
+    check(field().value === 'Новый вопрос', 'Lost unconfirmed message');
+    await click('Отправить');
+    check(turns.length === 3 && turns[0].sessionId === 'fresh' && turns[1].sessionId === 'original'
+      && turns[2].sessionId === 'fresh' && turns[2].text === 'Новый вопрос', 'Sent to wrong conversation');
+    check(turns[2].commandId === turns[0].commandId, 'Retry changed command ID after switching conversations');
+    await pick('original');
+    await act(async () => { releaseTurn(); releaseRead(); });
+    check(history().includes('Исходный вопрос') && !history().includes('Новый вопрос'), 'Late response leaked into original chat');
+    await pick('fresh');
+    check(history().includes('Новый вопрос') && !history().includes('Исходный вопрос'), 'Wrong history after returning to new chat');
+    await click('Прежняя цель');
+    check(!picker().value && history().includes('Прежний запуск'), 'Legacy goal lost its conversation');
+    await pick('original');
+    check(history().includes('Исходный вопрос'), 'Cannot return from a run');
+    check(calendars.includes('original') && calendars.includes('fresh') && !calendars.includes('legacy'), 'Wrong calendar scope');
+    await act(async () => root.unmount());
+    query('#result').textContent = 'PASS';
+  } catch (error) {
+    query('#result').textContent = 'FAIL: ' + error.message;
+    throw error;
+  }
+</script>

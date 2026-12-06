@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { AgentConfiguration, AgentTemplate, AgentTemplatesApi, AgentTemplateSelection } from './agent-template-api';
 import { connectionName, errorMessage } from './llm';
-import type { LlmOperations, Role } from './llm';
+import type { Connection, LlmOperations, Role } from './llm';
 import { useVertexRoute, VertexRouteFields } from './vertex-route';
 import type { KernelGraph, ProjectResource } from './project-api';
 
@@ -10,10 +10,11 @@ interface AgentTemplatesPageProps {
   templates: AgentTemplatesApi;
   llm: LlmOperations;
   roles: Role[];
+  connections: Connection[];
   onOpenConnections: () => void;
 }
 
-export function AgentTemplatesPage({ templates, llm, roles, onOpenConnections }: AgentTemplatesPageProps) {
+export function AgentTemplatesPage({ templates, llm, roles, connections, onOpenConnections }: AgentTemplatesPageProps) {
   const [library, setLibrary] = useState<AgentTemplate[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<AgentConfiguration | null>(null);
@@ -22,7 +23,11 @@ export function AgentTemplatesPage({ templates, llm, roles, onOpenConnections }:
   const [generation, setGeneration] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
+  const dirty = useRef(false);
   const selected = library?.find((template) => template.id === selectedId) ?? library?.[0];
+  const role = roles.find(({ id }) => id === profile);
+  const route = role?.connectionId && role.model ? { connectionId: role.connectionId, model: role.model } : undefined;
+  const connection = route && connections.find(({ id }) => id === route.connectionId);
 
   useEffect(() => {
     let current = true;
@@ -36,22 +41,32 @@ export function AgentTemplatesPage({ templates, llm, roles, onOpenConnections }:
     return () => { current = false; };
   }, [templates, generation]);
 
+  function discardEdits() {
+    if (dirty.current && !window.confirm('Отбросить несохранённые изменения шаблона?')) return false;
+    dirty.current = false;
+    return true;
+  }
+
   function startDraft() {
+    if (!discardEdits()) return;
     setSaveMessage('');
-    const role = roles.find(({ id }) => id === profile);
-    const route = role?.connectionId && role.model ? { connectionId: role.connectionId, model: role.model } : undefined;
     setDraft({ name: role?.name ?? '', route });
   }
 
   return <div className="roles-layout">
     <section className="surface role-list" aria-label="Библиотека шаблонов">
-      <button type="button" className="primary" onClick={startDraft} disabled={!library || saving || draft !== null}>Создать шаблон</button>
-      {roles.length > 0 && <label>Настройки существующего профиля
-        <select value={profile} onChange={(event) => setProfile(event.target.value)} disabled={!library || saving || draft !== null}>
+      {roles.length > 0 && <label>{draft ? 'Профиль для следующего шаблона' : 'Профиль для нового шаблона'}
+        <select value={role?.id ?? ''} onChange={(event) => setProfile(event.target.value)} disabled={!library || saving}>
           <option value="">Пустая карточка</option>
           {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
         </select>
       </label>}
+      {role && <dl className="template-profile-preview" aria-live="polite">
+        <dt>Имя агента</dt><dd>{role.name}</dd>
+        <dt>Подключение</dt><dd>{connection ? connectionName(connection) : route ? 'Недоступное подключение' : 'Без подключения'}</dd>
+        <dt>Модель</dt><dd>{route?.model ?? 'Без модели'}</dd>
+      </dl>}
+      <button type="button" className="primary" onClick={startDraft} disabled={!library || saving || draft !== null}>Создать шаблон</button>
       {loadError && <p className="notice error" role="alert">{loadError}
         <button type="button" onClick={() => setGeneration(generation + 1)}>Повторить</button>
       </p>}
@@ -61,6 +76,7 @@ export function AgentTemplatesPage({ templates, llm, roles, onOpenConnections }:
       {!!library?.length && <ul>
         {library.map(({ id, version, configuration }) => <li key={id}>
           <button type="button" className="role-button" disabled={saving} aria-pressed={!draft && selected?.id === id} onClick={() => {
+            if ((!draft && selected?.id === id) || !discardEdits()) return;
             setSaveMessage('');
             setDraft(null);
             setSelectedId(id);
@@ -74,8 +90,10 @@ export function AgentTemplatesPage({ templates, llm, roles, onOpenConnections }:
     {(draft || selected) ? <TemplateForm key={draft ? 'new' : `${selected?.id}:${selected?.version}`}
       configuration={draft ?? selected!.configuration} template={draft ? undefined : selected}
       templates={templates} llm={llm} onBusy={setSaving} onOpenConnections={onOpenConnections}
-      onCancel={draft ? () => setDraft(null) : undefined}
+      onEdit={() => { dirty.current = true; }}
+      onCancel={draft ? () => { if (discardEdits()) setDraft(null); } : undefined}
       onSave={(saved) => {
+        dirty.current = false;
         setLibrary((items) => items?.some(({ id }) => id === saved.id)
           ? items.map((item) => item.id === saved.id ? saved : item) : [...(items ?? []), saved]);
         setSaveMessage('Шаблон сохранён.');
@@ -83,6 +101,7 @@ export function AgentTemplatesPage({ templates, llm, roles, onOpenConnections }:
         setDraft(null);
       }}
       onRemove={(id) => {
+        dirty.current = false;
         setLibrary((items) => items?.filter((item) => item.id !== id) ?? []);
         setSelectedId(null);
         setSaveMessage('Шаблон удалён.');
@@ -93,13 +112,14 @@ export function AgentTemplatesPage({ templates, llm, roles, onOpenConnections }:
   </div>;
 }
 
-function TemplateForm({ configuration, template, templates, llm, onBusy, onOpenConnections, onCancel, onSave, onRemove }: {
+function TemplateForm({ configuration, template, templates, llm, onBusy, onOpenConnections, onEdit, onCancel, onSave, onRemove }: {
   configuration: AgentConfiguration;
   template?: AgentTemplate;
   templates: AgentTemplatesApi;
   llm: LlmOperations;
   onOpenConnections: () => void;
   onBusy: (busy: boolean) => void;
+  onEdit: () => void;
   onCancel?: () => void;
   onSave: (item: AgentTemplate) => void;
   onRemove: (id: string) => void;
@@ -156,7 +176,7 @@ function TemplateForm({ configuration, template, templates, llm, onBusy, onOpenC
 
   return <section className="surface">
     <h2>{template ? 'Настройки шаблона' : 'Новый шаблон'}</h2>
-    <form className="graph-form" onSubmit={(event) => { void save(event); }}>
+    <form className="graph-form" onChange={onEdit} onSubmit={(event) => { void save(event); }}>
       <label>Имя агента <input required name="name" maxLength={200} defaultValue={configuration.name} /></label>
       <label>Описание <input name="description" defaultValue={configuration.description ?? ''} /></label>
       <label>Инструкции <textarea name="instructions" defaultValue={configuration.instructions ?? ''} /></label>

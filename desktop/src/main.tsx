@@ -233,7 +233,7 @@ function ModelWorkspace({ api, root, target, page, health, onOpenConnections }: 
     {health === 'ready' && settings
       ? page === 'roles'
         ? <><AgentTemplatesPage templates={templates} llm={api}
-              roles={settings.roles} onOpenConnections={onOpenConnections} />
+              roles={settings.roles} connections={settings.connections} onOpenConnections={onOpenConnections} />
           <details className="surface node-settings">
             <summary>Профили для пробных запросов</summary>
             <RolesPage api={api} settings={settings} onSave={updateRole} onDelete={removeRole} onOpenConnections={onOpenConnections} />

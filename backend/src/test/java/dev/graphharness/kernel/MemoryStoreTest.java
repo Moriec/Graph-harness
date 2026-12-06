@@ -34,6 +34,10 @@ class MemoryStoreTest {
 
         assertThat(memory.search(project.id(), session, null, null, "delivery", 5)).isEmpty();
         assertThat(memory.pending(project.id(), session)).containsExactly(proposed);
+        var sibling = kernel.openPersonalSession(project.id(), new KernelModels.OpenPersonalSession("another-chat"));
+        assertThat(memory.pending(project.id(), sibling.id())).isEmpty();
+        assertThatThrownBy(() -> memory.confirm(project.id(), sibling.id(), proposed.id(), true))
+            .isInstanceOf(KernelProblem.class);
         assertThat(memory.review(project.id(), session, proposed.id())).isEqualTo(proposed);
         assertThatThrownBy(() -> memory.confirm(project.id(), session, proposed.id(), false))
             .isInstanceOf(KernelProblem.class);
@@ -47,6 +51,11 @@ class MemoryStoreTest {
             assertThat(hit.score()).isEqualTo(1);
             assertThat(hit.finding().sourceUrl()).contains("/memory/", accepted.id());
         });
+        assertThat(reopened.search(project.id(), sibling.id(), accepted.id(), null, null, 1))
+            .singleElement().satisfies(hit -> {
+                assertThat(hit.finding().id()).isEqualTo(accepted.id());
+                assertThat(hit.finding().sourceSessionId()).isEqualTo(session);
+            });
         assertThat(reopened.source(project.id(), session, accepted.id()).message()).isEqualTo(message);
     }
 

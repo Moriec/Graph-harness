@@ -12,6 +12,10 @@ function resourceId(value) {
   return encodeURIComponent(value);
 }
 
+function calendarSessionQuery(sessionId) {
+  return sessionId === undefined ? '' : '?sessionId=' + resourceId(sessionId);
+}
+
 function usageQuery(filter) {
   const values = new URLSearchParams();
   for (const name of ['projectId', 'connectionId', 'runId', 'from', 'until']) {
@@ -153,9 +157,10 @@ function createKernelClient({ endpoint, token }) {
       'POST', `${projectPath(id)}/sessions/${resourceId(sessionId)}/turns`, { commandId, text }, 100_000,
     ),
     openPersonal: () => request('POST', '/personal'),
-    calendarProposals: () => request('GET', '/personal/calendar/proposals'),
-    confirmCalendarProposal: (id) => request(
-      'POST', `/personal/calendar/proposals/${resourceId(id)}/confirm`, undefined, 60_000,
+    createPersonalSession: (id, commandId) => request('POST', `${projectPath(id)}/personal-sessions`, { commandId }),
+    calendarProposals: (sessionId) => request('GET', '/personal/calendar/proposals' + calendarSessionQuery(sessionId)),
+    confirmCalendarProposal: (id, sessionId) => request(
+      'POST', `/personal/calendar/proposals/${resourceId(id)}/confirm${calendarSessionQuery(sessionId)}`, undefined, 60_000,
     ),
     sessionWork: (id, sessionId) => request('GET', `${projectPath(id)}/sessions/${resourceId(sessionId)}/work`),
     board: (id) => request('GET', `${projectPath(id)}/board`),

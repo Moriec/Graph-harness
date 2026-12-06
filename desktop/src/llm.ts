@@ -9,7 +9,7 @@ import type { CalendarProposal, CommandReview, MemoryFilter, MemoryHit, MemoryPr
 import type { RunCheck, RunTrace, UsageFilter, UsageSummary } from './observability-api';
 import type {
   ApplyPatch, ClaimTask, CompleteTask, ComparisonInput, ComparisonPlan, ComparisonReport, ComparisonSummary, CreatePreset, GraphChange, GraphLayout, KernelBoard, KernelChanges, KernelGraph,
-  KernelMessage, KernelProject, KernelRun, KernelSnapshot, KernelTask, KernelPreset, PresetApplication, PresetPreview, PresetSelection, PresetVersion, KernelComparison, PublishTask, RunAcceptance,
+  KernelMessage, KernelProject, KernelRun, KernelSession, KernelSnapshot, KernelTask, KernelPreset, PresetApplication, PresetPreview, PresetSelection, PresetVersion, KernelComparison, PublishTask, RunAcceptance,
 } from './project-api';
 
 export const apiKeyProviders = {
@@ -133,8 +133,9 @@ export interface Harness {
   applyKernelPatch(targetId: number, id: string, runId: string, body: ApplyPatch): Promise<{ state: string; message?: string }>;
   executeKernelTurn(targetId: number, id: string, sessionId: string, commandId: string, text: string): Promise<{ state: string }>;
   openKernelPersonal(targetId: number): Promise<KernelProject>;
-  getCalendarProposals(targetId: number): Promise<CalendarProposal[]>;
-  confirmCalendarProposal(targetId: number, id: string): Promise<OwnerCalendarEvent>;
+  createKernelPersonalSession(targetId: number, id: string, commandId: string): Promise<KernelSession>;
+  getCalendarProposals(targetId: number, sessionId: string): Promise<CalendarProposal[]>;
+  confirmCalendarProposal(targetId: number, id: string, sessionId: string): Promise<OwnerCalendarEvent>;
   getSessionWork(targetId: number, id: string, sessionId: string): Promise<SessionWork>;
   getKernelBoard(targetId: number, id: string): Promise<KernelBoard>;
   getProjectDocuments(targetId: number, id: string): Promise<DocumentCatalog>;

@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Agent template profile regression</title>
+<div id="root"></div>
+<output id="result">Running</output>
+<script type="module">
+  import { act, createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { AgentTemplatesPage } from '../../src/agent-templates.tsx';
+
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const settings = {
+    roles: [
+      { id: 'planner', name: 'Планировщик', connectionId: 'test-key', model: 'planner-model' },
+      { id: 'writer', name: 'Редактор', connectionId: null, model: null },
+    ],
+    connections: [{ id: 'test-key', label: 'Команда', kind: 'OPENAI_API_KEY', connected: true }],
+  };
+  const templates = { list: async () => [{ id: 'existing', version: 1, configuration: { name: 'Оригинал' } }] };
+  const llm = { getLlmSettings: async () => settings, listLlmModels: async () => [{ id: 'planner-model', label: 'Planner' }] };
+  const query = selector => document.querySelector(selector);
+  const name = () => query('input[name=name]').value;
+  const profile = () => query('[aria-label="Библиотека шаблонов"] select');
+  const create = () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Создать шаблон');
+  function check(condition, message) { if (!condition) throw new Error(message); }
+  async function selectProfile(id) {
+    check(!profile().disabled, 'Profile selector must be available while editing');
+    await act(async () => {
+      profile().value = id;
+      profile().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  async function editName(value) {
+    const input = query('input[name=name]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  try {
+    const root = createRoot(query('#root'));
+    await act(async () => root.render(createElement(AgentTemplatesPage, { templates, llm, ...settings })));
+    await editName('Несохранённое имя');
+    await selectProfile('planner');
+    const preview = () => query('[aria-label="Библиотека шаблонов"] dl')?.textContent ?? '';
+    check(profile().labels[0].textContent.includes('для нового шаблона'), 'Profile selector must identify the target template');
+    for (const expected of ['Планировщик', 'Команда · OpenAI', 'planner-model']) {
+      check(preview().includes(expected), 'Missing profile preview: ' + expected);
+    }
+    check(name() === 'Несохранённое имя', 'Selecting a profile discarded existing edits');
+    window.confirm = () => false;
+    await act(async () => create().click());
+    check(name() === 'Несохранённое имя', 'Creating a template discarded existing edits without consent');
+    window.confirm = () => true;
+    await act(async () => create().click());
+    check(name() === 'Планировщик', 'New draft did not copy the selected name');
+    check(query('[name=connectionId]').value === 'test-key', 'Wrong draft connection');
+    check(query('[name=model]').value === 'planner-model', 'Wrong draft model');
+    await editName('Правка черновика');
+    await selectProfile('writer');
+    check(preview().includes('Редактор') && !preview().includes('planner-model'), 'Stale preview after switching profiles');
+    check(name() === 'Правка черновика', 'Switching profiles replaced the draft');
+    check(query('[name=model]').value === 'planner-model', 'Switching profiles changed the draft route');
+    await selectProfile('');
+    check(!preview(), 'Blank selection retained stale profile details');
+    check(name() === 'Правка черновика', 'Blank selection replaced the draft');
+    await act(async () => root.unmount());
+    query('#result').textContent = 'PASS';
+  } catch (error) {
+    query('#result').textContent = 'FAIL: ' + error.message;
+    throw error;
+  }
+</script>

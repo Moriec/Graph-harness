@@ -414,6 +414,18 @@ public final class KernelStore {
             });
     }
 
+    public Session openPersonalSession(String projectId, OpenPersonalSession input) {
+        return command(projectId, input.commandId(), "open_personal_session", input, Session.class, (connection, project) -> {
+            if (!PERSONAL.equals(project.kind())) {
+                throw KernelProblem.invalid("Personal conversations require the personal project");
+            }
+            var session = new Session(id(), null, graph(connection, projectId).entryAgentId());
+            insertSession(connection, projectId, session);
+            appendEvent(connection, projectId, "session.opened", session);
+            return session;
+        });
+    }
+
     public Session openRunSession(String projectId, String runId, OpenSession input) {
         return command(projectId, input.commandId(), "open_session", new RunSession(runId, input),
             Session.class, (connection, project) -> {

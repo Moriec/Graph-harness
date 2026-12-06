@@ -290,11 +290,11 @@ public final class GatewayAccounting implements ComparisonBudgetAccess {
     private static Invocation billingScope(Connection connection, Invocation request) throws SQLException {
         if (request.runId() == null) return request;
         // A personal turn still carries a correlation ID in the gateway protocol.
-        // Only the canonical, runless personal session is charged directly to its project.
+        // Charge runless personal conversations to their shared project budget.
         var personal = one(connection, """
             SELECT 1 FROM projects p JOIN sessions s ON s.project_id = p.id
             WHERE p.id = ? AND p.kind = 'personal'
-              AND s.id = ? AND s.id = json_extract(p.content, '$.personalSessionId')
+              AND s.id = ?
               AND s.run_id IS NULL AND json_extract(s.content, '$.agentId') = ?
               AND NOT EXISTS (SELECT 1 FROM runs WHERE project_id = p.id AND id = ?)
             """, row -> true, request.projectId(), request.sessionId(), request.agentId(), request.runId());

@@ -495,6 +495,8 @@ paths:
     get:
       operationId: listOwnerCalendarProposals
       summary: Read exact event proposals awaiting owner confirmation
+      parameters:
+        - $ref: '#/components/parameters/PersonalCalendarSession'
       responses:
         '200':
           description: Recent pending personal calendar proposals
@@ -509,6 +511,7 @@ paths:
       operationId: confirmOwnerCalendarProposal
       summary: Confirm one immutable proposal as the authenticated owner
       parameters:
+        - $ref: '#/components/parameters/PersonalCalendarSession'
         - name: proposalId
           in: path
           required: true
@@ -1189,7 +1192,7 @@ paths:
   /api/v1/kernel/personal:
     post:
       operationId: openPersonalSpace
-      summary: Open the singleton personal space and its conversation
+      summary: Open the singleton personal space and identify its original conversation
       responses:
         '200':
           description: Success
@@ -1199,6 +1202,27 @@ paths:
                 $ref: '#/components/schemas/KernelProject'
         '401':
           description: Missing or invalid launch token
+        default:
+          $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}/personal-sessions:
+    parameters:
+      - $ref: '#/components/parameters/KernelProjectId'
+    post:
+      operationId: openKernelPersonalSession
+      summary: Start an empty conversation with the personal agent using the project budget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KernelWorkCommand'
+      responses:
+        '201':
+          description: The new runless session, or the original session when retrying the same command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KernelSession'
         default:
           $ref: '#/components/responses/KernelProblem'
   /api/v1/kernel/projects/{projectId}/snapshot:
@@ -1893,6 +1917,11 @@ components:
       type: http
       scheme: bearer
   parameters:
+    PersonalCalendarSession:
+      name: sessionId
+      in: query
+      description: Personal conversation that owns the proposal. Defaults to the original personal conversation.
+      schema: { type: string, format: uuid }
     AcceptanceRoundId:
       name: roundId
       in: path

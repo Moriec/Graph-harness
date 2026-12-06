@@ -62,10 +62,29 @@ class TurnSchedulerTest {
             assertThat(active.get(5, TimeUnit.SECONDS).state()).isEqualTo("completed");
         }
         assertThat(board.dispatch(project, agent).sessionId()).isEqualTo(second);
-        assertThatThrownBy(() -> turns.execute(project, first, input("too-early")))
+        assertThatThrownBy(() -> board.beginTurn(project, first, "too-early"))
             .isInstanceOfSatisfying(KernelProblem.class, problem -> assertThat(problem.code).isEqualTo("session_not_ready"));
         assertThat(turns.execute(project, second, input("second")).state()).isEqualTo("completed");
         assertThat(board.dispatch(project, agent).sessionId()).isEqualTo(first);
+    }
+
+    @Test
+    void manualPersonalTurnCanSelectAnyReadyChatAndStillNeedsTheAgentSlot() {
+        String second = store.openPersonalSession(project, new KernelModels.OpenPersonalSession("another-chat")).id();
+        var turns = new SessionTurns(store, TurnSchedulerTest::reply);
+        assertThat(board.dispatch(project, agent).sessionId()).isEqualTo(first);
+        assertThatThrownBy(() -> board.beginTurn(project, second, "not-fifo"))
+            .isInstanceOfSatisfying(KernelProblem.class, p -> assertThat(p.code).isEqualTo("session_not_ready"));
+        var runSession = addSession();
+        assertThatThrownBy(() -> turns.execute(project, runSession, input("run-must-queue")))
+            .isInstanceOfSatisfying(KernelProblem.class, p -> assertThat(p.code).isEqualTo("session_not_ready"));
+        assertThat(turns.execute(project, second, input("choose-second")).state()).isEqualTo("completed");
+        var lease = board.beginTurn(project, first, "first-slot").leaseId();
+        assertThatThrownBy(() -> turns.execute(project, second, input("occupied")))
+            .isInstanceOfSatisfying(KernelProblem.class, p -> assertThat(p.code).isEqualTo("agent_model_busy"));
+        board.finishTurn(project, first, "wait-first", lease, "waiting");
+        assertThatThrownBy(() -> turns.execute(project, first, input("waiting")))
+            .isInstanceOfSatisfying(KernelProblem.class, p -> assertThat(p.code).isEqualTo("session_not_ready"));
     }
 
     @Test

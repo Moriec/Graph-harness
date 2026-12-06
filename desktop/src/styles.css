@@ -216,6 +216,11 @@ h3 { font-size: 15px; line-height: 1.3; font-weight: 640; }
 .role-list > button { width: 100%; }
 .role-list ul { display: grid; gap: 5px; margin-top: 9px; }
 .role-list p { margin: 10px 3px 2px; }
+.role-list > label + button { margin-top: 10px; }
+.template-profile-preview { margin: 10px 0; padding-block: 8px; border-block: 1px solid var(--line); }
+.template-profile-preview dt { color: var(--muted); font-size: 12px; }
+.template-profile-preview dd { margin: 0; overflow-wrap: anywhere; }
+.template-profile-preview dd + dt { margin-top: 5px; }
 
 .role-button {
   display: grid;
