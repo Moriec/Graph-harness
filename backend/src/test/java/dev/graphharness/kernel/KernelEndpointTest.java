@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -11,6 +12,8 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -111,6 +114,73 @@ class KernelEndpointTest {
         assertThat(request("GET", budget + "?projectId=" + repository + "&runId=" + run, null, 200)
             .path("policy").path("tokenLimit").isNull()).isTrue();
         request("GET", "/gateway-usage/calls?projectId=" + repository, null, 200);
+    }
+
+    @Test
+    void usageSummaryReadsLegacyAndCurrentQuotaRowsWithoutLosingAccounting() throws Exception {
+        String project = open("legacy-quota");
+        var store = new KernelStore(databaseDirectory.resolve("kernel.sqlite"));
+        var accounting = new GatewayAccounting(store);
+        var observed = Instant.parse("2026-12-01T10:00:00Z");
+        String connectionId = "quota-fixture";
+        accounting.register(new GatewayAccounting.BudgetPolicy(project, null, 0, 1000L, null));
+        accounting.putRoute(new GatewayAccounting.RoutePolicy(connectionId, "current-model", observed, 100, null));
+
+        String legacy = """
+            {
+              "invocation": {"requestId":"legacy-quota-call","projectId":"%s",
+                             "connectionId":"quota-fixture","model":"legacy-model"},
+              "fingerprint":"fixture", "observedAt":"2026-12-01T10:00:00Z", "state":"reply",
+              "tokenReservation":100,
+              "measurement":{
+                "state":"reply","dispatch":"sent","inputTokens":80,"cachedInputTokens":15,"outputTokens":20,
+                "quotas":[{"scope":"fixture-legacy","window":"minute","unit":"requests","remaining":7,
+                           "observedAt":"2026-12-01T10:00:00Z","resetsAt":"2026-12-01T10:01:00Z"}]
+              }
+            }
+            """.formatted(project);
+        store.database().write(connection -> {
+            KernelDatabase.execute(connection, "INSERT INTO gateway_calls VALUES (?, ?, ?, ?, ?)",
+                "legacy-quota-call", project, null, connectionId, legacy);
+            return null;
+        });
+        String summary = "/observability/summary?projectId=" + project + "&connectionId=" + connectionId;
+        assertThat(request("GET", summary, null, 200).path("summary").path("calls").intValue()).isEqualTo(1);
+
+        var current = accounting.reserve(new GatewayAccounting.Invocation("current-quota-call", project, null, null, null,
+            connectionId, "current-model"), "fixture-current", 20, observed.plusSeconds(5));
+        accounting.finish(current, new GatewayAccounting.Measurement("reply", "sent", 30L, 5L, 10L,
+            List.of(new GatewayAccounting.ObservedQuota("fixture-current", null, "credits", BigDecimal.TEN,
+                observed.plusSeconds(5), null))));
+        var usage = request("GET", summary, null, 200).path("summary");
+        assertThat(usage.path("calls").intValue()).isEqualTo(2);
+        assertThat(usage.path("usage").path("inputTokens").intValue()).isEqualTo(110);
+        assertThat(usage.path("usage").path("cachedInputTokens").intValue()).isEqualTo(20);
+        assertThat(usage.path("usage").path("outputTokens").intValue()).isEqualTo(30);
+        assertThat(usage.path("providerQuotas").findValuesAsString("scope"))
+            .containsExactlyInAnyOrder("fixture-legacy", "fixture-current");
+
+        var budget = request("GET", "/gateway-usage/budget?projectId=" + project, null, 200);
+        assertThat(budget.path("remaining").path("tokens").intValue()).isEqualTo(860);
+        String saved = store.database().read(connection -> KernelDatabase.one(connection,
+            "SELECT content FROM gateway_calls WHERE request_id = ?", row -> row.getString(1), "legacy-quota-call"));
+        assertThat(saved).isEqualTo(legacy);
+
+        var billed = request("PUT", "/gateway-usage/calls/legacy-quota-call/billing", """
+            {"currency":"USD","amountMicros":250000,"source":"fixture receipt","kind":"billed"}
+            """, 200);
+        assertThat(billed.path("measurement").path("observedQuotas").get(0).path("remaining").intValue()).isEqualTo(7);
+        assertThat(billed.path("measurement").path("observedQuotas").get(0).path("resetsAt").asString())
+            .isEqualTo("2026-12-01T10:01:00Z");
+        assertThat(billed.path("charge").path("amountMicros").intValue()).isEqualTo(250000);
+        var persisted = store.database().read(connection -> KernelDatabase.one(connection,
+            "SELECT content FROM gateway_calls WHERE request_id = ?", row -> JSON.readTree(row.getString(1)),
+            "legacy-quota-call"));
+        assertThat(persisted.path("measurement").has("quotas")).isFalse();
+        assertThat(persisted.path("measurement").path("observedQuotas"))
+            .isEqualTo(billed.path("measurement").path("observedQuotas"));
+        var updated = request("GET", summary, null, 200).path("summary");
+        assertThat(updated.path("money").get(0).path("amount").decimalValue()).isEqualByComparingTo("0.25");
     }
 
     @Test
