@@ -288,6 +288,7 @@ class RunDelegationTest {
         Gateway gateway = req -> {
             String id = req.scope().agentId();
             calls.add(id);
+            assertEquals(id.equals("tester") ? 4096 : 1024, req.maxOutputTokens());
             if (!id.equals("developer")) assertTrue(req.tools().isEmpty());
             Message response = switch (id) {
                 case "dispatcher" -> Message.assistant("Set the answer to the expected value.", List.of(), null);
@@ -345,6 +346,9 @@ class RunDelegationTest {
         assertEquals(version, result.patchVersion());
         assertEquals(nonzero ? 7 : 0, result.exitCode());
         assertEquals(scenario.equals("PASS") ? "passed" : "failed", result.state(), result.toString());
+        var terminal = store.events(project, null).events().stream()
+            .filter(e -> e.type().equals("delegation." + result.state())).findFirst().orElseThrow();
+        assertEquals("tester", terminal.data().path("agentId").asString());
         if (scenario.equals("oversize")) {
             assertTrue(prompts.isEmpty());
             assertEquals("review_input_too_large", result.reason());

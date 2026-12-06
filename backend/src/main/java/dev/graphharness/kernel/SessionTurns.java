@@ -67,10 +67,14 @@ final class SessionTurns {
         return execute(project, sessionId, input, TurnMode.INTERACTIVE, null, resolveSession);
     }
 
-    private enum TurnMode { INTERACTIVE, FILE_EDITING, REVIEW_OR_HANDOFF }
+    private enum TurnMode { INTERACTIVE, FILE_EDITING, HANDOFF, REVIEW }
 
     Outcome executeDelegatedReadOnly(String project, String sessionId, Input input) {
-        return execute(project, sessionId, input, TurnMode.REVIEW_OR_HANDOFF, null, null);
+        return execute(project, sessionId, input, TurnMode.HANDOFF, null, null);
+    }
+
+    Outcome executeReview(String project, String sessionId, Input input) {
+        return execute(project, sessionId, input, TurnMode.REVIEW, null, null);
     }
 
     record DelegatedOutcome(Outcome outcome, boolean edited) {}
@@ -164,7 +168,7 @@ final class SessionTurns {
                             observations.tool(correlation, entry);
                             if (edited != null && "file_edit".equals(entry.name()) && "ok".equals(entry.state())) edited.set(true);
                         }, cancelled::get,
-                        Instant.now().plusSeconds(90),8,1024);
+                        Instant.now().plusSeconds(90), 8, mode == TurnMode.REVIEW ? 4096 : 1024);
                 delta = result.messages().subList(history.size(),result.messages().size());
                 outcome = new Outcome(result.state(),"completed".equals(result.state()) ? delta.getLast().text() : null,
                         List.copyOf(trace));
@@ -287,7 +291,7 @@ final class SessionTurns {
         }
 
         public List<Tool> allowed(Scope scope) {
-            if (mode == TurnMode.REVIEW_OR_HANDOFF) return List.of();
+            if (mode == TurnMode.REVIEW || mode == TurnMode.HANDOFF) return List.of();
             var graph = journal.graphUnderLease(key.project(), key.session(), key.command(), lease);
             var snap = store.snapshot(scope.projectId());
             var allowed = new ArrayList<>(allowed(graph,scope.agentId()));
