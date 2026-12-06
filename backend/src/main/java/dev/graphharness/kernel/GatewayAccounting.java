@@ -287,11 +287,29 @@ public final class GatewayAccounting implements ComparisonBudgetAccess {
             java.util.stream.Stream.of(requirement.runId(), peer).sorted().toList(), requirement.perSide(), requirement.total());
     }
 
-    public Reservation reserve(Invocation call, String fingerprint, Integer maxOutputTokens, Instant now) {
+    private static Invocation billingScope(Connection connection, Invocation request) throws SQLException {
+        if (request.runId() == null) return request;
+        // A personal turn still carries a correlation ID in the gateway protocol.
+        // Only the canonical, runless personal session is charged directly to its project.
+        var personal = one(connection, """
+            SELECT 1 FROM projects p JOIN sessions s ON s.project_id = p.id
+            WHERE p.id = ? AND p.kind = 'personal'
+              AND s.id = ? AND s.id = json_extract(p.content, '$.personalSessionId')
+              AND s.run_id IS NULL AND json_extract(s.content, '$.agentId') = ?
+              AND NOT EXISTS (SELECT 1 FROM runs WHERE project_id = p.id AND id = ?)
+            """, row -> true, request.projectId(), request.sessionId(), request.agentId(), request.runId());
+        return personal == null ? request : new Invocation(request.requestId(), request.projectId(), null,
+            request.agentId(), request.sessionId(), request.connectionId(), request.model());
+    }
+
+    public Reservation reserve(Invocation request, String fingerprint, Integer maxOutputTokens, Instant now) {
         return database().write(connection -> {
+            var call = billingScope(connection, request);
+            String scopedFingerprint = Objects.equals(call.runId(), request.runId()) ? fingerprint
+                : JSON.writeValueAsString(List.of(request.runId(), fingerprint));
             var previous = call(connection, call.requestId());
             if (previous != null) {
-                if (!call.equals(previous.invocation()) || !fingerprint.equals(previous.fingerprint())) throw new Refusal("id_conflict");
+                if (!call.equals(previous.invocation()) || !scopedFingerprint.equals(previous.fingerprint())) throw new Refusal("id_conflict");
                 throw new Refusal(previous.state().equals("pending") ? "request_in_progress" : "outcome_unknown");
             }
             if (comparisonCallsPerSide > 0 && (call.projectId() == null || call.runId() == null
@@ -307,7 +325,7 @@ public final class GatewayAccounting implements ComparisonBudgetAccess {
                 admit(connection, call.projectId(), null, tokens, money, tariff);
                 if (call.runId() != null) admitRun(connection, call, tokens, money, tariff);
             }
-            var row = new Row(call, fingerprint, now, "pending", tariff, tokens, money, null, null, null);
+            var row = new Row(call, scopedFingerprint, now, "pending", tariff, tokens, money, null, null, null);
             execute(connection, "INSERT INTO gateway_calls VALUES (?, ?, ?, ?, ?)", call.requestId(),
                 call.projectId(), call.runId(), call.connectionId(), JSON.writeValueAsString(row));
             return new Reservation(call.requestId());

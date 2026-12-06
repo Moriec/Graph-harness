@@ -24,9 +24,11 @@ import { ProjectPresets } from './project-presets';
 import { ProjectComparison } from './project-comparison';
 import { RunObservability } from './usage-dashboard';
 
-function turnStatus(state: string) {
+function turnStatus(state: string, projectKind: KernelProject['kind']) {
   switch (state) {
-    case 'budget_policy_missing': return 'Ход приостановлен. Задайте бюджет проекта и текущего запуска.';
+    case 'budget_policy_missing': return projectKind === 'personal'
+      ? 'Откройте «Инструменты» → «Бюджет» и задайте общий бюджет личного пространства.'
+      : 'Ход приостановлен. Задайте бюджет проекта и текущего запуска.';
     case 'budget_exhausted': return 'Ход приостановлен. Остатка бюджета не хватает на следующий запрос.';
     case 'budget_unverifiable': return 'Ход приостановлен. Служба не может проверить доступный бюджет.';
     default: return state;
@@ -363,7 +365,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         if (visibleSession.current === sending.sessionId) setPrompt('');
         turn.current = null;
       }
-      if (outcome.state !== 'completed' && visibleSession.current === sending.sessionId) setTurnState(turnStatus(outcome.state));
+      if (outcome.state !== 'completed' && visibleSession.current === sending.sessionId) setTurnState(turnStatus(outcome.state, project.kind));
       setTurnRefresh((value) => value + 1);
     } catch (failure) {
       if (visibleSession.current === sending.sessionId) {
