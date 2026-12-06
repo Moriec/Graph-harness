@@ -185,6 +185,12 @@ final class BoardSessions {
 
     private static KernelBoard.WorkSession begin(Connection connection, String projectId, KernelModels.Session session,
                                                  boolean ownerDirected) throws SQLException {
+        requireReady(connection, projectId, session, ownerDirected);
+        return set(connection, projectId, session.id(), RUNNING);
+    }
+
+    static void requireReady(Connection connection, String projectId, KernelModels.Session session,
+                             boolean ownerDirected) throws SQLException {
         var sessionId = session.id();
         var current = state(connection, projectId, sessionId);
         if (OUTCOME_UNKNOWN.equals(current.status())) {
@@ -200,7 +206,6 @@ final class BoardSessions {
             && !sessionId.equals(nextReady(connection, projectId, session.agentId(), comparisonRunId)))) {
             throw KernelProblem.conflict("session_not_ready", "Session is not next in the ready queue");
         }
-        return set(connection, projectId, sessionId, RUNNING);
     }
 
     static String attachTurn(Connection connection, String projectId, String sessionId, String lease, String command)

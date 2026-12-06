@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.http.HttpStatus;
 
 final class TelegramMiniAppWork {
     private static final int LIMIT = 100;
@@ -18,14 +19,15 @@ final class TelegramMiniAppWork {
         LEFT JOIN sessions s ON s.project_id=t.project_id AND s.run_id=t.run_id
           AND t.status IN ('accepted','completed') AND s.id=t.session_id
           AND json_extract(s.content,'$.agentId')=t.assignee_agent_id
+          AND s.id=json_extract(t.content,'$.sessionId')
         """;
 
     record Task(String projectId, String projectName, String taskId, String title, String status, String agentName, boolean canOpen) {}
     record Decision(String projectId, String projectName, String title, String goal) {}
     record Overview(List<Decision> decisions, List<Task> tasks, boolean truncated) {}
     record Message(String role, String text) {}
-    record Conversation(String projectName, String title, List<Message> messages, boolean truncated) {}
-    private record Target(String projectName, String title, String session) {}
+    record Conversation(String projectName, String title, List<Message> messages, boolean truncated, boolean canWrite) {}
+    private record Target(String projectName, String title, String session, boolean active) {}
     private record Excerpt(String role, String text, boolean truncated) {}
 
     private TelegramMiniAppWork() {}
@@ -79,14 +81,7 @@ final class TelegramMiniAppWork {
     }
 
     static Conversation conversation(Connection db, String project, String task) throws SQLException {
-        if (project == null || project.isBlank() || project.length() > 200 || task == null || task.isBlank() || task.length() > 200) {
-            throw KernelProblem.invalid("Укажите проект и поручение.");
-        }
-        if (!hasTable(db, "board_tasks")) throw KernelProblem.missing("Task conversation");
-        var target = one(db, "SELECT p.directory,substr(json_extract(t.content,'$.title'),1,280),s.id " + TASK_SESSION
-            + " WHERE t.project_id=? AND t.id=?", row -> new Target(projectName(row.getString(1)), row.getString(2),
-                row.getString(3)), project, task);
-        if (target == null || target.session() == null) throw KernelProblem.missing("Task conversation");
+        var target = target(db, project, task);
         var excerpts = list(db, """
             SELECT json_extract(content,'$.role'),substr(json_extract(content,'$.text'),1,?),length(json_extract(content,'$.text'))>?
             FROM messages WHERE project_id=? AND session_id=? AND json_extract(content,'$.role') IN ('assistant','user')
@@ -95,8 +90,43 @@ final class TelegramMiniAppWork {
             MESSAGE_CHARS, MESSAGE_CHARS, project, target.session(), LIMIT + 1);
         var page = firstPage(excerpts).reversed();
         boolean truncated = excerpts.size() > LIMIT || page.stream().anyMatch(Excerpt::truncated);
-        return new Conversation(target.projectName(), target.title(),
-            page.stream().map(m -> new Message(m.role(), m.truncated() ? m.text() + "…" : m.text())).toList(), truncated);
+        var messages = page.stream().map(m -> new Message(m.role(), m.truncated() ? m.text() + "…" : m.text())).toList();
+        return new Conversation(target.projectName(), target.title(), messages, truncated,
+            target.active() && canBeginTurn(db, project, target.session()));
+    }
+
+    private static boolean canBeginTurn(Connection db, String project, String sessionId) throws SQLException {
+        var session = KernelStore.session(db, project, sessionId);
+        try {
+            RunDelegation.requireInteractiveSession(db, project, sessionId, session.runId());
+            BoardSessions.requireReady(db, project, session, false);
+            return true;
+        } catch (KernelProblem denied) {
+            if (denied.status == HttpStatus.NOT_FOUND || denied.status == HttpStatus.CONFLICT) return false;
+            throw denied;
+        }
+    }
+
+    static String writableSession(Connection db, String project, String task) throws SQLException {
+        var target = target(db, project, task);
+        if (!target.active()) throw KernelProblem.conflict("task_unavailable", "Поручение закрыто для сообщений.");
+        return target.session();
+    }
+
+    private static Target target(Connection db, String project, String task) throws SQLException {
+        if (project == null || project.isBlank() || project.length() > 200 || task == null || task.isBlank() || task.length() > 200) {
+            throw KernelProblem.invalid("Укажите проект и поручение.");
+        }
+        if (!hasTable(db, "board_tasks")) throw KernelProblem.missing("Task conversation");
+        var target = one(db, """
+            SELECT p.directory,substr(json_extract(t.content,'$.title'),1,280),s.id,
+                t.status='accepted' AND NOT EXISTS (SELECT 1 FROM stopped_runs x
+                    WHERE x.project_id=t.project_id AND x.run_id=t.run_id)
+            """ + TASK_SESSION
+            + " WHERE t.project_id=? AND t.id=?", row -> new Target(projectName(row.getString(1)), row.getString(2),
+                row.getString(3), row.getBoolean(4)), project, task);
+        if (target == null || target.session() == null) throw KernelProblem.missing("Task conversation");
+        return target;
     }
 
     private static String projectName(String directory) {

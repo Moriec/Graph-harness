@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mobile owner turn test</title>
+<iframe title="Telegram Mini App" src="/miniapp/" style="width:390px;height:844px;border:0"></iframe>
+<output id="result">Running</output>
+<script>
+(async () => {
+  const frame = document.querySelector('iframe');
+  const doc = () => frame.contentDocument;
+  const field = () => doc().querySelector('textarea');
+  const send = () => doc().querySelector('form button');
+  const task = project => doc().querySelector('button[data-project="' + project + '"]');
+  const until = async (predicate, reason) => {
+    for (let i = 0; i < 250; i++) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw Error(reason);
+  };
+  const check = (v, reason) => { if (!v) throw Error(reason); };
+  const setText = text => {
+    field().value = text;
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  try {
+    await until(() => task('p-b'), 'no overview');
+    task('p-b').click();
+    await until(field, 'owner has no composer on an empty conversation');
+    setText('  ');
+    check(send().disabled, 'blank message enabled');
+    setText('Проверь главу');
+    const before = field();
+    Object.defineProperty(doc(), 'hidden', { value: false, configurable: true });
+    doc().dispatchEvent(new Event('visibilitychange'));
+    await until(() => field() && field() !== before, 'visibility refresh incomplete');
+    check(field().value === 'Проверь главу', 'visibility refresh discarded the draft');
+    doc().querySelector('#back').click();
+    await until(() => task('p-a'), 'no overview on back');
+    task('p-a').click();
+    await until(() => doc().body.innerText.includes('пока нет сообщений'), 'read-only view missing');
+    check(!field(), 'composer on read-only conversation with same task id');
+    doc().querySelector('#back').click();
+    await until(() => task('p-b'), 'no overview on second back');
+    task('p-b').click();
+    await until(field, 'owner composer missing on return');
+    check(field().value === 'Проверь главу', 'navigation discarded the draft');
+    const form = field().form;
+    send().click();
+    form.requestSubmit();
+    await until(() => doc().body.innerText.includes('подтвердить'), 'unknown delivery status missing');
+    check(field().value === 'Проверь главу', 'unknown delivery discarded text');
+    doc().querySelector('#refresh').click();
+    await until(() => field() && !send().disabled, 'retry unavailable after refresh');
+    send().click();
+    await until(() => doc().body.innerText.includes('выполняется') && field() && !send().disabled, 'running cannot be rechecked');
+    send().click();
+    await until(() => doc().body.innerText.includes('Глава проверена.'), 'persisted agent reply missing');
+    check(field().value === '', 'confirmed draft still in composer');
+    setText('Проверь главу');
+    send().click();
+    await until(() => doc().body.innerText.includes('бюджета'), 'budget pause not displayed');
+    check(doc().documentElement.scrollWidth <= 390, 'composer overflows mobile viewport');
+    document.querySelector('#result').textContent = 'PASS';
+  } catch (e) { document.querySelector('#result').textContent = 'FAIL ' + e.message; }
+})();
+</script>

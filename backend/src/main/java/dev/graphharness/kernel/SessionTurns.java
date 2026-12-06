@@ -60,17 +60,22 @@ final class SessionTurns {
     }
 
     Outcome execute(String project,String sessionId,Input input) {
-        return execute(project, sessionId, input, null);
+        return execute(project, sessionId, input, null, null);
+    }
+
+    Outcome executeAuthorized(String project, String sessionId, Input input, KernelDatabase.Operation<String> resolveSession) {
+        return execute(project, sessionId, input, null, resolveSession);
     }
 
     record DelegatedOutcome(Outcome outcome, boolean edited) {}
 
     DelegatedOutcome executeDelegated(String project, String sessionId, Input input) {
         var edited = new AtomicBoolean();
-        return new DelegatedOutcome(execute(project, sessionId, input, edited), edited.get());
+        return new DelegatedOutcome(execute(project, sessionId, input, edited, null), edited.get());
     }
 
-    private Outcome execute(String project, String sessionId, Input input, AtomicBoolean edited) {
+    private Outcome execute(String project, String sessionId, Input input, AtomicBoolean edited,
+                            KernelDatabase.Operation<String> resolveSession) {
         boolean delegated = edited != null;
         if (input == null || input.commandId() == null || input.commandId().isBlank()
                 || input.commandId().length() > 200 || input.text() == null || input.text().isBlank()
@@ -82,7 +87,7 @@ final class SessionTurns {
         if (assignedBudget != null && !comparisonBudgets.registered(assignedBudget)) {
             return new Outcome("budget_policy_missing", null, List.of());
         }
-        var reservation = journal.begin(project,sessionId,input,delegated);
+        var reservation = journal.begin(project, sessionId, input, delegated, resolveSession);
         if (reservation.prior() != null) return reservation.prior();
         var key = new Key(project,sessionId,input.commandId());
         var cancelled = new AtomicBoolean();

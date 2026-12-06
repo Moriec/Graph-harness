@@ -9,6 +9,11 @@ const back = document.querySelector('#back');
 let selectedTask = null;
 let pending;
 let returnToTask;
+const drafts = new Map();
+
+function taskKey(task) {
+  return JSON.stringify([task.projectId, task.taskId]);
+}
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -104,7 +109,7 @@ function overview(data) {
   }
 }
 
-function conversation(data) {
+function conversation(data, task) {
   title.textContent = data.title;
   project.textContent = data.projectName;
   project.hidden = false;
@@ -112,20 +117,133 @@ function conversation(data) {
   if (data.truncated) content.append(element('p', 'Показаны последние сообщения.', 'limit'));
   if (!data.messages.length) {
     content.append(element('p', 'В этом разговоре пока нет сообщений.', 'empty'));
-    return;
+  } else content.append(messageList(data.messages));
+  const key = taskKey(task);
+  let draft = drafts.get(key);
+  if (data.canWrite) {
+    if (!draft) {
+      draft = { text: '', command: null, sending: false, notice: '' };
+      drafts.set(key, draft);
+    }
+    content.append(composer(task, draft));
+  } else {
+    if (draft?.notice) content.append(status(draft.notice));
+    content.append(element('p', 'Разговор доступен только для чтения.', 'limit'));
   }
+}
+
+function messageList(messages) {
   const list = element('ol', undefined, 'messages');
   list.setAttribute('aria-label', 'Сообщения разговора');
   const labels = { user: 'Пользователь', assistant: 'Агент', tool: 'Инструмент', system: 'Система' };
-  for (const message of data.messages) {
+  for (const message of messages) {
     const item = element('li', undefined, message.role === 'user' ? 'owner' : '');
     item.append(element('strong', labels[message.role] || 'Сообщение'), element('p', message.text));
     list.append(item);
   }
-  content.append(list);
+  return list;
 }
 
-async function load() {
+function turnNotice(state) {
+  switch (state) {
+    case 'completed': return '';
+    case 'running': return 'Ход выполняется. Можно проверить его состояние.';
+    case 'budget_policy_missing': return 'Ход приостановлен. Задайте бюджет проекта и текущего запуска.';
+    case 'budget_exhausted': return 'Ход приостановлен. Остатка бюджета не хватает на следующий запрос.';
+    case 'budget_unverifiable': return 'Ход приостановлен. Служба не может проверить доступный бюджет.';
+    case 'outcome_unknown': return 'Исход хода неизвестен. Проверьте историю разговора.';
+    default: return 'Состояние хода: ' + state;
+  }
+}
+
+function composer(task, draft) {
+  const form = element('form', undefined, 'composer');
+  const label = element('label', 'Сообщение агенту');
+  const field = element('textarea');
+  label.htmlFor = field.id = 'message-text';
+  field.rows = 3;
+  field.maxLength = 4000;
+  field.value = draft.text;
+  const submit = element('button');
+  submit.type = 'submit';
+  const notice = status('');
+  form.append(label, field, notice, submit);
+
+  function render() {
+    field.readOnly = draft.sending;
+    submit.disabled = draft.sending || !draft.text.trim();
+    const retry = draft.command?.text === draft.text.trim();
+    submit.textContent = draft.sending ? 'Отправляем…' : retry ? 'Проверить отправку' : 'Отправить';
+    notice.textContent = draft.notice;
+    notice.hidden = !draft.notice;
+  }
+  field.addEventListener('input', () => {
+    draft.text = field.value;
+    render();
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const text = draft.text.trim();
+    if (!form.isConnected || draft.sending || !text) return;
+    if (draft.command?.text !== text) draft.command = { commandId: crypto.randomUUID(), text };
+    draft.sending = true;
+    draft.notice = '';
+    render();
+    let refreshHistory = true;
+    const key = taskKey(task);
+    try {
+      const response = await fetch('./message', {
+        method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData: telegram.initData, ...task, ...draft.command }),
+      });
+      if ([401, 403].includes(response.status)) {
+        denyAccess();
+        return;
+      }
+      if (response.status === 404 || response.status === 409) {
+        draft.notice = 'Сейчас отправить сообщение в этот разговор нельзя.';
+      } else if (response.status === 400) {
+        draft.notice = 'Служба отклонила сообщение. Проверьте текст перед отправкой.';
+        draft.command = null;
+      } else {
+        if (!response.ok) throw Error();
+        const { state } = await response.json();
+        if (typeof state !== 'string' || !state) throw Error();
+        draft.notice = turnNotice(state);
+        if (state !== 'running') {
+          draft.command = null;
+          draft.text = '';
+        }
+      }
+    } catch {
+      draft.notice = 'Не удалось подтвердить отправку. Проверьте её с тем же текстом.';
+      refreshHistory = false;
+    } finally {
+      draft.sending = false;
+      if (drafts.get(key) === draft && selectedTask && taskKey(selectedTask) === key) {
+        if (refreshHistory || !form.isConnected) load(true);
+        else render();
+      }
+    }
+  });
+  render();
+  return form;
+}
+
+function denyAccess() {
+  drafts.clear();
+  pending?.abort();
+  pending = null;
+  title.textContent = selectedTask ? 'Разговор' : 'Обзор поручений';
+  project.hidden = true;
+  project.textContent = '';
+  refresh.hidden = true;
+  content.setAttribute('aria-busy', 'false');
+  content.replaceChildren(status('Доступ закрыт. Откройте Mini App заново из личного чата с привязанным Telegram-ботом.'));
+}
+
+async function load(revealLatest = false) {
   pending?.abort();
   const controller = new AbortController();
   pending = controller;
@@ -152,7 +270,7 @@ async function load() {
     });
     if (pending !== controller) return;
     if ([401, 403].includes(response.status)) {
-      content.replaceChildren(status('Доступ закрыт. Откройте Mini App заново из личного чата с привязанным Telegram-ботом.'));
+      denyAccess();
       return;
     }
     if (response.status === 404 && task) {
@@ -162,8 +280,10 @@ async function load() {
     if (!response.ok) throw Error();
     const data = await response.json();
     if (pending !== controller) return;
-    if (task) conversation(data);
-    else overview(data);
+    if (task) {
+      conversation(data, task);
+      if (revealLatest === true) content.lastElementChild?.scrollIntoView({ block: 'end' });
+    } else overview(data);
     refresh.hidden = false;
   } catch {
     if (controller.signal.aborted || pending !== controller) return;

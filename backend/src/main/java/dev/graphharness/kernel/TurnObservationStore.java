@@ -162,7 +162,7 @@ final class TurnObservationStore {
         });
     }
 
-    private static String safeState(String state) {
+    static String safeState(String state) {
         return state != null && KNOWN_STATES.contains(state) ? state : "error";
     }
 

@@ -47,10 +47,10 @@ class LocalApiTokenFilter extends OncePerRequestFilter {
         var path = request.getRequestURI();
         boolean miniAsset = "GET".equals(request.getMethod())
             && ("/miniapp/".equals(path) || "/miniapp/app.js".equals(path) || "/miniapp/style.css".equals(path));
-        boolean miniRead = "POST".equals(request.getMethod())
-            && ("/miniapp/overview".equals(path) || "/miniapp/conversation".equals(path));
-        if (miniAsset || miniRead) {
-            // These two reads authenticate signed Telegram launch data in the controller.
+        boolean miniRequest = "POST".equals(request.getMethod())
+            && ("/miniapp/overview".equals(path) || "/miniapp/conversation".equals(path) || "/miniapp/message".equals(path));
+        if (miniAsset || miniRequest) {
+            // The Mini App API authenticates signed Telegram launch data in the controller.
             response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
             response.setHeader("Referrer-Policy", "no-referrer");
             response.setHeader("X-Content-Type-Options", "nosniff");
