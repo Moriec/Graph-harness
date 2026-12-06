@@ -56,7 +56,7 @@ class ProjectFileTurnTest {
             };
             return new Reply(request.requestId(),answer,Telemetry.unknown());
         };
-        var turns = new SessionTurns(store,gateway,List.of(new ProjectFileTools(manager)));
+        var turns = new SessionTurns(store,gateway,List.of(new ProjectFileTools(manager, store)));
         assertEquals(state,turns.execute(project.id(),run.entrySessionId(),new SessionTurns.Input("cmd","edit")).state());
         assertEquals(source,Files.readString(repo.resolve("src/form")));
         assertEquals(expected,Files.readString(manager.prepare(project,run).copy().resolve("src/form")));

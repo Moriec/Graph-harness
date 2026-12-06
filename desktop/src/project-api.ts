@@ -3,6 +3,7 @@ import { agentTemplatesApi } from './agent-template-api';
 import type { AgentTemplateAdd, AgentTemplateSelection } from './agent-template-api';
 import type { BudgetInput, Harness } from './llm';
 import type { DocumentEdit } from './project-document-api';
+import type { DelegationInput } from './delegation-api';
 import type { MemoryFilter } from './project-owner-api';
 
 export interface KernelProject {
@@ -11,7 +12,7 @@ export interface KernelProject {
   directory: string | null;
   personalSessionId: string | null;
 }
-export interface KernelRun { id: string; goal: string; entrySessionId: string; responsibleAgentId: string; gitBase?: string | null; }
+export interface KernelRun { id: string; goal: string; criteria?: string[]; entrySessionId: string; responsibleAgentId: string; gitBase?: string | null; }
 export interface KernelSession { id: string; runId: string | null; agentId: string; }
 export interface KernelEvent { cursor: string; type: string; data?: unknown; }
 export interface KernelMessage { id: string; role: string; text: string; }
@@ -65,7 +66,7 @@ export interface KernelTask {
   assigneeAgentId: string | null;
   sessionId: string | null;
   dependencies: string[];
-  status: 'open' | 'accepted' | 'completed' | 'stopped';
+  status: 'open' | 'accepted' | 'completed' | 'failed' | 'stopped';
   transferToAgentId: string | null;
   result: string | null;
 }
@@ -233,6 +234,7 @@ export function projectApi(api: Harness, targetId: number) {
       memoryProposals: (sessionId: string) => api.getMemoryProposals(targetId, id, sessionId),
       confirmMemoryProposal: (sessionId: string, proposalId: string) => api.confirmMemoryProposal(targetId, id, sessionId, proposalId),
       skipMemoryProposal: (sessionId: string, proposalId: string) => api.skipMemoryProposal(targetId, id, sessionId, proposalId),
+      forgetMemoryProposal: (sessionId: string, proposalId: string) => api.forgetMemoryProposal(targetId, id, sessionId, proposalId),
       savedConversationMemory: (sessionId: string) => api.getSavedConversationMemory(targetId, id, sessionId),
       deletePersonalSession: (sessionId: string, commandId: string, forgetMemoryIds: string[]) =>
         api.deletePersonalSession(targetId, id, sessionId, commandId, forgetMemoryIds),
@@ -244,7 +246,9 @@ export function projectApi(api: Harness, targetId: number) {
       snapshot: () => api.getKernelSnapshot(targetId, id),
       changes: (cursor: string) => api.getKernelChanges(targetId, id, cursor),
       messages: (sessionId: string) => api.getKernelMessages(targetId, id, sessionId),
-      startRun: (commandId: string, goal: string) => api.startKernelRun(targetId, id, commandId, goal),
+      startRun: (commandId: string, goal: string, criteria?: string[]) => api.startKernelRun(targetId, id, commandId, goal, criteria),
+      startDelegation: (runId: string, input: DelegationInput) => api.startDelegation(targetId, id, runId, input),
+      delegation: (runId: string) => api.getDelegation(targetId, id, runId),
       documents: () => api.getProjectDocuments(targetId, id),
       document: (skill: string | null) => api.getProjectDocument(targetId, id, skill),
       saveDocument: (edit: DocumentEdit) => api.saveProjectDocument(targetId, id, edit),

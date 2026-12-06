@@ -184,7 +184,7 @@ final class BoardSessions {
     }
 
     private static KernelBoard.WorkSession begin(Connection connection, String projectId, KernelModels.Session session,
-                                                 boolean interactivePersonal) throws SQLException {
+                                                 boolean ownerDirected) throws SQLException {
         var sessionId = session.id();
         var current = state(connection, projectId, sessionId);
         if (OUTCOME_UNKNOWN.equals(current.status())) {
@@ -196,7 +196,7 @@ final class BoardSessions {
             throw KernelProblem.conflict("agent_model_busy", "Agent model slot is occupied");
         }
         String comparisonRunId = pinned == null ? null : session.runId();
-        if (!READY.equals(current.status()) || (!interactivePersonal
+        if (!READY.equals(current.status()) || (!ownerDirected
             && !sessionId.equals(nextReady(connection, projectId, session.agentId(), comparisonRunId)))) {
             throw KernelProblem.conflict("session_not_ready", "Session is not next in the ready queue");
         }
@@ -205,13 +205,18 @@ final class BoardSessions {
 
     static String attachTurn(Connection connection, String projectId, String sessionId, String lease, String command)
         throws SQLException {
+        return attachTurn(connection, projectId, sessionId, lease, command, false);
+    }
+
+    static String attachTurn(Connection connection, String projectId, String sessionId, String lease, String command,
+                             boolean delegated) throws SQLException {
         var session = session(connection, projectId, sessionId);
         requireRunning(connection, projectId, session.runId());
         String activeLease = lease;
         if (activeLease == null) {
             boolean interactivePersonal = session.runId() == null
                 && session.isPersonalConversation(KernelStore.project(connection, projectId));
-            activeLease = begin(connection, projectId, session, interactivePersonal).leaseId();
+            activeLease = begin(connection, projectId, session, interactivePersonal || delegated).leaseId();
         }
         var current = active(connection, projectId, sessionId, activeLease, null);
         GraphPermissions.agent(graphForRun(connection, projectId, session.runId()), session.agentId());

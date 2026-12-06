@@ -65,6 +65,11 @@ function persistViewport(projectId: string, value: Viewport) {
   }
 }
 
+const memoryPermissions = [
+  { id: 'memory_search', label: 'Искать записи в памяти' },
+  { id: 'memory_propose', label: 'Предлагать сохранение и удаление записей памяти' },
+] as const;
+
 const personalPermissions = [
   { id: 'personal_schedule', label: 'Читать внешнее расписание' },
   { id: 'personal_calendar_read', label: 'Читать личный календарь и передавать сведения модели' },
@@ -212,6 +217,10 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
       effort !== existing?.route?.effort;
     const instructions = String(form.get('instructions') ?? '');
     const selectedTools = form.getAll('permissions').map(String);
+    if (selectedTools.includes('file_edit') && !selectedTools.includes('file_read')) {
+      setError('Чтобы изменять файлы рабочей копии, разрешите агенту читать файлы проекта.');
+      return;
+    }
     const skills = form.getAll('skillRefs').map(String);
     if (skills.length > 32) {
       setError('Выберите до 32 навыков для одного агента.');
@@ -221,8 +230,8 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
       setError('Чтобы агент мог использовать выбранный навык, разрешите ему читать файлы проекта.');
       return;
     }
-    const shownTools = ['read_goal', 'list_peers', ...form.getAll('managedPermission').map(String)];
-    if (snapshot.project.kind === 'repository') shownTools.push('file_read');
+    const shownTools = ['read_goal', 'list_peers', ...memoryPermissions.map(({ id }) => id), ...form.getAll('managedPermission').map(String)];
+    if (snapshot.project.kind === 'repository') shownTools.push('file_read', 'file_edit', 'file_tree');
     if (snapshot.project.kind === 'personal') shownTools.push(...personalPermissions.map(({ id }) => id));
     const permissions = [...new Set([...(existing?.permissions ?? []).filter((id) =>
       !shownTools.includes(id)), ...selectedTools])];
@@ -425,8 +434,12 @@ function AgentForm({ project, llm, active, agent, isEntry, personal, editable, o
     {!agent?.route?.connectionId && agent?.model && <p className="field-note">Прежняя модель без подключения: {agent.model}</p>}
     <label>Инструкции <textarea name="instructions" defaultValue={agent?.instructions} /></label>
     {!personal && <>
+      <label className="checkbox"><input type="checkbox" name="permissions" value="file_tree"
+        defaultChecked={agent?.permissions?.includes('file_tree')} /> Просматривать каталоги рабочей копии</label>
       <label className="checkbox"><input type="checkbox" name="permissions" value="file_read"
         defaultChecked={agent?.permissions?.includes('file_read')} /> Читать файлы проекта с правилами AGENTS.md и выбранными навыками</label>
+      <label className="checkbox"><input type="checkbox" name="permissions" value="file_edit"
+        defaultChecked={agent?.permissions?.includes('file_edit')} /> Изменять файлы рабочей копии запуска</label>
       {active && <ProjectSkillFields project={project} selected={agent?.skillRefs ?? []} disabled={!editable} />}
     </>}
     <VertexMcp project={project} agent={agent} active={active} />
@@ -434,6 +447,9 @@ function AgentForm({ project, llm, active, agent, isEntry, personal, editable, o
       defaultChecked={agent?.permissions?.includes('read_goal')} /> Читать цель</label>
     <label className="checkbox"><input type="checkbox" name="permissions" value="list_peers"
       defaultChecked={agent?.permissions?.includes('list_peers')} /> Читать соседей</label>
+    {memoryPermissions.map(({ id, label }) => <label key={id} className="checkbox">
+      <input type="checkbox" name="permissions" value={id} defaultChecked={agent?.permissions?.includes(id)} /> {label}
+    </label>)}
     {personal && personalPermissions.map(({ id, label }) => <label key={id} className="checkbox">
       <input type="checkbox" name="permissions" value={id} defaultChecked={agent?.permissions?.includes(id)} /> {label}
     </label>)}

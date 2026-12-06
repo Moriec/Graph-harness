@@ -1,0 +1,133 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Delegated work regression</title>
+<div id="root"></div><output id="result">Running</output>
+<script type="module">
+  import { act, createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { NewWork } from '../../src/new-work.tsx';
+  import { ProjectDelegation } from '../../src/project-delegation.tsx';
+  import { WorkOverview } from '../../src/work-overview.tsx';
+  import { ProjectBoard } from '../../src/project-board.tsx';
+
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const query = selector => document.querySelector(selector);
+  const root = createRoot(query('#root'));
+  const render = (component, props) => act(async () => root.render(createElement(component, props)));
+  const agents = [
+    { id: 'plain', name: 'Читатель', permissions: ['file_read'], route: { model: 'x', connectionId: 'y' } },
+    { id: 'dev', name: 'Исполнитель', permissions: ['file_read', 'file_edit'], route: { model: 'x', connectionId: 'y' } },
+    { id: 'unrouted', name: 'Без маршрута', permissions: ['file_edit', 'file_read'] },
+  ];
+  const snapshot = { graph: { agents, entryAgentId: 'plain' }, runs: [], sessions: [] };
+  const starts = [], runs = [], budgets = [], published = [];
+  let projectBudget = null, runBudget = null, opened, current;
+  const api = {
+    readBudget: async id => id ? runBudget : projectBudget,
+    saveBudget: async (id, policy) => {
+      budgets.push({ id, policy });
+      if (id) runBudget = { policy };
+      else projectBudget = { policy };
+    },
+    startRun: async (commandId, goal, criteria) => {
+      runs.push({ commandId, goal, criteria });
+      return { id: 'run', goal, entrySessionId: 'entry' };
+    },
+    startDelegation: async (id, body) => {
+      starts.push({ id, ...body });
+      if (starts.length === 1) throw Error('Связь прервана');
+      return { sessionId: 'executor' };
+    },
+    delegation: async id => { check(id === 'run', 'Wrong run read'); return current; },
+    acceptance: async () => ({ patches: [{ version: 1, diff: '-old\n+fixed' }, { version: 2, diff: 'other patch' }] }),
+    workDecisions: async () => ({ commands: [], patches: [] }),
+    publish: async (id, body) => { published.push(body); return { id: 'task' }; },
+  };
+  function check(condition, message) { if (!condition) throw Error(message); }
+  async function type(name, text) {
+    const el = query('[name="' + name + '"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, text);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  const click = selector => act(async () => query(selector).click());
+  const submit = () => click('.new-work form button[type=submit]');
+  try {
+    const formProps = { api, snapshot, ready: true, onStarted: (run, session) => { opened = { run, session }; },
+      onPublished: () => {} };
+    await render(NewWork, formProps);
+    check(query('[name=developer]').options.length === 1 && query('[name=developer]').value === 'dev', 'Wrong agent filter');
+    await type('goal', 'Исправить файл');
+    await type('expected', 'Проверка проходит');
+    await type('checkScript', 'sh test.sh');
+    await type('runTokens', '48000');
+    await submit();
+    check(!runs.length && query('.new-work h3')?.textContent === 'Бюджет проекта', 'Missing project budget must stop before creating the run');
+    await click('.new-work section input[type=checkbox]');
+    await click('.new-work section button[type=submit]');
+    await submit();
+    check(query('[role=alert]').textContent.includes('Связь прервана'), 'Missing start error');
+    await act(async () => {
+      const form = query('.new-work form');
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    check(starts.length === 2 && starts[0].commandId === starts[1].commandId, 'Retry changed start identity or double-submitted');
+    check(runs.length === 2 && runs[0].commandId === runs[1].commandId && runs[0].criteria[0] === 'Проверка проходит', 'Duplicate or wrong run');
+    check(starts[1].checkScript === 'sh test.sh' && starts[1].agentId === 'dev' && opened?.session === 'executor', 'Missing executor or check');
+    check(budgets.length === 2 && budgets[1].id === 'run' && budgets[1].policy.tokenLimit === 48000, 'Wrong budget scope or retry');
+    check(!published.length, 'Started work also published the manual task');
+    current = { ...starts[1], state: 'developing', attempt: 1 };
+    const statusProps = { project: api, runId: 'run', ready: true, agentName: () => 'Исполнитель' };
+    await render(ProjectDelegation, statusProps);
+    check(query('[role=status]').textContent.includes('Агент работает'), 'Missing progress');
+    current = { ...current, state: 'failed', attempt: 2, patchVersion: 1, exitCode: 17, output: 'failed assertion', reason: 'failed check' };
+    await click('[aria-label="Ход поручения"] button');
+    function checkResult() {
+      const result = query('[aria-label="Ход поручения"]').textContent;
+      check(result.includes('Поручение не выполнено') && result.includes('Попытка 2') && result.includes('17') &&
+        result.includes('failed assertion') && result.includes('+fixed') && !result.includes('other patch'), 'Wrong check outcome or patch');
+    }
+    checkResult();
+    let restored;
+    await render(WorkOverview, { project: api, snapshot: { ...snapshot, runs: [opened.run] }, tasks: [], activity: {}, ready: true,
+      activePage: true, boardLoaded: true, onRun: run => { restored = run; } });
+    await click('details summary');
+    await click('[data-work-id=run]');
+    check(restored?.id === 'run', 'Cannot reopen run from overview');
+    await render(ProjectDelegation, statusProps);
+    checkResult();
+    check(starts.length === 2, 'Read-only refresh launched more work');
+    await render(NewWork, formProps);
+    await act(async () => { const mode = query('select'); mode.value = 'publish'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
+    await type('goal', 'Только карточка');
+    await type('expected', 'Опубликована');
+    await submit();
+    check(published.length === 1 && starts.length === 2, 'Publish-only mode launched a delegation');
+    const tasks = ['generated', 'manual'].map(id => ({
+      id, title: id, runId: 'run', expectedResult: 'ok', status: 'accepted', sessionId: 's-' + id, dependencies: [],
+    }));
+    let completed = 0;
+    api.complete = async id => { completed++; return tasks.find(task => task.id === id); };
+    const board = (selectedTask, cursor) => render(ProjectBoard, { snapshot: { ...snapshot, cursor }, tasks, project: api,
+      selectedTask, ready: true, onSelect: () => {}, onChanged: () => {} });
+    for (const state of ['queued', 'developing', 'checking']) {
+      current = { ...current, state, taskId: 'generated' };
+      await board('generated', state);
+      check(query('.selected-task button[type=submit]').disabled, 'Enabled manual completion during ' + state);
+      await act(async () => query('.selected-task form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      check(completed === 0, 'Bypassed active delegation lock');
+    }
+    await board('manual', 'checking');
+    check(!query('.selected-task button[type=submit]').disabled, 'Sibling task in same run was locked');
+    await type('result', 'Выполнено');
+    await click('.selected-task button[type=submit]');
+    check(completed === 1, 'Ordinary task completion failed');
+    await act(async () => root.unmount());
+    query('#result').textContent = 'PASS';
+  } catch (error) {
+    query('#result').textContent = 'FAIL: ' + error.message;
+    throw error;
+  }
+</script>

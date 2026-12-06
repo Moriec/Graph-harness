@@ -88,6 +88,66 @@ class PersonalTurnToolsTest {
     }
 
     @Test
+    void agentSearchesForTheExactFindingAndOnlyTheOwnerCanForgetIt() throws Exception {
+        var personal = store.openPersonal();
+        String project = personal.id();
+        String session = store.openPersonalSession(project, new KernelModels.OpenPersonalSession("forget-conversation")).id();
+        var index = new MemoryStore(store, new MemoryEmbedder() {
+            public String model() { return "forget-test"; }
+            public float[] embed(String text, boolean query) { return new float[]{1, 0}; }
+        });
+        var source = store.appendMessage(project, session, new KernelModels.AppendMessage("cover", "user", "Amber cover"));
+        var saved = index.propose(project, session,
+            new MemoryStore.Propose("cover-save", source.id(), "decision", "Use an amber cover", null));
+        index.confirm(project, session, saved.id(), true);
+        var tools = List.<AgentCapability>of(new MemoryTools(index));
+        for (String grant : List.of("memory_search", "memory_propose")) {
+            configure(personal, grant);
+            var denied = new SessionTurns(store, request -> {
+                assertThat(request.tools()).extracting(tool -> tool.name()).doesNotContain("memory_propose_forget");
+                return reply(request, new Call("forged-" + grant, "memory_propose_forget", Map.of("findingId", saved.id())));
+            }, tools);
+            assertThat(denied.execute(project, session, input("forget-denied-" + grant)).state()).isEqualTo("permission_denied");
+        }
+        configure(personal, "memory_search", "memory_propose");
+        var calls = new AtomicInteger();
+        var turns = new SessionTurns(store, request -> {
+            var last = request.messages().getLast();
+            return switch (calls.getAndIncrement()) {
+                case 0 -> reply(request, new Call("find-cover", "memory_search", Map.of("query", "cover colour")));
+                case 1 -> {
+                    var finding = JSON.readTree(last.content()).get(0).path("finding");
+                    assertThat(finding.path("text").asString()).isEqualTo(saved.text());
+                    yield reply(request, new Call("forget-cover", "memory_propose_forget", Map.of("findingId", finding.path("id").asString())));
+                }
+                default -> {
+                    assertThat(JSON.readTree(last.content()).path("state").asString()).isEqualTo("waiting_for_owner");
+                    yield new Reply(request.requestId(), Message.assistant("Please confirm", List.of(), null), Telemetry.unknown());
+                }
+            };
+        }, tools);
+        var prompt = new SessionTurns.Input("forget-cover-turn", "Forget the cover colour");
+        assertThat(turns.execute(project, session, prompt).state()).isEqualTo("completed");
+        String proposalId = index.pending(project, session).getFirst().id();
+        assertThat(index.review(project, session, proposalId).messageId()).isEqualTo(store.messages(project, session).stream()
+            .filter(m -> m.text().equals(prompt.text())).findFirst().orElseThrow().id());
+        var confirm = new SessionTurns(store, request -> reply(request,
+            new Call("forged-confirm", "memory_forget", Map.of("id", proposalId))), tools);
+        assertThat(confirm.execute(project, session, input("agent-forget")).state()).isEqualTo("permission_denied");
+        var endpoint = URI.create("http://127.0.0.1:" + port + "/api/v1/kernel/projects/" + project
+            + "/sessions/" + session + "/memory/proposals/" + proposalId + "/forget");
+        try (var client = HttpClient.newHttpClient()) {
+            var owner = HttpRequest.newBuilder(endpoint).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"confirmed\":true}"));
+            assertThat(client.send(owner.build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(401);
+            assertThat(index.saved(project, session)).hasSize(1);
+            owner.header("Authorization", "Bearer " + TOKEN);
+            assertThat(client.send(owner.build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(204);
+            assertThat(index.saved(project, session)).isEmpty();
+        }
+    }
+
+    @Test
     void personalSessionUsesTheScopedScheduleToolInTheCommonTurn() {
         var personal = store.openPersonal();
         configure(personal, "personal_schedule");

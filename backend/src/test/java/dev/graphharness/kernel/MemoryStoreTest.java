@@ -60,6 +60,58 @@ class MemoryStoreTest {
     }
 
     @Test
+    void forgetsExactlyOneConfirmedFindingWithoutReplayingItsSaveOrDeletingItsConversation() {
+        var path = temp.resolve("forget.sqlite");
+        var kernel = new KernelStore(path);
+        var project = kernel.openPersonal();
+        String id = project.id(), sourceSession = project.personalSessionId();
+        var session = kernel.openPersonalSession(id, new KernelModels.OpenPersonalSession("other")).id();
+        var source = kernel.appendMessage(id, sourceSession, new KernelModels.AppendMessage("origin", "user", "courier pickup"));
+        var request = kernel.appendMessage(id, session, new KernelModels.AppendMessage("request", "user", "forget pickup"));
+        var memory = new MemoryStore(kernel, TEST_INDEX);
+        var save = new MemoryStore.Propose("save", source.id(), "finding", "courier pickup", null);
+        var target = memory.propose(id, sourceSession, save).id();
+        memory.confirm(id, sourceSession, target, true);
+        var other = memory.propose(id, sourceSession,
+            new MemoryStore.Propose("keep", source.id(), "finding", "courier pickup", null)).id();
+        memory.confirm(id, sourceSession, other, true);
+
+        var input = new MemoryStore.ProposeForget("draft", request.id(), target);
+        var draft = memory.proposeForget(id, session, input);
+        assertThat(memory.proposeForget(id, session, input)).isEqualTo(draft);
+        assertThat(memory.pending(id, session)).singleElement().satisfies(p -> {
+            assertThat(p.messageId()).isEqualTo(request.id());
+            assertThat(p.targetFindingId()).isEqualTo(target);
+            assertThat(p.text()).isEqualTo(save.text());
+        });
+        assertThatThrownBy(() -> memory.confirm(id, session, draft.id(), true)).isInstanceOf(KernelProblem.class);
+        assertThatThrownBy(() -> memory.forget(id, sourceSession, draft.id(), true)).isInstanceOf(KernelProblem.class);
+        assertThatThrownBy(() -> memory.forget(id, session, draft.id(), false)).isInstanceOf(KernelProblem.class);
+        memory.skip(id, session, draft.id());
+        memory.skip(id, session, draft.id());
+        assertThatThrownBy(() -> memory.forget(id, session, draft.id(), true)).isInstanceOf(KernelProblem.class);
+        assertThat(memory.saved(id, sourceSession)).hasSize(2);
+        var accepted = memory.proposeForget(id, session, new MemoryStore.ProposeForget("accept", request.id(), target));
+        var duplicate = memory.proposeForget(id, session, new MemoryStore.ProposeForget("also", request.id(), target));
+        String cursor = kernel.snapshot(id).cursor();
+        memory.forget(id, session, accepted.id(), true);
+        var reopened = new MemoryStore(new KernelStore(path), TEST_INDEX);
+        reopened.forget(id, session, accepted.id(), true);
+        assertThat(kernel.events(id, cursor).events()).extracting(KernelModels.Event::type).containsExactly("memory.forgotten");
+        assertThat(reopened.pending(id, session)).isEmpty();
+        assertThat(reopened.pending(id, sourceSession)).isEmpty();
+        assertThatThrownBy(() -> reopened.forget(id, session, duplicate.id(), true)).isInstanceOf(KernelProblem.class);
+        assertThatThrownBy(() -> reopened.confirm(id, sourceSession, target, true)).isInstanceOf(KernelProblem.class);
+        assertThatThrownBy(() -> reopened.propose(id, sourceSession, save)).isInstanceOf(KernelProblem.class);
+        assertThatThrownBy(() -> reopened.source(id, session, target)).isInstanceOf(KernelProblem.class);
+        assertThat(reopened.search(id, session, target, null, null, 2)).isEmpty();
+        assertThat(reopened.search(id, session, null, null, "delivery", 5))
+            .extracting(hit -> hit.finding().id()).containsExactly(other);
+        assertThat(kernel.messages(id, sourceSession)).containsExactly(source);
+        assertThat(kernel.messages(id, session)).containsExactly(request);
+    }
+
+    @Test
     void deletionForgetsOnlySelectedLocalMemoriesAndDetachesTheRest() {
         var path = temp.resolve("delete.sqlite");
         var kernel = new KernelStore(path);
@@ -105,6 +157,11 @@ class MemoryStoreTest {
         assertThat(persisted.saved(id, sibling)).extracting(MemoryStore.Finding::id).containsExactly(other.id());
         assertThat(reopened.messages(id, sibling)).containsExactly(siblingMessage);
         assertThat(persisted.source(id, sibling, other.id()).message()).isEqualTo(siblingMessage);
+        var draft = persisted.proposeForget(id, sibling, new MemoryStore.ProposeForget("forget-detached", siblingMessage.id(), keep.id()));
+        assertThat(persisted.review(id, sibling, draft.id()).text()).isEqualTo(keep.text());
+        persisted.forget(id, sibling, draft.id(), true);
+        assertThat(persisted.search(id, sibling, null, null, "delivery", 10))
+            .extracting(hit -> hit.finding().id()).containsExactly(other.id());
     }
 
     @Test
@@ -226,6 +283,19 @@ class MemoryStoreTest {
         assertThat(memory.search(b.id(), bNormal.entrySessionId(), baseline.id(), null, null, 5)).isEmpty();
         assertThatThrownBy(() -> memory.source(a.id(), second.entrySessionId(), own.id()))
             .isInstanceOf(KernelProblem.class);
+        var challenge = kernel.appendMessage(a.id(), first.entrySessionId(), new KernelModels.AppendMessage("forget", "user", "forget"));
+        for (var forbidden : List.of(baseline, later, outside)) {
+            assertThatThrownBy(() -> memory.proposeForget(a.id(), first.entrySessionId(),
+                new MemoryStore.ProposeForget("denied-" + forbidden.id(), challenge.id(), forbidden.id())))
+                .isInstanceOf(KernelProblem.class);
+        }
+        var draft = memory.proposeForget(a.id(), first.entrySessionId(),
+            new MemoryStore.ProposeForget("forget-own", challenge.id(), own.id()));
+        String cursor = kernel.snapshot(a.id()).cursor();
+        memory.forget(a.id(), first.entrySessionId(), draft.id(), true);
+        assertThat(kernel.events(a.id(), cursor).events()).isEmpty();
+        assertThat(memory.search(a.id(), first.entrySessionId(), null, null, "delivery", 5))
+            .extracting(hit -> hit.finding().id()).containsExactly(baseline.id());
     }
 
     @Test

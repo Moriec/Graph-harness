@@ -59,9 +59,7 @@ public final class RunWorkspace {
             Files.move(staging,destination,StandardCopyOption.ATOMIC_MOVE);
         } finally {
             if (Files.exists(staging)) {
-                try (var files = Files.walk(staging)) {
-                    for (Path child : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(child);
-                }
+                deleteTree(staging);
             }
         }
     }
@@ -75,6 +73,32 @@ public final class RunWorkspace {
         /** Capture tracked and new non-ignored files with a private temporary index. */
         public byte[] capturePatch() throws IOException,InterruptedException {
             synchronized (lock()) { return captureLocked(); }
+        }
+
+        /** Rebuild the pinned tree plus exactly the published bytes. Ignored files in work are never copied. */
+        public VerificationCopy verificationCopy(byte[] patch) throws IOException, InterruptedException {
+            Path root = Files.createTempDirectory(directory, "verify-");
+            var snapshot = new VerificationCopy(root);
+            boolean ready = false;
+            try {
+                Path work = Files.createDirectory(snapshot.copy());
+                Path index = root.resolve("index");
+                Path patchFile = Files.write(root.resolve("changes.patch"), patch);
+                var prefix = List.of("--git-dir=" + directory.resolve("git"), "--work-tree=" + work);
+                var checkout = new ArrayList<>(prefix);
+                checkout.addAll(List.of("read-tree", base));
+                RepositoryGit.run(work, index, checkout, 4096);
+                var apply = new ArrayList<>(prefix);
+                apply.addAll(List.of("apply", "--cached", "--binary", "--whitespace=nowarn", "--", patchFile.toString()));
+                RepositoryGit.run(work, index, apply, 4096);
+                var materialize = new ArrayList<>(prefix);
+                materialize.addAll(List.of("checkout-index", "--all", "--force"));
+                RepositoryGit.run(work, index, materialize, 4096);
+                ready = true;
+                return snapshot;
+            } finally {
+                if (!ready) snapshot.close();
+            }
         }
 
         private byte[] captureLocked() throws IOException,InterruptedException {
@@ -105,4 +129,19 @@ public final class RunWorkspace {
             return RepositoryGit.run(copy(),index,argv,limit);
         }
     }
+
+    public record VerificationCopy(Path directory) implements AutoCloseable {
+        public Path copy() { return directory.resolve("work"); }
+
+        @Override public void close() throws IOException {
+            deleteTree(directory);
+        }
+    }
+
+    private static void deleteTree(Path directory) throws IOException {
+        try (var files = Files.walk(directory)) {
+            for (Path child : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(child);
+        }
+    }
+
 }

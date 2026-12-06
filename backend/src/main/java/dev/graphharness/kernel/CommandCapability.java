@@ -98,6 +98,10 @@ final class CommandCapability implements AgentCapability {
             var checkout = manager.prepare(project, store.getRun(scope.projectId(), scope.runId()));
             synchronized (checkout.lock()) {
                 checkBeforeStart.run();
+                store.database().read(c -> {
+                    RunDelegation.requireWriter(c, scope.projectId(), scope.runId(), null);
+                    return null;
+                });
                 var result =
                         new ContainerRunner(checkout.directory())
                                 .execute(

@@ -14,7 +14,7 @@ interface InspectorProps {
   onSession: (id: string) => void;
   onTask: (id: string, agentId: string) => void;
 }
-const taskLabels = { open: 'В очереди', accepted: 'Принято', completed: 'Завершено', stopped: 'Остановлено' };
+const taskLabels = { open: 'В очереди', accepted: 'Принято', completed: 'Завершено', failed: 'Не выполнено', stopped: 'Остановлено' };
 
 export function SessionInspector({ agent, snapshot, tasks, activity, boardError, project, ready, onSession, onTask }: InspectorProps) {
   const sessions = snapshot.sessions.filter(s => s.agentId === agent.id);

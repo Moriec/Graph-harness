@@ -60,6 +60,18 @@ final class SessionTurns {
     }
 
     Outcome execute(String project,String sessionId,Input input) {
+        return execute(project, sessionId, input, null);
+    }
+
+    record DelegatedOutcome(Outcome outcome, boolean edited) {}
+
+    DelegatedOutcome executeDelegated(String project, String sessionId, Input input) {
+        var edited = new AtomicBoolean();
+        return new DelegatedOutcome(execute(project, sessionId, input, edited), edited.get());
+    }
+
+    private Outcome execute(String project, String sessionId, Input input, AtomicBoolean edited) {
+        boolean delegated = edited != null;
         if (input == null || input.commandId() == null || input.commandId().isBlank()
                 || input.commandId().length() > 200 || input.text() == null || input.text().isBlank()
                 || input.text().length() > 32000) throw KernelProblem.invalid("Invalid command or message");
@@ -70,7 +82,7 @@ final class SessionTurns {
         if (assignedBudget != null && !comparisonBudgets.registered(assignedBudget)) {
             return new Outcome("budget_policy_missing", null, List.of());
         }
-        var reservation = journal.begin(project,sessionId,input);
+        var reservation = journal.begin(project,sessionId,input,delegated);
         if (reservation.prior() != null) return reservation.prior();
         var key = new Key(project,sessionId,input.commandId());
         var cancelled = new AtomicBoolean();
@@ -134,11 +146,14 @@ final class SessionTurns {
                     }
                     return reply;
                 });
-                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation),
+                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation, delegated),
                         entry -> {
                             observations.gateway(correlation, entry);
                             trace.add(entry);
-                        }, entry -> observations.tool(correlation, entry), cancelled::get,
+                        }, entry -> {
+                            observations.tool(correlation, entry);
+                            if (delegated && "file_edit".equals(entry.name()) && "ok".equals(entry.state())) edited.set(true);
+                        }, cancelled::get,
                         Instant.now().plusSeconds(90),8,1024);
                 delta = result.messages().subList(history.size(),result.messages().size());
                 outcome = new Outcome(result.state(),"completed".equals(result.state()) ? delta.getLast().text() : null,
@@ -240,8 +255,10 @@ final class SessionTurns {
         private final Key key;
         private final String lease;
         private final String userMessageId;
+        private final boolean delegated;
 
-        GraphTools(String goal, Route route, Key key, TurnJournal.Reservation reservation) {
+        GraphTools(String goal, Route route, Key key, TurnJournal.Reservation reservation, boolean delegated) {
+            this.delegated = delegated;
             this.goal = goal;
             this.route = route;
             this.key = key;
@@ -255,7 +272,7 @@ final class SessionTurns {
             var allowed = new ArrayList<>(allowed(graph,scope.agentId()));
             var context = context(scope,snap,graph);
             if (context != null) capabilities.forEach(capability -> allowed.addAll(capability.tools(context)));
-            return allowed;
+            return delegated ? allowed.stream().filter(tool -> List.of("file_tree", "file_read", "file_edit").contains(tool.name())).toList() : allowed;
         }
         private List<Tool> allowed(KernelModels.Graph graph,String agentId) {
             var agent = findAgent(graph,agentId);

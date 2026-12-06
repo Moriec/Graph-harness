@@ -12,6 +12,7 @@ import type {
   ComparisonSide, KernelEvent, KernelGraph, KernelMessage, KernelProject, KernelSnapshot, KernelTask, ProjectApi,
 } from './project-api';
 import { ProjectAcceptance } from './project-acceptance';
+import { ProjectDelegation } from './project-delegation';
 import { PersonalCalendarProposals } from './personal-calendar-proposals';
 import { ProjectBoard } from './project-board';
 import { emptyActivity, foldActivity } from './graph-activity';
@@ -464,10 +465,19 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         ] as [ProjectPage,string][]).map(([id,label])=><button key={id} onClick={event=>{event.currentTarget.closest('details')!.open=false;setOverviewTask(undefined);setWorkOrigin('');setPage(id);}}>{label}</button>)}</div></details>
       </nav>
       {project.kind==='repository' && <div hidden={page!=='overview'}><WorkOverview activePage={page==='overview'} project={api} snapshot={snapshot} tasks={tasks} boardLoaded={boardLoaded} boardError={boardError} activity={activity} syncError={readError} ready={ready}
+        onRun={run=>{openSession(run.entrySessionId); setSelectedRun(run.id); leaveOverview(run.id);}}
         onRetryBoard={()=>refreshBoard(value=>value+1)} onNew={()=>{leaveOverview('new');setPage('new');}}
         onConversation={(id,task)=>{leaveOverview(task.id);openSession(id,task);}}
         onDecision={value=>{leaveOverview(value.type==='command'?value.ticket.id:value.patch.roundId);setDecision(value);setPage('decision');}} /></div>}
       {page==='new' && <NewWork api={api} snapshot={snapshot} ready={ready} onCancel={backToOverview} onGraph={()=>setPage('graph')} onPresets={()=>setPage('presets')}
+        onStarted={(run, developerSession)=>{
+          setSnapshot(current => current && !current.runs.some(item => item.id === run.id)
+            ? { ...current, runs: [...current.runs, run] } : current);
+          openSession(developerSession ?? run.entrySessionId);
+          setSelectedRun(run.id);
+          leaveOverview(run.id);
+          refreshBoard(value => value + 1);
+        }}
         onPublished={task=>{
           setTasks(current => [...current.filter(item => item.id !== task.id), task]);
           refreshBoard(value => value + 1);
@@ -504,7 +514,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
       {project.kind === 'repository' && <div hidden={page !== 'board'}>
         {boardError
           ? <p className="notice error" role="alert">{boardError}</p>
-          : <ProjectBoard snapshot={snapshot} tasks={tasks} project={api} ready={ready}
+          : <ProjectBoard snapshot={snapshot} tasks={tasks} project={api} ready={ready && page === 'board'}
               selectedTask={selectedTask} onSelect={setSelectedTask} onBack={returnAgent ? returnToGraph : undefined} onSession={openSession}
               onRun={(runId) => {
                 const session = snapshot.runs.find((run) => run.id === runId)?.entrySessionId;
@@ -537,7 +547,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
             {personalChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           </select>
         </label>}
-        <div className="conversation-heading"><div className="conversation-title"><h2 tabIndex={-1}>{overviewTask?.title ?? personalChoice?.label ?? snapshot.runs.find(run => run.id === session?.runId)?.goal ?? 'Разговор'}</h2>
+        <div className="conversation-heading"><div className="conversation-title"><h2 tabIndex={-1}>{overviewTask?.title ?? personalChoice?.label ?? snapshot.runs.find(run => run.id === (session?.runId ?? selectedRun))?.goal ?? 'Разговор'}</h2>
           {personalChoice && <details className="workspace-tools chat-menu" key={personalChoice.id}>
             <summary aria-label="Действия с разговором" title="Действия с разговором">⋯</summary>
             <div><button type="button" disabled={!ready || pending || turnPending} onClick={event => {
@@ -560,7 +570,11 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
           }}>{run.goal}</button>
           <p className="field-note">Ответственный {agentName(run.responsibleAgentId)}</p>
         </li>)}</ul>
-        </details>}<h3>Сообщения</h3>
+        </details>}
+        {project.kind === 'repository' && page === 'history' && selectedRun &&
+          <ProjectDelegation key={selectedRun} project={api} runId={selectedRun} ready={ready} agentName={agentName}
+            expected={snapshot.runs.find(run => run.id === selectedRun)?.criteria?.[0]} />}
+        <h3>Сообщения</h3>
 
         {shownHistory?.error && <p className="notice error" role="alert">{shownHistory.error}</p>}
         {sessionId && <ConversationMessages key={`messages:${sessionId}`} project={api} sessionId={sessionId} ready={ready && page === 'history'}

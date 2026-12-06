@@ -60,6 +60,19 @@ final class MemoryController {
 
     record Confirmation(Boolean confirmed) {}
 
+    @PostMapping("/forget-proposals")
+    MemoryStore.ForgetDraft proposeForget(@PathVariable String projectId, @PathVariable String sessionId,
+                                          @RequestBody MemoryStore.ProposeForget input) {
+        return memory.proposeForget(projectId, sessionId, input);
+    }
+
+    @PostMapping("/proposals/{id}/forget")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void forget(@PathVariable String projectId, @PathVariable String sessionId, @PathVariable String id,
+                @RequestBody Confirmation input) {
+        memory.forget(projectId, sessionId, id, Boolean.TRUE.equals(input.confirmed()));
+    }
+
     @PostMapping("/proposals/{id}/confirm")
     MemoryStore.Finding confirm(@PathVariable String projectId, @PathVariable String sessionId, @PathVariable String id,
                                 @RequestBody Confirmation input) {
