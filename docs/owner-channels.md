@@ -34,6 +34,20 @@
 
 Укажите `HARNESS_GOOGLE_CALENDAR_ID` и `HARNESS_GOOGLE_CALENDAR_CREDENTIALS_FILE` для Google Calendar. JSON-файл содержит `client_id`, `client_secret` и `refresh_token` для доступа приложения к событиям и занятости выбранного календаря. Учётные данные хранятся вне репозитория.
 
+Для первой проверки со своим Google Calendar создайте OAuth-клиент типа **Desktop app** для Graph Harness и включите Calendar API. Скачанный файл клиента и итоговый файл авторизации хранятся отдельно. Путь ко второму передаётся Java-службе, для основного календаря укажите идентификатор `primary`. [Настройка приложения в Google](https://developers.google.com/workspace/calendar/api/quickstart/python)
+
+На машине с браузером установите `google-auth-oauthlib[tool]` в виртуальное окружение и выполните команду ниже. `GOOGLE_DESKTOP_CLIENT` указывает на скачанный файл, `HARNESS_GOOGLE_CALENDAR_CREDENTIALS_FILE` — на новый приватный файл вне репозитория. Браузер покажет аккаунт и запрашиваемые права. Для принадлежащего вам календаря достаточно прав на собственные события и занятость. [Права Google Calendar](https://developers.google.com/workspace/calendar/api/auth)
+
+```sh
+umask 077
+google-oauthlib-tool --client-secrets "$GOOGLE_DESKTOP_CLIENT" \
+  --scope https://www.googleapis.com/auth/calendar.events.owned \
+  --scope https://www.googleapis.com/auth/calendar.freebusy \
+  --save --credentials "$HARNESS_GOOGLE_CALENDAR_CREDENTIALS_FILE"
+```
+
+После запуска службы с двумя переменными попросите личного агента найти свободные полчаса. Журнал должен показать успешный `calendar_free_slot`. Запись проверяется отдельным подтверждением черновика в Electron.
+
 Приложение использует API владельца `GET /api/v1/kernel/personal/calendar/proposals` и `POST /api/v1/kernel/personal/calendar/proposals/{id}/confirm`. Сервер берёт точные параметры из сохранённого черновика и проверяет занятость перед записью. API также позволяет владельцу отправить прямой запрос с точным событием, устойчивым `commandId` и `confirmed: true`. Схемы запросов описаны в [OpenAPI](../protocol/openapi.yaml).
 
 ## Инструменты личного разговора
