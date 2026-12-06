@@ -112,12 +112,17 @@ final class TurnJournal {
     record Reservation(SessionTurns.Outcome prior, History history, String leaseId, String taskId, String userMessageId) {}
 
     Reservation begin(String project, String sessionId, SessionTurns.Input input) {
-        return begin(project, sessionId, input, false);
+        return begin(project, sessionId, input, false, null);
     }
 
-    Reservation begin(String project, String sessionId, SessionTurns.Input input, boolean delegated) {
+    Reservation begin(String project, String sessionId, SessionTurns.Input input, boolean delegated,
+                      KernelDatabase.Operation<String> resolveSession) {
         initialize();
         return store.database().write(connection -> {
+            // Authorize retries and fresh turns against the same snapshot that owns the model slot.
+            if (resolveSession != null && !sessionId.equals(resolveSession.run(connection))) {
+                throw KernelProblem.conflict("task_unavailable", "Task assignment changed");
+            }
             var session = session(connection, project, sessionId);
             var prior = one(connection, """
                 SELECT session_id, prompt, state, response FROM session_turns WHERE project_id = ? AND command_id = ?
