@@ -32,9 +32,11 @@ final class ProjectFileTools implements AgentCapability {
 
     private static final List<Tool> TOOLS = List.of(
         tool("file_tree","List one directory of the current run copy","path"),
-        tool("file_read","Read text with applicable instructions in root-to-leaf order and selected skills","path"),
+        tool("file_read","Read a specific file path, including a proposed new file in an existing directory, "
+            + "to obtain its contextId, root-to-leaf instructions and selected skills. Directories return guidance.","path"),
         tool("file_edit", "Replace the whole file or an exact fragment that occurs once. Supply contextId from file_read, "
-            + "the original text in before, and the replacement in after.", "path", "contextId", "before", "after")
+            + "the original text in before, and the replacement in after. To create a missing file, read its intended "
+            + "path first, then use an empty before and the full contents in after.", "path", "contextId", "before", "after")
     );
 
     public List<Tool> tools(Context context) {
@@ -63,6 +65,7 @@ final class ProjectFileTools implements AgentCapability {
                 case "file_tree" -> files.tree(path).toString();
                 case "file_read" -> {
                     var value = (ObjectNode)files.read(path);
+                    if ("directory".equals(value.path("kind").asString(""))) yield value.toString();
                     String id = digest(value.toString());
                     yield value.put("contextId",id).toString();
                 }
@@ -72,12 +75,16 @@ final class ProjectFileTools implements AgentCapability {
                         return null;
                     });
                     var current = files.read(path);
-                    if (!digest(current.toString()).equals(call.arguments().get("contextId"))) {
+                    if ("directory".equals(current.path("kind").asString(""))
+                            || !digest(current.toString()).equals(call.arguments().get("contextId"))) {
                         throw new IllegalArgumentException("File or instructions changed");
                     }
-                    String fileDigest = digest(current.path("text").asString(""));
-                    yield files.edit(path, (String)call.arguments().get("before"),
-                        (String)call.arguments().get("after"), fileDigest).toString();
+                    String before = (String)call.arguments().get("before");
+                    String after = (String)call.arguments().get("after");
+                    if ("missing".equals(current.path("kind").asString(""))) {
+                        yield files.create(path, before, after).toString();
+                    }
+                    yield files.edit(path, before, after, digest(current.path("text").asString())).toString();
                 }
                 default -> throw new SecurityException();
                 };

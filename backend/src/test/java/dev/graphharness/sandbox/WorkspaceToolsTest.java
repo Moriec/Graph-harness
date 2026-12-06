@@ -15,6 +15,37 @@ import org.junit.jupiter.api.io.TempDir;
 class WorkspaceToolsTest {
     @TempDir Path temp;
 
+    @Test void newFilesRespectScopeInstructionsAndExclusiveCreation() throws Exception {
+        Path copies = Files.createDirectory(temp.resolve("copies"));
+        Path copy = Files.createDirectory(copies.resolve("run"));
+        Path src = Files.createDirectory(copy.resolve("src"));
+        Files.writeString(copy.resolve("AGENTS.md"), "outside grant");
+        Files.writeString(src.resolve("AGENTS.md"), "applies to new files");
+        Path skill = Files.createDirectories(copy.resolve(".agents/skills/ui"));
+        Files.writeString(skill.resolve("SKILL.md"), "---\nname: ui\ndescription: Check forms\n---\nTest the keyboard.");
+        var tools = new WorkspaceTools(new ContainerRunner(copies), copy, Set.of("file_read", "file_edit"),
+            List.of("ui"), List.of("src"));
+        assertEquals("directory", tools.read("src").path("kind").asString());
+        var missing = tools.read("src/new.txt");
+        assertEquals("missing", missing.path("kind").asString());
+        assertEquals("", missing.path("text").asString());
+        assertEquals(1, missing.path("instructions").size());
+        assertEquals("applies to new files", missing.path("instructions").get(0).path("text").asString());
+        assertEquals("ui", missing.path("skills").get(0).path("name").asString());
+        assertThrows(IllegalArgumentException.class, () -> tools.create("src/new.txt", "old", "new"));
+        assertFalse(Files.exists(src.resolve("new.txt")));
+        assertThrows(IllegalArgumentException.class, () -> tools.edit("src/new.txt", "", "unchecked"));
+        Files.createFile(src.resolve("new.txt"));
+        assertThrows(IllegalArgumentException.class, () -> tools.create("src/new.txt", "", "must not overwrite"));
+        assertEquals("", Files.readString(src.resolve("new.txt")));
+        Files.createSymbolicLink(src.resolve("alias"), copy);
+        assertThrows(IllegalArgumentException.class, () -> tools.read("src/alias"));
+        assertThrows(IllegalArgumentException.class, () -> tools.read("src/alias/new.txt"));
+        assertThrows(IllegalArgumentException.class, () -> tools.read("src/absent/new.txt"));
+        assertThrows(IllegalArgumentException.class, () -> tools.read("src/.git/config"));
+        assertThrows(SecurityException.class, () -> tools.create("outside", "", "new"));
+    }
+
     @Test void checksTheWholeSnapshotBeforeReplacingAnUnchangedFragment() throws Exception {
         Path copies = Files.createDirectory(temp.resolve("copies"));
         Path copy = Files.createDirectory(copies.resolve("run"));

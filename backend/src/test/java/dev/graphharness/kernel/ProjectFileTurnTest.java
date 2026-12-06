@@ -16,6 +16,54 @@ import tools.jackson.databind.json.JsonMapper;
 class ProjectFileTurnTest {
     @TempDir Path temp;
 
+    @ParameterizedTest
+    @CsvSource({"false,completed", "true,tool_error"})
+    void createsFirstFileOnlyWhileTheReadPathIsMissing(boolean emptyFileAppears, String state) throws Exception {
+        Path repo = Files.createDirectory(temp.resolve("repo"));
+        git(repo, "init", "-b", "main");
+        git(repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "--allow-empty", "-m", "empty");
+        var store = new KernelStore(temp.resolve("kernel.sqlite"));
+        var project = store.openProject(repo.toString());
+        var json = new JsonMapper();
+        var agent = json.createObjectNode().put("id", "a").put("name", "Test");
+        agent.putObject("route").put("connectionId", "fixture").put("model", "demo");
+        agent.putArray("permissions").add("file_tree").add("file_read").add("file_edit");
+        store.saveGraph(project.id(), new KernelModels.SaveGraph("config", 0L, "a", List.of(agent), List.of()));
+        var run = store.startRun(project.id(), new KernelModels.StartRun("run", "create README", List.of(), null));
+        var manager = new RunWorkspace(temp.resolve("data"));
+        Path target = manager.prepare(project, run).copy().resolve("README.md");
+        var step = new AtomicInteger();
+        Gateway gateway = request -> {
+            Message answer = switch (step.getAndIncrement()) {
+                case 0 -> Message.assistant("", List.of(new Call("list", "file_tree", Map.of("path", "."))), null);
+                case 1 -> {
+                    assertEquals("[]", request.messages().getLast().content());
+                    yield Message.assistant("", List.of(new Call("dir", "file_read", Map.of("path", "."))), null);
+                }
+                case 2 -> {
+                    var directory = json.readTree(request.messages().getLast().content());
+                    assertEquals("directory", directory.path("kind").asString());
+                    assertFalse(directory.has("contextId"));
+                    yield Message.assistant("", List.of(new Call("file", "file_read", Map.of("path", "README.md"))), null);
+                }
+                case 3 -> {
+                    var missing = json.readTree(request.messages().getLast().content());
+                    assertEquals("missing", missing.path("kind").asString());
+                    if (emptyFileAppears) assertDoesNotThrow(() -> Files.createFile(target));
+                    yield Message.assistant("", List.of(new Call("create", "file_edit", Map.of("path", "README.md",
+                        "before", "", "after", "# Hello\n", "contextId", missing.path("contextId").asString()))), null);
+                }
+                default -> Message.assistant("Done", List.of(), null);
+            };
+            return new Reply(request.requestId(), answer, Telemetry.unknown());
+        };
+        var turns = new SessionTurns(store, gateway, List.of(new ProjectFileTools(manager, store)));
+        assertEquals(state, turns.execute(project.id(), run.entrySessionId(), new SessionTurns.Input("cmd", "create")).state());
+        assertEquals(emptyFileAppears ? "" : "# Hello\n", Files.readString(target));
+        assertFalse(Files.exists(repo.resolve("README.md")));
+    }
+
     @ParameterizedTest(name = "{0}")
     @CsvSource({
         "whole file, 'header old footer', 'header old footer', 'new', 'new', completed",
