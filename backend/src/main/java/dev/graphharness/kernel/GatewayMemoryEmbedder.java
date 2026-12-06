@@ -31,13 +31,18 @@ final class GatewayMemoryEmbedder implements MemoryEmbedder, AutoCloseable {
             client = null;
             return;
         }
-        var base = URI.create(address);
+        URI base;
+        try {
+            base = URI.create(address);
+        } catch (IllegalArgumentException malformed) {
+            throw new IllegalArgumentException("Expected a loopback embedding gateway address with port");
+        }
         if (!"http".equals(base.getScheme()) || !"127.0.0.1".equals(base.getHost())
             || base.getPort() < 1 || base.getPort() > 65535 || base.getUserInfo() != null
             || !base.getPath().isEmpty() || base.getQuery() != null || base.getFragment() != null) {
             throw new IllegalArgumentException("Expected a loopback embedding gateway address with port");
         }
-        if (token.isBlank() || token.equals(ownerToken) || model.isBlank()) {
+        if (token.isBlank() || !token.chars().allMatch(c -> c >= 33 && c <= 126) || token.equals(ownerToken) || model.isBlank()) {
             throw new IllegalArgumentException("The embedding gateway requires a dedicated credential and a model ID");
         }
         endpoint = base.resolve("/api/v1/embeddings");
