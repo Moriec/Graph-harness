@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -21,8 +22,10 @@ final class OwnerChannelController {
     private final OwnerCalendar calendar;
     private final CalendarDrafts drafts;
     private final ScheduleLookup schedule;
+    private final TelegramRuntime telegram;
 
-    OwnerChannelController(OwnerChannel channel, OwnerCalendar calendar, ScheduleLookup schedule, CalendarDrafts drafts) {
+    OwnerChannelController(OwnerChannel channel, OwnerCalendar calendar, ScheduleLookup schedule, CalendarDrafts drafts, TelegramRuntime telegram) {
+        this.telegram = telegram;
         this.channel = channel;
         this.calendar = calendar;
         this.schedule = schedule;
@@ -35,8 +38,13 @@ final class OwnerChannelController {
     }
 
     @GetMapping("/telegram")
-    TelegramStatus status() {
-        return new TelegramStatus(channel.owner() != null);
+    TelegramRuntime.Status status() {
+        return telegram.status();
+    }
+
+    @PutMapping("/telegram")
+    TelegramRuntime.Status configure(@RequestBody TelegramToken input) {
+        return telegram.configure(input.token());
     }
 
     @GetMapping("/reminders")
@@ -94,6 +102,8 @@ final class OwnerChannelController {
         return KernelController.problem(failure);
     }
 
-    record TelegramStatus(boolean bound) {}
+    record TelegramToken(String token) {
+        @Override public String toString() { return "Telegram credential"; }
+    }
     record Cancel(String commandId) {}
 }

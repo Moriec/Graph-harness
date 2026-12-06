@@ -7,14 +7,19 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.channels.FileChannel;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.Map;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -27,48 +32,179 @@ final class TelegramRuntime {
     private final ScheduleLookup schedule;
     private final String tokenFile;
     private final String localToken;
-    private final boolean useModel;
+    private final boolean hostUsesModel;
+    private final TelegramTokenCipher cipher;
+    private final TelegramApi.Factory apiFactory;
+    private final String databaseFile;
+    private FileChannel workerLock;
     private TelegramApi telegram;
     private HttpClient loopback;
     private Thread polling;
     private Thread delivery;
+    private int port;
+    private volatile String botUsername;
+    private boolean useModel;
+    private volatile boolean authenticated;
+    private final Object authenticationLock = new Object();
+    private boolean recoverOnFirstAuthentication;
 
-    TelegramRuntime(OwnerChannel channel, ScheduleLookup schedule, @Value("${HARNESS_TELEGRAM_TOKEN_FILE:}") String tokenFile,
+    TelegramRuntime(OwnerChannel channel, ScheduleLookup schedule, TelegramTokenCipher cipher, TelegramApi.Factory apiFactory,
+                    @Value("${HARNESS_TELEGRAM_TOKEN_FILE:}") String tokenFile,
+                    @Value("${HARNESS_KERNEL_DB_FILE:}") String databaseFile,
                     @Value("${harness.api.token}") String localToken,
-                    @Value("${HARNESS_TELEGRAM_RUN_TURNS:false}") boolean useModel) {
+                    @Value("${HARNESS_TELEGRAM_RUN_TURNS:false}") boolean hostUsesModel) {
         this.channel = channel;
         this.schedule = schedule;
+        this.cipher = cipher;
+        this.apiFactory = apiFactory;
         this.tokenFile = tokenFile;
+        this.databaseFile = databaseFile;
         this.localToken = localToken;
-        this.useModel = useModel;
+        this.hostUsesModel = hostUsesModel;
+    }
+
+    record Status(boolean bound, boolean configured, String botUsername, boolean modelReplies, boolean managedExternally) {}
+
+    synchronized Status status() {
+        return new Status(channel.owner() != null, authenticated, botUsername, authenticated && useModel, !tokenFile.isBlank());
     }
 
     @EventListener
-    void start(ApplicationReadyEvent event) {
-        if (tokenFile.isBlank()) {
-            return;
+    synchronized void start(ApplicationReadyEvent event) {
+        port = event.getApplicationContext().getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+        if (databaseFile.isBlank()) return;
+        try {
+            var stored = channel.bot();
+            if (!tokenFile.isBlank()) {
+                String token = Files.readString(Path.of(tokenFile)).strip();
+                tryStart(token, stored, true);
+            } else if (stored != null && stored.sealedToken() != null) {
+                tryStart(cipher.openTelegramToken(stored.sealedToken()), stored, false);
+            }
+        } catch (IOException | GeneralSecurityException | IllegalArgumentException | KernelProblem failure) {
+            LOG.warn("Telegram channel configuration is unavailable");
+        }
+    }
+
+    private void tryStart(String token, OwnerChannel.Bot stored, boolean external) {
+        var candidate = apiFactory.open(token);
+        try {
+            acquireWorkerLock();
+            if (stored != null && stored.id() != candidate.botId()) {
+                throw KernelProblem.conflict("telegram_bot_mismatch", "К этому профилю уже подключён другой бот.");
+            }
+            startWorkers(candidate, null, !external || hostUsesModel);
+        } finally {
+            if (telegram != candidate) candidate.close();
+            if (telegram == null) releaseWorkerLock();
+        }
+    }
+
+    synchronized Status configure(String token) {
+        if (!tokenFile.isBlank()) throw KernelProblem.conflict("telegram_managed_externally", "Токен задан в настройках службы.");
+        if (port == 0) throw unavailable("Служба ещё не готова.");
+        TelegramApi candidate;
+        try {
+            candidate = apiFactory.open(token == null ? null : token.strip());
+        } catch (IllegalArgumentException invalid) {
+            throw KernelProblem.invalid("Проверьте токен бота Telegram.");
         }
         try {
-            String token = Files.readString(Path.of(tokenFile)).strip();
-            telegram = new TelegramApi(URI.create("https://api.telegram.org"), token);
-            channel.recoverDeliveries();
-        } catch (IOException | IllegalArgumentException | KernelProblem failure) {
-            LOG.warn("Telegram channel configuration is unavailable");
-            return;
+            String username = candidate.username();
+            byte[] sealedToken = cipher.sealTelegramToken(token.strip());
+            acquireWorkerLock();
+            channel.configureBot(candidate.botId(), username, sealedToken, false);
+            if (telegram == null) {
+                startWorkers(candidate, username, true);
+            } else {
+                // In-flight polling, model turns and sends finish normally with the same bot identity.
+                telegram.useCredential(candidate);
+                confirmAuthentication(username);
+            }
+            return status();
+        } catch (TelegramApi.Failure failure) {
+            if (failure.rejected) throw KernelProblem.invalid("Telegram отклонил токен бота.");
+            throw unavailable("Не удалось проверить бота в Telegram. Повторите попытку позже.");
+        } catch (GeneralSecurityException failure) {
+            throw new KernelProblem(HttpStatus.SERVICE_UNAVAILABLE, "telegram_storage_unavailable",
+                "Защищённое хранилище токена Telegram недоступно.");
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw unavailable("Проверка Telegram прервана.");
+        } finally {
+            if (candidate != telegram) candidate.close();
+            if (telegram == null) releaseWorkerLock();
         }
-        int port = event.getApplicationContext().getEnvironment().getRequiredProperty("local.server.port", Integer.class);
-        if (useModel) {
-            loopback = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    }
+
+    private static KernelProblem unavailable(String message) {
+        return new KernelProblem(HttpStatus.SERVICE_UNAVAILABLE, "telegram_unavailable", message);
+    }
+
+    private void acquireWorkerLock() {
+        if (workerLock != null) return;
+        if (databaseFile.isBlank()) throw unavailable("Хранилище профиля недоступно.");
+        try {
+            Path db = Path.of(databaseFile).toRealPath();
+            var lock = FileChannel.open(db.resolveSibling(db.getFileName() + ".telegram.lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            try {
+                if (lock.tryLock() == null) throw new OverlappingFileLockException();
+                workerLock = lock;
+            } finally {
+                if (workerLock == null) lock.close();
+            }
+        } catch (OverlappingFileLockException busy) {
+            throw KernelProblem.conflict("telegram_busy", "Telegram уже обслуживается другим процессом этого профиля.");
+        } catch (IOException failure) {
+            throw unavailable("Не удалось открыть хранилище Telegram.");
         }
+    }
+
+    private void releaseWorkerLock() {
+        if (workerLock == null) return;
+        try {
+            workerLock.close();
+        } catch (IOException failure) {
+            LOG.warn("Could not release Telegram channel lock");
+        } finally {
+            workerLock = null;
+        }
+    }
+
+    private void startWorkers(TelegramApi candidate, String username, boolean model) {
+        // Called with a verified username on PUT. Recovery from disk verifies asynchronously.
+        recoverOnFirstAuthentication = true;
+        if (username != null) confirmAuthentication(username);
+        useModel = model;
+        if (model) loopback = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+        telegram = candidate;
         polling = Thread.ofVirtual().name("telegram-updates").start(() -> poll(port));
         delivery = Thread.ofVirtual().name("telegram-outbox").start(this::deliver);
+    }
+
+    private void confirmAuthentication(String username) {
+        synchronized (authenticationLock) {
+            if (recoverOnFirstAuthentication) {
+                channel.recoverDeliveries();
+                recoverOnFirstAuthentication = false;
+            }
+            botUsername = username;
+            authenticated = true;
+        }
     }
 
     private void poll(int port) {
         try {
             while (!Thread.currentThread().isInterrupted()) {
                 try {
+                    if (!authenticated) {
+                        String username = telegram.username();
+                        channel.configureBot(telegram.botId(), username, null, !tokenFile.isBlank());
+                        confirmAuthentication(username);
+                    }
                     for (var update : telegram.updates(channel.offset())) {
+                        if (Thread.currentThread().isInterrupted()) return;
                         channel.receive(update, (project, command, text) -> {
                             if ("/schedule".equalsIgnoreCase(text.strip())
                                     || !useModel && ScheduleLookup.handles(text)) {
@@ -78,6 +214,7 @@ final class TelegramRuntime {
                         });
                     }
                 } catch (TelegramApi.Failure failure) {
+                    if (failure.rejected) authenticated = false;
                     LOG.warn("Telegram updates are temporarily unavailable");
                     Thread.sleep(Duration.ofSeconds(Math.max(2, failure.retrySeconds())));
                 } catch (KernelProblem failure) {
@@ -94,6 +231,10 @@ final class TelegramRuntime {
         try {
             while (!Thread.currentThread().isInterrupted()) {
                 try {
+                    if (!authenticated) {
+                        Thread.sleep(250);
+                        continue;
+                    }
                     channel.publishReminders();
                     channel.publishCompletedTransfers();
                     var next = channel.reserveDelivery();
@@ -104,7 +245,8 @@ final class TelegramRuntime {
                     try {
                         channel.sent(next.id(), telegram.send(next.chatId(), next.text()));
                     } catch (TelegramApi.Failure failure) {
-                        channel.failed(next.id(), failure.retrySeconds() > 0);
+                        if (failure.rejected) authenticated = false;
+                        channel.failed(next.id(), failure.rejected || failure.retrySeconds() > 0);
                         Thread.sleep(Duration.ofSeconds(Math.max(1, failure.retrySeconds())));
                     }
                 } catch (KernelProblem failure) {
@@ -145,18 +287,32 @@ final class TelegramRuntime {
     }
 
     @PreDestroy
-    void close() {
-        if (polling != null) {
-            polling.interrupt();
+    synchronized void close() {
+        stopWorkers();
+        releaseWorkerLock();
+        port = 0;
+    }
+
+    private void stopWorkers() {
+        if (telegram == null) return;
+        polling.interrupt();
+        delivery.interrupt();
+        telegram.close();
+        if (loopback != null) loopback.shutdownNow();
+        boolean interrupted = false;
+        for (Thread worker : new Thread[]{polling, delivery}) {
+            while (worker.isAlive()) {
+                try {
+                    worker.join();
+                } catch (InterruptedException stopped) {
+                    interrupted = true;
+                }
+            }
         }
-        if (delivery != null) {
-            delivery.interrupt();
-        }
-        if (loopback != null) {
-            loopback.shutdownNow();
-        }
-        if (telegram != null) {
-            telegram.close();
-        }
+        if (interrupted) Thread.currentThread().interrupt();
+        telegram = null;
+        authenticated = false;
+        loopback = null;
+        botUsername = null;
     }
 }

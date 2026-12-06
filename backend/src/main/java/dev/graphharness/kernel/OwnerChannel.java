@@ -57,6 +57,36 @@ final class OwnerChannel {
         this.clock = clock;
     }
 
+    record Bot(long id, String username, byte[] sealedToken) {}
+
+    Bot bot() {
+        initialize();
+        return store.database().read(connection -> one(connection,
+            "SELECT id, username, sealed_token FROM telegram_bot WHERE slot=1",
+            row -> new Bot(row.getLong(1), row.getString(2), row.getBytes(3))));
+    }
+
+    void configureBot(long id, String username, byte[] sealedToken, boolean fromHost) {
+        initialize();
+        store.database().write(connection -> {
+            Long previous = one(connection, "SELECT id FROM telegram_bot WHERE slot=1", row -> row.getLong(1));
+            if (previous != null && previous != id) {
+                throw KernelProblem.conflict("telegram_bot_mismatch", "К этому профилю уже подключён другой бот.");
+            }
+            if (previous == null && !fromHost && (owner(connection) != null || one(connection,
+                    "SELECT 1 FROM telegram_receipts LIMIT 1", row -> row.getInt(1)) != null)) {
+                throw KernelProblem.conflict("telegram_legacy_binding",
+                    "Сначала запустите службу с прежним файлом токена Telegram, чтобы подтвердить бота этого профиля.");
+            }
+            execute(connection, """
+                INSERT INTO telegram_bot(slot,id,username,sealed_token) VALUES(1,?,?,?)
+                ON CONFLICT(slot) DO UPDATE SET username=COALESCE(excluded.username,username),
+                    sealed_token=COALESCE(excluded.sealed_token,sealed_token)
+                """, id, username, sealedToken);
+            return null;
+        });
+    }
+
     Binding newBinding() {
         initialize();
         byte[] secret = new byte[18];
@@ -675,6 +705,11 @@ final class OwnerChannel {
             return;
         }
         store.database().write(connection -> {
+            execute(connection, """
+                CREATE TABLE IF NOT EXISTS telegram_bot (
+                    slot INTEGER PRIMARY KEY CHECK (slot = 1), id INTEGER NOT NULL, username TEXT, sealed_token BLOB
+                )
+                """);
             execute(connection, """
                 CREATE TABLE IF NOT EXISTS telegram_owner (
                     slot INTEGER PRIMARY KEY CHECK (slot = 1), chat_id INTEGER, user_id INTEGER,
