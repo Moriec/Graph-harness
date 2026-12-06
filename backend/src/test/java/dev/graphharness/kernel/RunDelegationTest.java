@@ -345,6 +345,12 @@ class RunDelegationTest {
         assertTrue(board.snapshot(project).tasks().isEmpty());
         assertTrue(acceptance.snapshot(project, run).patches().isEmpty());
         startGraph(service, "select");
+        for (String chat : List.of(store.getRun(project, run).entrySessionId(), result.team().dispatcherSessionId())) {
+            var report = ownerReport(chat);
+            assertTrue(report.contains(scenario.equals("interrupted") ? "подготовка" : "распределение"), report);
+            assertTrue(report.contains(result.reason()), report);
+            assertFalse(report.contains("Код выхода"), report);
+        }
         assertEquals(1, work.size());
     }
 
@@ -579,7 +585,25 @@ class RunDelegationTest {
         if (scenario.equals("revoked") || scenario.equals("malformed")) assertTrue(decision.path("verdict").isNull());
         assertEquals("dispatcher", calls.getFirst());
         assertEquals(result, service.start(project, run, input));
+        for (String chat : List.of(store.getRun(project, run).entrySessionId(), result.team().dispatcherSessionId())) {
+            String report = ownerReport(chat);
+            assertTrue(report.contains("Ход поручения"), report);
+            if (scenario.equals("PASS")) {
+                assertTrue(report.contains("Разработчик: Saved"), report);
+                assertTrue(report.contains("Compared the change and check output") && report.contains("код выхода 0"), report);
+                assertTrue(report.contains("патч 1") && report.contains("true"), report);
+            } else {
+                assertTrue(report.contains(result.reason()) && report.contains(nonzero ? "проверка в контейнере" : "ревью"), report);
+            }
+            assertFalse(turns(gateway).history(project, chat).stream().anyMatch(m -> report.equals(m.text())));
+        }
         assertEquals("pending\n", Files.readString(repo.resolve("answer")));
+    }
+
+    private String ownerReport(String chat) {
+        var reports = store.messages(project, chat).stream().filter(m -> m.role().equals("delegation_report")).toList();
+        assertEquals(1, reports.size());
+        return reports.getFirst().text();
     }
 
     private void saveFeedbackGraph(boolean reverseHandoff, boolean restrictedDeveloper) {

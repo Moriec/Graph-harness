@@ -6,6 +6,7 @@
   import { act, createElement } from 'react';
   import { createRoot } from 'react-dom/client';
   import { NewWork } from '../../src/new-work.tsx';
+  import { ConversationMessages } from '../../src/project-memory.tsx';
   import { ProjectDelegation } from '../../src/project-delegation.tsx';
   import { WorkOverview } from '../../src/work-overview.tsx';
   import { ProjectBoard } from '../../src/project-board.tsx';
@@ -285,6 +286,16 @@
     await type('result', 'Выполнено');
     await click('.selected-task button[type=submit]');
     check(completed === 1, 'Ordinary task completion failed');
+    current = completedTeam;
+    await render(() => createElement('div', null,
+      createElement(ProjectDelegation, statusProps),
+      createElement(ConversationMessages, { project: api, sessionId: 'entry', ready: false, agentName: 'Диспетчер',
+        reportRunId: 'run', messages: [{ id: 'report', role: 'delegation_report', text: 'Готов патч 1.' }] })));
+    const message = query('.conversation-messages li');
+    check(message.querySelector('strong').textContent === 'Диспетчер' && message.textContent.includes('Готов патч 1.'),
+      'Completion report is missing from dispatcher chat');
+    await click('.conversation-messages a');
+    check(document.activeElement === query('[aria-label="Ход поручения"]'), 'Report link did not open this assignment');
     await act(async () => root.unmount());
     query('#result').textContent = 'PASS';
   } catch (error) {

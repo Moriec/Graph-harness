@@ -675,6 +675,13 @@ final class RunDelegation {
             validateTeam(c, project, run, status);
         }
         if (status.team() != null) {
+            var prior = read(c, project, run);
+            var entry = KernelStore.run(c, project, run).entrySessionId();
+            String report = DelegationReport.describe(c, project, status, prior.state());
+            KernelStore.insertMessage(c, project, entry, "delegation_report", report);
+            if (!entry.equals(status.team().dispatcherSessionId())) {
+                KernelStore.insertMessage(c, project, status.team().dispatcherSessionId(), "delegation_report", report);
+            }
             BoardSessions.close(c, project, status.team().dispatcherSessionId());
             if (status.team().testerSessionId() != null) BoardSessions.close(c, project, status.team().testerSessionId());
         }
