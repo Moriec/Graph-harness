@@ -165,12 +165,22 @@ public final class RunWorkspace {
             synchronized (checkout.lock()) {
                 try {
                     requireCurrent(checkout.capturePatch());
-                    var result = operation.get();
-                    // Replay just the accepted replacement on a private copy of the previous artifact.
-                    // Even an unrelated write made while file_edit was executing must not enter the next patch.
                     if (reference == null) reference = checkout.verificationCopy(expected);
-                    replayReplacement(reference.copy(), call);
-                    expected = checkout.stageAndDiff(reference.copy(), reference.directory().resolve("index"));
+                    if (!(call.arguments().get("path") instanceof String path)
+                            || !(call.arguments().get("before") instanceof String before)
+                            || !(call.arguments().get("after") instanceof String after)) throw changed();
+                    var target = checkedTarget(reference.copy(), path);
+                    var prior = readText(checkedTarget(checkout.copy(), path));
+                    // Git can clean CRLF (or other working-tree encodings) when capturing a patch.
+                    // Bind the live file_read bytes to the reviewed Git artifact before using that preimage.
+                    if (!java.util.Objects.equals(prior, readText(target))) {
+                        if (prior == null) throw changed();
+                        Files.writeString(target, prior);
+                        requireCurrent(referencePatch());
+                    }
+                    var result = operation.get();
+                    Files.writeString(target, replacement(prior == null ? "" : prior, before, after));
+                    expected = referencePatch();
                     requireCurrent(checkout.capturePatch());
                     return result;
                 } catch (KernelProblem problem) {
@@ -184,27 +194,41 @@ public final class RunWorkspace {
             }
         }
 
-        private static void replayReplacement(Path work, Call call) throws IOException {
-            if (!(call.arguments().get("path") instanceof String path)
-                    || !(call.arguments().get("before") instanceof String before)
-                    || !(call.arguments().get("after") instanceof String after)) throw changed();
+        private byte[] referencePatch() throws IOException, InterruptedException {
+            return checkout.stageAndDiff(reference.copy(), reference.directory().resolve("index"));
+        }
+
+        private static Path checkedTarget(Path work, String path) throws IOException {
             Path root = work.toRealPath();
-            Path target = root.resolve(path).normalize();
-            if (!target.startsWith(root) || target.equals(root) || !target.getParent().toRealPath().equals(target.getParent())
+            Path relative = Path.of(path);
+            if (path.isBlank() || relative.isAbsolute() || relative.startsWith("..")
+                    || !relative.normalize().equals(relative)) throw changed();
+            for (var part : relative) {
+                if (".git".equalsIgnoreCase(part.toString())) throw changed();
+            }
+            Path target = root.resolve(relative);
+            if (target.equals(root) || !target.getParent().toRealPath().equals(target.getParent())
                     || Files.isSymbolicLink(target)) throw changed();
-            String prior = "";
-            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
-                        || Files.size(target) > WorkspaceTools.MAX_DOCUMENT_BYTES) throw changed();
-                prior = Files.readString(target);
+            return target;
+        }
+
+        private static String readText(Path target) throws IOException {
+            if (Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return null;
+            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) throw changed();
+            if (target.getFileSystem().supportedFileAttributeViews().contains("unix")
+                    && !Integer.valueOf(1).equals(Files.getAttribute(target, "unix:nlink", LinkOption.NOFOLLOW_LINKS))) throw changed();
+            try (var source = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
+                var bytes = source.readNBytes(WorkspaceTools.MAX_DOCUMENT_BYTES + 1);
+                if (bytes.length > WorkspaceTools.MAX_DOCUMENT_BYTES) throw changed();
+                return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
             }
-            String replacement = after;
-            if (!prior.equals(before)) {
-                int at = prior.indexOf(before);
-                if (before.isEmpty() || at < 0 || prior.indexOf(before, at + 1) >= 0) throw changed();
-                replacement = prior.substring(0, at) + after + prior.substring(at + before.length());
-            }
-            Files.writeString(target, replacement);
+        }
+
+        private static String replacement(String prior, String before, String after) {
+            if (prior.equals(before)) return after;
+            int at = prior.indexOf(before);
+            if (before.isEmpty() || at < 0 || prior.indexOf(before, at + 1) >= 0) throw changed();
+            return prior.substring(0, at) + after + prior.substring(at + before.length());
         }
 
         @Override public void close() throws IOException {
