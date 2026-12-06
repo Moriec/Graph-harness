@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/src/styles.css">
+<title>Delegation history layout</title>
+<div id="root" style="width: 480px"></div><output id="result">Running</output>
+<script type="module">
+  import { act, createElement } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { ProjectDelegation } from '../../src/project-delegation.tsx';
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const command = 'bash verify.sh ' + 'x'.repeat(280);
+  const diff = '+ echo ' + 'y'.repeat(280);
+  const review = 'Проверь длинный аргумент ' + 'z'.repeat(280) + '\nПовтори проверку.';
+  const handoff = 'Проверить ' + 'w'.repeat(280);
+  const pair = { patchVersion: 1, criteriaVersion: 2 };
+  const item = { ...pair, checkId: 'original', review, verdict: 'PASS', feedbackDelivered: false };
+  const project = {
+    delegation: async () => ({ ...pair, state: 'passed', agentId: 'developer', checkScript: command, checkSource: 'tester',
+      team: { dispatcherId: 'entry', testerId: 'qa', handoff, reviews: [item] } }),
+    acceptance: async () => ({ patches: [{ version: 1, diff }], reports: [{ pair, checkId: 'original', observation: 'passed' }] }),
+  };
+  const host = document.querySelector('#root');
+  const root = createRoot(host);
+  function check(condition, message) { if (!condition) throw Error(message); }
+  try {
+    await act(async () => root.render(createElement(ProjectDelegation, { project, runId: 'run', ready: true, agentName: () => 'Тестировщик' })));
+    const history = host.querySelector('[aria-label="История ревью"]');
+    history.querySelector('summary').click();
+    check(host.scrollWidth <= host.clientWidth && history.scrollWidth <= history.clientWidth, 'History exceeds its 480px container');
+    const findText = text => [...host.querySelectorAll('p, pre')].find(el => el.textContent === text);
+    for (const text of [review, handoff]) {
+      const el = findText(text);
+      check(el.scrollWidth <= el.clientWidth && el.offsetHeight > 2 * parseFloat(getComputedStyle(el).lineHeight), 'Prose does not wrap');
+    }
+    for (const text of [command, diff]) {
+      const el = findText(text);
+      el.scrollLeft = 100;
+      check(el.scrollLeft > 0 && el.clientWidth <= host.clientWidth, 'Code must scroll within its own box');
+    }
+    check(findText(command).previousElementSibling.textContent.trim() === 'Команда проверки · Тестировщик', 'Tester role appears twice');
+    document.querySelector('#result').textContent = 'PASS';
+  } catch (error) {
+    document.querySelector('#result').textContent = 'FAIL: ' + error.message;
+    throw error;
+  }
+</script>
