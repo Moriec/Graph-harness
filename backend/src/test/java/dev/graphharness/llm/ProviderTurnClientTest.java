@@ -9,6 +9,8 @@ import org.junit.jupiter.api.io.TempDir;
 import com.sun.net.httpserver.HttpServer;
 import java.net.*;
 import java.time.*;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -16,6 +18,52 @@ import tools.jackson.databind.json.JsonMapper;
 
 class ProviderTurnClientTest {
     @TempDir Path temp;
+    @Test void forwardsStableSessionIdAcrossRunsAndIsolatesConversations() throws Exception {
+        var header = new AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            header.set(exchange.getRequestHeaders().getFirst("x-litellm-session-id"));
+            var bytes = """
+                {"choices":[{"message":{"role":"assistant","content":"ok"}}]}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        var ledger = new GatewayAccounting(new KernelStore(temp.resolve("sessions.sqlite")));
+        var calls = List.of(
+            new LiteLlmClient.Invocation("first", "project", "run1", "agent", "chat", "provider", "model"),
+            new LiteLlmClient.Invocation("next", "project", "run2", "agent", "chat", "provider", "model"),
+            new LiteLlmClient.Invocation("new-chat", "project", "run2", "agent", "other", "provider", "model"),
+            new LiteLlmClient.Invocation("new-project", "second", "run1", "agent", "chat", "provider", "model"));
+        for (String project : List.of("project", "second")) {
+            ledger.register(new GatewayAccounting.BudgetPolicy(project, null, 0, null, null));
+            for (String run : List.of("run1", "run2")) {
+                ledger.register(new GatewayAccounting.BudgetPolicy(project, run, 0, null, null));
+            }
+        }
+        var client = new LiteLlmClient(ledger);
+        var messages = new JsonMapper().createArrayNode();
+        server.start();
+        try {
+            var endpoint = new ManagedLiteLlm.Endpoint(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/"), "local-test");
+            var observed = new ArrayList<String>();
+            for (var call : calls) {
+                client.complete(endpoint, "alias", messages, null, null, null, call);
+                assertNotNull(header.get());
+                observed.add(header.get());
+            }
+            assertEquals(observed.getFirst(), observed.get(1));
+            assertNotEquals(observed.getFirst(), observed.get(2));
+            assertNotEquals(observed.getFirst(), observed.get(3));
+            client.complete(endpoint, "alias", messages, null, null);
+            assertNull(header.get(), "Diagnostic requests have no conversation");
+        } finally {
+            client.close();
+            server.stop(0);
+        }
+    }
+
     @Test void forwardsTurnLimitsAndReadsOnlyReportedMetadata() throws Exception {
         var json = new JsonMapper();
         var body = new AtomicReference<JsonNode>();

@@ -93,10 +93,15 @@ final class LiteLlmClient {
             payload.put("tool_choice", toolChoice);
         }
         String body = payload.toString();
-        var request = request(endpoint, "chat/completions").timeout(timeout)
+        var builder = request(endpoint, "chat/completions").timeout(timeout)
             .header("Content-Type", "application/json")
-            .header("x-litellm-num-retries", "0")
-            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+            .header("x-litellm-num-retries", "0");
+        if (invocation.projectId() != null && !invocation.projectId().isBlank()
+                && invocation.sessionId() != null && !invocation.sessionId().isBlank()) {
+            var conversation = List.of(invocation.projectId(), invocation.sessionId());
+            builder.header("x-litellm-session-id", fingerprint(json.writeValueAsString(conversation)));
+        }
+        var request = builder.POST(HttpRequest.BodyPublishers.ofString(body)).build();
         GatewayAccounting.Reservation reservation;
         try {
             reservation = accounting.reserve(invocation.entry(), fingerprint(body),
