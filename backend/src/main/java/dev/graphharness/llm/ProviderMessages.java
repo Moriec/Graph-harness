@@ -14,6 +14,8 @@ import tools.jackson.databind.node.ArrayNode;
 final class ProviderMessages {
     private static final JsonMapper JSON = JsonMapper.builder()
         .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    private static final JsonMapper TOOL_SCHEMAS = JsonMapper.builder()
+        .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).build();
     private static final Pattern NAME = Pattern.compile("[a-zA-Z_][a-zA-Z0-9_]{0,63}");
     private static final TypeReference<Map<String,Object>> ARGS = new TypeReference<>() {};
     record Input(ArrayNode history, ArrayNode tools) {}
@@ -35,7 +37,7 @@ final class ProviderMessages {
             if (tool == null || !validName(tool.name()) || !names.add(tool.name()) || tool.description() == null
                     || tool.inputSchema() == null || !"object".equals(tool.inputSchema().get("type"))) throw invalid();
             tools.addObject().put("type","function").putObject("function").put("name",tool.name())
-                .put("description",tool.description()).set("parameters",JSON.valueToTree(tool.inputSchema()));
+                .put("description",tool.description()).set("parameters",TOOL_SCHEMAS.valueToTree(tool.inputSchema()));
         }
         var input = JSON.createArrayNode();
         var outstanding = new ArrayDeque<String>();
