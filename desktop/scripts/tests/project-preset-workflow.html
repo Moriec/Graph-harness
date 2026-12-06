@@ -23,8 +23,24 @@
   presets.push({ ...presets[0], id: 'alternate-team', builtIn: false });
   const base = '1'.repeat(40);
   const graph = { revision: 3, entryAgentId: null, agents: [], links: [] };
-  const lookup = id => presets.find(preset => preset.id === id);
-  const service = { presets: async () => presets, preset: async (id, version) => ({
+  const lookup = id => presets.find(preset => preset.id === id) ?? { configuration: state.copy.configuration, version: 1 };
+  const availableId = 'c0ffee00-cafe-4700-8000-000000000001';
+  const removedId = 'c0ffee00-cafe-4700-8000-000000000002';
+  const offlineId = 'c0ffee00-cafe-4700-8000-000000000003';
+  let failSettings = false;
+  presets[3].configuration = { ...presets[3].configuration, agents: presets[3].configuration.agents.map((agent, index) =>
+    ({ ...agent, route: { connectionId: index ? offlineId : removedId, model: 'old-model', effort: 'high' } })) };
+  const llm = { listLlmModels: async () => [{ id: 'new-model', label: 'Рабочая модель' }], getLlmSettings: async () => {
+    if (failSettings) throw new Error('Список подключений недоступен');
+    return { connections: [
+      { id: availableId, label: 'Рабочее', kind: 'OPENAI_API_KEY', connected: true },
+      { id: offlineId, label: 'Архив', kind: 'ANTHROPIC_API_KEY', connected: false },
+    ] };
+  } };
+  const service = { llm, createPreset: async body => {
+    state.copy = body;
+    return { id: 'local-copy', name: body.name, builtIn: false, version: 1, configuration: body.configuration };
+  }, presets: async () => presets, preset: async (id, version) => ({
     ...lookup(id), version, configuration: { ...lookup(id).configuration, agents: [
       { id: 'owner', name: 'Предыдущая версия' }, { id: 'review', name: 'Рецензент' },
     ] },
@@ -47,11 +63,14 @@
   const project = {
     previewPreset: async ({ presetId, version }) => {
       if (failPreview) throw new Error(failPreview);
-      const current = { ...before, revision: state.revision };
+      const current = { ...before, revision: state.revision,
+        agents: state.revision > 3 ? [{ id: 'editor', name: 'Новый редактор' }] : before.agents };
       if (presetId === presets[0].id && version === 2) await new Promise(resolve => { delayFirstPreview = resolve; });
       const entry = version < lookup(presetId).version ? await service.preset(presetId, version) : lookup(presetId);
       return { before: current, after: { ...graph, ...entry.configuration },
-        unresolved: presetId === presets[1].id && !state.granted.includes('llm-offline') ? [{ agentId: 'owner', type: 'connection', key: 'llm-offline' }] : [] };
+        unresolved: presetId === presets[1].id && !state.granted.includes(availableId) ? [{ agentId: 'owner', type: 'connection', key: availableId }]
+          : presetId === 'alternate-team' ? [{ agentId: 'owner', type: 'connection', key: removedId },
+            { agentId: 'review', type: 'connection', key: offlineId }] : [] };
     },
     applyPreset: async application => {
       state.applied.push(application);
@@ -132,11 +151,38 @@
     await select(query('select'), presets[0].id);
     await select(query('select'), presets[1].id);
     await act(async () => delayFirstPreview());
-    check(applyButton()?.disabled && document.querySelector('#root').innerText.includes('llm-offline')
-      && query('[aria-label="Замена llm-offline"]'), 'Unavailable resource or editable replacement missing');
+    const grantButtons = () => elements('button').filter(button => button.textContent.includes('Разрешить подключение'));
+    check(applyButton()?.disabled && grantButtons().length === 1 && grantButtons()[0].textContent.includes('Рабочее · OpenAI')
+      && !query('#root').innerText.includes(availableId), 'Grant must name the connected account and provider');
     await click('Разрешить подключение');
-    check(!applyButton().disabled && state.granted.length === 1 && state.applied.length === 1,
+    check(!applyButton().disabled && state.granted.join() === availableId && state.applied.length === 1,
       'An explicit grant must recheck the project without applying the team');
+    await select(query('select'), 'alternate-team');
+    const resources = query('[aria-label="Недоступные ресурсы"]');
+    check(!grantButtons().length && resources.innerText.includes('Архив · Anthropic') && resources.innerText.includes('отключено')
+      && resources.innerText.includes('отсутствует') && !resources.innerText.includes('c0ffee00'),
+      'Removed and disconnected accounts must be explained without a grant or raw IDs');
+    await act(async () => disclosure('Заменить ресурсы').querySelector('summary').click());
+    const replacement = query('select[name="replacement-0"]');
+    check(replacement && [...replacement.options].some(option => option.value === availableId && option.text.includes('Рабочее · OpenAI'))
+      && ![...replacement.options].some(option => option.value === offlineId), 'Offer connected accounts by name for replacement');
+    failSettings = true;
+    await click('Проверить ещё раз');
+    check(!grantButtons().length && query('#root').innerText.includes('Список подключений недоступен')
+      && !query('#root').innerText.includes('отсутствует'), 'An unreadable account catalog must not imply deletion');
+    failSettings = false;
+    await click('Проверить ещё раз');
+    await act(async () => disclosure('Заменить ресурсы').querySelector('summary').click());
+    const pickValue = async (field, value) => act(async () => {
+      field.value = value;
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await pickValue(query('select[name="replacement-0"]'), availableId);
+    await pickValue(query('select[name="model-0"]'), 'new-model');
+    await click('Подготовить копию с заменами');
+    const [replaced, cleared] = state.copy.configuration.agents;
+    check(replaced.route.connectionId === availableId && replaced.route.model === 'new-model' && !replaced.route.effort && !cleared.route
+      && lookup('alternate-team').configuration.agents[0].route.connectionId === removedId, 'Replacement must save the chosen route only in a copy');
     await select(query('select'), presets[2].id);
     await checkGraph(presets[2]);
     check(query('#root').innerText.includes('модель'), 'Explain how to connect an unconfigured team');
@@ -146,7 +192,7 @@
     failApply = 'Graph revision has changed (HTTP 409)';
     state.revision = 4;
     await click('Применить команду');
-    check(state.applied.length === 2 && state.applied[1].expectedRevision === 3 && !applyButton().disabled,
+    check(state.applied.length === 2 && state.applied[1].expectedRevision === 3 && !applyButton().disabled && query('#root').innerText.includes('Новый редактор'),
       'Conflict must refresh preview and wait for another click');
     failApply = 'Нет связи с выбранной службой.';
     await click('Применить команду');

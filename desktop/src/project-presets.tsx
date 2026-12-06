@@ -2,7 +2,9 @@ import { presetDisplayName } from './preset-name';
 import { PresetGraphPreview } from './preset-graph-preview';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { errorMessage } from './llm';
+import { connectionName, errorMessage } from './llm';
+import type { Connection, LlmOperations } from './llm';
+import { useCatalog } from './model-catalog';
 import type { CreatePreset, KernelGraph, KernelPreset, PresetConfiguration, PresetPreview, ProjectApi, ProjectResource } from './project-api';
 
 interface Props {
@@ -27,6 +29,26 @@ function readConfiguration(draft: string): PresetConfiguration {
   return value as PresetConfiguration;
 }
 
+function ConnectionReplacement({ index, label, connections, llm }: {
+  index: number; label: string; connections: Connection[]; llm: LlmOperations;
+}) {
+  const [id, setId] = useState('');
+  const { catalog, reload } = useCatalog(llm, id || null);
+  return <>
+    <label>{label} <select name={`replacement-${index}`} value={id} onChange={event => setId(event.target.value)}>
+      <option value="">Убрать подключение из копии</option>
+      {connections.map(connection => <option key={connection.id} value={connection.id}>{connectionName(connection)}</option>)}
+    </select></label>
+    {id && <label>Модель для замены <select key={id} name={`model-${index}`} defaultValue="" required>
+      <option value="">{catalog?.state === 'ready' ? 'Выберите модель' : catalog?.state === 'error' ? 'Список моделей недоступен' : 'Загружаем модели…'}</option>
+      {catalog?.state === 'ready' && catalog.models.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
+    </select></label>}
+    {catalog?.state === 'error' && <p className="notice error" role="alert">{catalog.message}{' '}
+      <button type="button" onClick={reload}>Повторить загрузку моделей</button></p>}
+    {catalog?.state === 'ready' && !catalog.models.length && <p>У подключения нет доступных моделей.</p>}
+  </>;
+}
+
 export function ProjectPresets({ service, project, projectId, ready, onApplied, compact = false }: Props) {
   const [presets, setPresets] = useState<KernelPreset[]>([]);
   const [loaded, setLoaded] = useState<KernelPreset>();
@@ -38,6 +60,8 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied, 
   const [preview, setPreview] = useState<PresetPreview>();
   const [refresh, setRefresh] = useState(0);
   const [previewError, setPreviewError] = useState('');
+  const [accounts, setAccounts] = useState<Connection[]>();
+  const [accountError, setAccountError] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -59,14 +83,25 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied, 
   useEffect(() => {
     setPreview(undefined);
     setPreviewError('');
+    setAccounts(undefined);
+    setAccountError('');
     if (!loaded || !ready) return;
     let active = true;
     void project.previewPreset({ presetId: loaded.id, version: loaded.version }).then(
-      result => { if (active) setPreview(result); },
+      result => {
+        if (!active) return;
+        setPreview(result);
+        if (result.unresolved.some(issue => issue.type === 'connection')) {
+          void service.llm.getLlmSettings().then(
+            settings => { if (active) setAccounts(settings.connections); },
+            cause => { if (active) setAccountError(errorMessage(cause, 'Не удалось прочитать список подключений службы.')); },
+          );
+        }
+      },
       (failure: unknown) => { if (active) setPreviewError(errorMessage(failure, 'Не удалось проверить команду.')); },
     );
     return () => { active = false; };
-  }, [loaded, ready, project, refresh]);
+  }, [loaded, ready, project, refresh, service.llm]);
 
   function load(preset?: KernelPreset) {
     setLoaded(preset);
@@ -199,6 +234,7 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied, 
     if (!name) return;
     const replacements = preview.unresolved.map((issue, index) => ({
       ...issue, value: String(form.get(`replacement-${index}`) ?? '').trim(),
+      model: String(form.get(`model-${index}`) ?? ''),
     }));
     const configuration = {
       ...loaded.configuration,
@@ -212,7 +248,7 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied, 
         return {
           ...agent,
           route: connection && agent.route
-            ? connection.value ? { ...agent.route, connectionId: connection.value } : undefined
+            ? connection.value ? { connectionId: connection.value, model: connection.model } : undefined
             : agent.route,
           skillRefs: replace(agent.skillRefs, 'skill'),
           mcpRefs: replace(agent.mcpRefs, 'mcp'),
@@ -231,8 +267,20 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied, 
 
   const graph = preview?.after ?? loaded?.configuration;
   const unresolved = preview?.unresolved ?? [];
-  const connections = [...new Set(unresolved.filter(issue => issue.type === 'connection').map(issue => issue.key))];
-  const resourceNames: Record<string, string> = { connection: 'Подключение', skill: 'Навык', mcp: 'MCP' };
+  const connected = accounts?.filter(account => account.connected) ?? [];
+  const needsAccess = connected.filter(account => unresolved.some(issue => issue.type === 'connection' && issue.key === account.id));
+  function resourceLabel(issue: PresetPreview['unresolved'][number]) {
+    const agent = graph?.agents.find(agent => agent.id === issue.agentId)?.name ?? issue.agentId;
+    if (issue.type !== 'connection') {
+      const type = issue.type === 'skill' ? 'Навык' : issue.type === 'mcp' ? 'MCP' : issue.type;
+      return `${agent} · ${type} · ${issue.key}`;
+    }
+    const account = accounts?.find(account => account.id === issue.key);
+    if (!accounts) return `${agent} · Подключение`;
+    if (!account) return `${agent} · Подключение отсутствует в настройках службы. Выберите замену в копии.`;
+    const detail = account.connected ? 'нужен допуск проекта' : 'отключено. Подключите его в настройках или выберите замену в копии.';
+    return `${agent} · ${connectionName(account)} · ${detail}`;
+  }
   return <section className="graph-form" aria-label={compact ? 'Пресет проекта' : 'Библиотека пресетов'}>
     {!compact && <h3>Библиотека пресетов</h3>}
     <label>Команда <select value={loaded?.id ?? ''} disabled={pending} onChange={(event) => {
@@ -250,24 +298,27 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied, 
       </p>}
       {ready && !preview && !previewError && <p role="status">Проверяем ресурсы команды и текущий граф…</p>}
       {preview && preview.before.agents.length > 0 && <p className="field-note">
-        Эта команда заменит текущих агентов проекта и связи между ними.
+        Команда заменит граф проекта. Текущий состав — {preview.before.agents.slice(0, 3).map(agent => agent.name).join(', ')}
+        {preview.before.agents.length > 3 && ` и ещё ${preview.before.agents.length - 3}`}.
       </p>}
       {previewError && <p className="notice error" role="alert">{previewError}</p>}
       {unresolved.length > 0 && <section className="graph-form" aria-label="Недоступные ресурсы">
         <p className="notice warning">Чтобы применить команду, предоставьте ей доступ к ресурсам или укажите замены в копии пресета.</p>
-        <ul>{unresolved.map(issue => <li key={JSON.stringify(issue)}>
-          {preview?.after.agents.find(agent => agent.id === issue.agentId)?.name ?? issue.agentId} · {resourceNames[issue.type] ?? issue.type} · {issue.key}
-        </li>)}</ul>
-        {connections.map(id => <div key={id}><button type="button" disabled={!ready || pending}
-          onClick={() => grantConnection(id)}>Разрешить подключение «{id}» проекту</button></div>)}
+        <ul>{unresolved.map(issue => <li key={JSON.stringify(issue)}>{resourceLabel(issue)}</li>)}</ul>
+        {accountError && <p className="notice error" role="alert">{accountError}</p>}
+        {!accounts && !accountError && unresolved.some(issue => issue.type === 'connection') && <p role="status">Загружаем подключения…</p>}
+        {needsAccess.map(account => <div key={account.id}><button type="button" disabled={!ready || pending}
+          onClick={() => grantConnection(account.id)}>Разрешить подключение «{connectionName(account)}» проекту</button></div>)}
         <details><summary>Заменить ресурсы в копии</summary>
           <form className="graph-form" onSubmit={copyWithReplacements}>
             <label>Имя копии <input name="name" required maxLength={200} defaultValue={loaded.name + ' · копия'} /></label>
             <p className="field-note">Пустое поле убирает ресурс из копии.</p>
-            {unresolved.map((issue, index) => <label key={JSON.stringify(issue)}>
-              {preview?.after.agents.find(agent => agent.id === issue.agentId)?.name ?? issue.agentId} · {resourceNames[issue.type] ?? issue.type} · {issue.key}
-              <input name={`replacement-${index}`} aria-label={`Замена ${issue.key}`} />
-            </label>)}
+            {unresolved.map((issue, index) => issue.type === 'connection'
+              ? <ConnectionReplacement key={JSON.stringify(issue)} index={index} label={graph.agents.find(agent => agent.id === issue.agentId)?.name ?? issue.agentId}
+                  connections={connected} llm={service.llm} />
+              : <label key={JSON.stringify(issue)}>{resourceLabel(issue)}
+                  <input name={`replacement-${index}`} aria-label={`Замена ${issue.key}`} />
+                </label>)}
             <button type="submit" disabled={!ready || pending}>Подготовить копию с заменами</button>
           </form>
         </details>
