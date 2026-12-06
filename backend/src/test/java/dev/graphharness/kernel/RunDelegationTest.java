@@ -436,6 +436,8 @@ class RunDelegationTest {
                     developerSessions.add(req.scope().sessionId());
                     if (developerSessions.size() == 2 && !scenario.equals("repair_used")) {
                         assertTrue(prompt.text().contains(feedback), prompt.text());
+                        assertTrue(prompt.text().contains("Recorded output:\nchecked fixed1"), prompt.text());
+                        assertTrue(prompt.text().contains("Exit code 0"), prompt.text());
                         if (scenario.equals("dirty_during_fix")) writeForeignEdit(copy);
                         if (scenario.equals("superseded_during_fix")) {
                             acceptance.recordReport(project, run, new AcceptanceModels.RecordReport("later", new AcceptanceModels.Pair(1, 1),
