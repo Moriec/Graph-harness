@@ -4,7 +4,6 @@ import static dev.graphharness.turn.TurnLoop.*;
 
 import dev.graphharness.kernel.ProviderTurnJournal;
 import java.time.Instant;
-import java.util.Set;
 import java.util.concurrent.Semaphore;
 import org.springframework.stereotype.Service;
 
@@ -52,9 +51,7 @@ public final class ProviderTurnGateway implements Gateway {
 
     private Reply dispatch(Request r, ProviderMessages.Input input, ManagedLiteLlm.Route<LlmSettings.Target> route) {
         var scope=r.scope();
-        var effort=r.route().effort();
-        if (effort!=null && !Set.of("minimal","low","medium","high","xhigh").contains(effort))
-            throw failure("unsupported_route","not_sent");
+        var effort=route.target().reasoning().requested(r.route().effort());
         var limits=new LiteLlmClient.Limits(r.maxOutputTokens(),effort,r.deadline());
         var invocation=new LiteLlmClient.Invocation(r.requestId().toString(),scope.projectId(),scope.runId(),
             scope.agentId(),scope.sessionId(),r.route().connectionId(),r.route().model());

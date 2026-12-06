@@ -50,6 +50,24 @@ test('settings use the private backend token and project the public fields', asy
   assert.deepEqual(requestDetails, ['GET', '/api/v1/llm/settings', 'Bearer private-local-token']);
 });
 
+test('model catalog exposes verified effort levels and keeps older responses compatible', async (t) => {
+  const api = await backend(t, (request, response) => {
+    assert.equal(request.url, '/api/v1/llm/connections/chatgpt-plus/models');
+    assert.equal(request.headers.authorization, 'Bearer private-local-token');
+    json(response, [
+      { id: 'known', label: 'Known', reasoningEfforts: ['low', 'ultra', 'low', {}],
+        defaultReasoningEffort: 'low', privateMetadata: 'discarded' },
+      { id: 'old', label: 'Old' },
+      { id: 'partial', label: 'Partial', reasoningEfforts: ['high'], defaultReasoningEffort: 'unsupported' },
+    ]);
+  });
+  assert.deepEqual(await api.listLlmModels('chatgpt-plus'), [
+    { id: 'known', label: 'Known', reasoningEfforts: ['low', 'ultra'], defaultReasoningEffort: 'low' },
+    { id: 'old', label: 'Old' },
+    { id: 'partial', label: 'Partial', reasoningEfforts: ['high'] },
+  ]);
+});
+
 test('a backend error cannot echo the API key into an IPC error', async (t) => {
   let sent;
   const api = await backend(t, async (request, response) => {

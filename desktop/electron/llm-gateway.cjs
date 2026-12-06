@@ -32,6 +32,16 @@ function publicFields(value, fields) {
 
 const publicConnection = (connection) => publicFields(connection, ['id', 'label', 'kind', 'connected']);
 const publicRole = (role) => publicFields(role, ['id', 'name', 'connectionId', 'model']);
+function publicModel(model) {
+  const view = publicFields(model, ['id', 'label']);
+  if (!Array.isArray(model.reasoningEfforts)) return view;
+  const levels = [...new Set(model.reasoningEfforts.filter(
+    effort => typeof effort === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(effort),
+  ))];
+  if (levels.length) view.reasoningEfforts = levels;
+  if (levels.includes(model.defaultReasoningEffort)) view.defaultReasoningEffort = model.defaultReasoningEffort;
+  return view;
+}
 const publicReply = (reply) => publicFields(reply, ['model', 'text', 'inputTokens', 'outputTokens']);
 
 function pathId(id) {
@@ -155,7 +165,7 @@ function createLlmGateway({ baseUrl, token, openExternal, storageMessage, browse
     },
     async listLlmModels(id) {
       const models = await request('GET', `/connections/${pathId(id)}/models`);
-      return models.map((model) => publicFields(model, ['id', 'label']));
+      return models.map(publicModel);
     },
     async saveLlmRole(id, input) {
       return publicRole(await request('PUT', `/roles/${pathId(id)}`,

@@ -107,6 +107,7 @@ function TemplateForm({ configuration, template, templates, llm, onBusy, onOpenC
   const picker = useVertexRoute(llm, true, {
     connectionId: configuration.route?.connectionId ?? '', model: configuration.route?.model ?? '',
   });
+  const [effort, setEffort] = useState(configuration.route?.effort ?? undefined);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -118,7 +119,7 @@ function TemplateForm({ configuration, template, templates, llm, onBusy, onOpenC
     const list = (field: string) => [...new Set(text(field).split(/[\n,]+/).map((value) => value.trim()).filter(Boolean))];
     const next: AgentConfiguration = {
       name: text('name'), description: text('description'), instructions: String(values.get('instructions') ?? ''),
-      route: picker.value.connectionId ? { ...picker.value, effort: text('effort') || null } : null,
+      route: picker.value.connectionId ? { ...picker.value, effort } : null,
       permissions: list('permissions'), skillRefs: list('skillRefs'), mcpRefs: list('mcpRefs'),
       fileRoots: values.has('restrictFiles') ? list('fileRoots') : null, taskLimit: text('taskLimit') ? Number(text('taskLimit')) : null,
     };
@@ -159,9 +160,7 @@ function TemplateForm({ configuration, template, templates, llm, onBusy, onOpenC
       <label>Имя агента <input required name="name" maxLength={200} defaultValue={configuration.name} /></label>
       <label>Описание <input name="description" defaultValue={configuration.description ?? ''} /></label>
       <label>Инструкции <textarea name="instructions" defaultValue={configuration.instructions ?? ''} /></label>
-      <VertexRouteFields picker={picker} />
-      {picker.value.connectionId &&
-        <label>Режим рассуждения <input name="effort" defaultValue={configuration.route?.effort ?? ''} /></label>}
+      <VertexRouteFields picker={picker} effort={effort} onEffortChange={setEffort} />
       {picker.connections && !picker.connections.some(({ connected }) => connected) &&
         <button type="button" onClick={onOpenConnections}>Открыть подключения</button>}
       <label>Права инструментов <textarea name="permissions" defaultValue={configuration.permissions?.join('\n')} />

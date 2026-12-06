@@ -36,6 +36,8 @@ export interface Role {
 export interface Model {
   id: string;
   label: string;
+  reasoningEfforts?: string[];
+  defaultReasoningEffort?: string;
 }
 
 export interface Settings {
