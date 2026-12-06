@@ -16,14 +16,14 @@
   const writes = [];
   const original = { fromAgentId: 'b', toAgentId: 'c', permissions: ['task'], custom: 1 };
   const initial = { revision: 3, entryAgentId: 'a', agents: [
-    { id: 'a', name: 'Координатор' }, { id: 'b', name: 'Редактор' }, { id: 'c', name: 'Рецензент' },
+    { id: 'a', name: 'Координатор', permissions: ['market_compare', 'prior_permission'] }, { id: 'b', name: 'Редактор' }, { id: 'c', name: 'Рецензент' },
   ], links: [original] };
   const snapshot = { project: { id: 'demo', kind: 'repository' }, sessions: [], runs: [],
     layout: [{ agentId: 'a', x: 0, y: 0 }, { agentId: 'b', x: 240, y: -70 }, { agentId: 'c', x: 240, y: 110 }] };
   const activity = emptyActivity();
   const project = { saveGraph: async change => {
     writes.push(change);
-    return { ...initial, links: change.links, revision: change.expectedRevision + 1 };
+    return { ...initial, agents: change.agents, links: change.links, revision: change.expectedRevision + 1 };
   } };
   function Editor() {
     const [graph, setGraph] = useState(initial);
@@ -67,6 +67,17 @@
     check(writes.length === 2 && document.querySelector('[role=alert]'), 'Duplicate link was written');
     await click(button('Отмена'));
     check(await edges(3, '.preset-preview') === 1, 'Preset preview lost a direction or drew the pair twice');
+    const grants = document.querySelector('.node-settings form');
+    const permission = id => grants.querySelector('input[name="permissions"][value="' + id + '"]');
+    check(permission('market_compare')?.checked && permission('web_search') && permission('github_read'),
+      'Research grants are missing from the vertex editor');
+    await click(permission('web_search'));
+    await click(permission('github_read'));
+    await click(permission('market_compare'));
+    await act(async () => grants.requestSubmit());
+    const saved = writes.at(-1).agents.find(agent => agent.id === 'a').permissions;
+    check(saved.includes('prior_permission') && saved.includes('github_read') && saved.includes('web_search') &&
+      !saved.includes('market_compare'), 'Research grants were not independently saved');
     document.querySelector('#result').textContent = 'PASS';
   } catch (error) {
     document.querySelector('#result').textContent = 'FAIL: ' + error.message;

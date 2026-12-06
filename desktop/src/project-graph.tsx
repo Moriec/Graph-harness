@@ -72,6 +72,12 @@ const memoryPermissions = [
   { id: 'memory_propose', label: 'Предлагать сохранение и удаление записей памяти' },
 ] as const;
 
+const researchPermissions = [
+  { id: 'web_search', label: 'Искать источники в интернете' },
+  { id: 'github_read', label: 'Читать задачи и PR подключённого GitHub-репозитория' },
+  { id: 'market_compare', label: 'Искать игры и сравнивать цены в Steam и GOG' },
+] as const;
+
 const personalPermissions = [
   { id: 'personal_schedule', label: 'Читать внешнее расписание' },
   { id: 'personal_calendar_read', label: 'Читать личный календарь и передавать сведения модели' },
@@ -229,7 +235,7 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
       setError('Чтобы агент мог использовать выбранный навык, разрешите ему читать файлы проекта.');
       return;
     }
-    const shownTools = ['read_goal', 'list_peers', ...memoryPermissions.map(({ id }) => id), ...form.getAll('managedPermission').map(String)];
+    const shownTools = ['read_goal', 'list_peers', ...memoryPermissions.map(({ id }) => id), ...researchPermissions.map(({ id }) => id), ...form.getAll('managedPermission').map(String)];
     if (snapshot.project.kind === 'repository') shownTools.push('file_read', 'file_edit', 'file_tree', 'review');
     if (snapshot.project.kind === 'personal') shownTools.push(...personalPermissions.map(({ id }) => id));
     const permissions = [...new Set([...(existing?.permissions ?? []).filter((id) =>
@@ -469,6 +475,12 @@ function AgentForm({ project, llm, active, agent, isEntry, personal, editable, o
         defaultChecked={agent?.permissions?.includes('review')} /> Проверять результат поручения</label>
       {active && <ProjectSkillFields project={project} selected={agent?.skillRefs ?? []} disabled={!editable} />}
     </>}
+    <details>
+      <summary>Поиск и внешние источники</summary>
+      {researchPermissions.map(({ id, label }) => <label key={id} className="checkbox">
+        <input type="checkbox" name="permissions" value={id} defaultChecked={agent?.permissions?.includes(id)} /> {label}
+      </label>)}
+    </details>
     <VertexMcp project={project} agent={agent} active={active} />
     <label className="checkbox"><input type="checkbox" name="permissions" value="read_goal"
       defaultChecked={agent?.permissions?.includes('read_goal')} /> Читать цель</label>
