@@ -18,7 +18,7 @@ public final class AcceptanceModels {
     public record ReviewContext(String roundId, Pair pair, Reviewer reviewer, Criteria criteria, Patch patch,
                                 List<Report> reports, List<Vote> visibleVotes) {}
     public record Snapshot(List<Criteria> criteria, List<Patch> patches, List<Report> reports, List<Round> rounds,
-                           String admission, Application application) {}
+                           String admission, Application application, Pair reviewedPair) {}
 
     public record Application(String id, Pair pair, String roundId, String state, String message) {}
     public record ConfirmApply(String commandId, Pair pair, String roundId, boolean confirmed) {}

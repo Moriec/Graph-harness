@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { ReportApplication } from './report-application';
 import { errorMessage } from './llm';
 import type { KernelMessage, ProjectResource } from './project-api';
 import type { MemoryHit, MemoryProposal } from './project-owner-api';
@@ -9,12 +10,13 @@ interface ConversationProps {
   ready: boolean;
 }
 
-export function ConversationMessages({ project, sessionId, ready, cursor, turnRefresh, messages, agentName, reportRunId }: ConversationProps & {
+export function ConversationMessages({ project, sessionId, ready, cursor, turnRefresh, messages, agentName, reportRunId, reportCursor }: ConversationProps & {
   cursor: string;
   turnRefresh: number;
   messages: KernelMessage[];
   agentName: string;
   reportRunId?: string;
+  reportCursor?: string;
 }) {
   const [proposals, setProposals] = useState<MemoryProposal[]>([]);
   const [revision, refresh] = useState(0);
@@ -66,7 +68,10 @@ export function ConversationMessages({ project, sessionId, ready, cursor, turnRe
     <ul className="conversation-messages">{messages.map(message => <li key={message.id}>
       <strong>{{user:'Вы',assistant:agentName,delegation_report:agentName,tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong>
       <p>{message.text}</p>
-      {message.role === 'delegation_report' && reportRunId && <a href={`#delegation-${reportRunId}`}>Открыть ход поручения</a>}
+      {message.role === 'delegation_report' && reportRunId && <>
+        <a href={`#delegation-${reportRunId}`}>Открыть ход поручения</a>
+        <ReportApplication key={reportRunId} project={project} runId={reportRunId} ready={ready} cursor={reportCursor} />
+      </>}
       {proposals.filter(item => item.messageId === message.id).map(proposal => <section key={proposal.id} className="inline-memory" aria-label="Предложение памяти">
         <h4>{proposal.targetFindingId ? 'Забыть эту запись?' : 'Сохранить в памяти?'}</h4>
         <p>{proposal.text}</p>

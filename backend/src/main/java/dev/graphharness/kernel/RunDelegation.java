@@ -65,7 +65,7 @@ final class RunDelegation {
     private static final JsonMapper JSON = new JsonMapper();
     static final String WORKER = UUID.randomUUID().toString();
     private static final int MAX_ATTEMPTS = 2;
-    private static final String CRITERION = "owner-check";
+    static final String CRITERION = "owner-check";
     private final KernelStore store;
     private final KernelBoard board;
     private final AcceptanceStore acceptance;
@@ -281,6 +281,21 @@ final class RunDelegation {
     private static void requireRecordedCheck(Connection c, String project, String run, Status job, int attempt) throws SQLException {
         AcceptanceStore.requireCurrentReport(c, project, run, new AcceptanceModels.Pair(job.patchVersion(), job.criteriaVersion()),
             CRITERION, key(job, attempt, "report"));
+    }
+
+    static String approvedCheck(Connection c, String project, String run, AcceptanceModels.Pair pair) throws SQLException {
+        if (!KernelRouting.hasTable(c, "run_delegations") || BoardSessions.stopped(c, project, run)) return null;
+        var job = read(c, project, run);
+        if (job == null || !"passed".equals(job.state()) || !Objects.equals(job.exitCode(), 0)
+                || !Objects.equals(job.patchVersion(), pair.patchVersion()) || !Objects.equals(job.criteriaVersion(), pair.criteriaVersion())
+                || job.team() == null || job.team().reviews().isEmpty()) return null;
+        var review = job.team().reviews().getLast();
+        if (!"PASS".equals(review.verdict()) || review.patchVersion() != pair.patchVersion()
+                || review.criteriaVersion() != pair.criteriaVersion() || !key(job, "report").equals(review.checkId())) return null;
+        var graph = KernelStore.graphForRun(c, project, run);
+        boolean eligible = graph.agents().stream().anyMatch(agent -> job.team().testerId().equals(agent.path("id").asString())
+            && DelegationTeam.testerEligible(agent));
+        return eligible ? review.checkId() : null;
     }
 
     private Status selectTeam(String project, String runId, Status job) {

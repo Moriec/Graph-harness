@@ -296,6 +296,28 @@
       'Completion report is missing from dispatcher chat');
     await click('.conversation-messages a');
     check(document.activeElement === query('[aria-label="Ход поручения"]'), 'Report link did not open this assignment');
+    const pair = { patchVersion: 1, criteriaVersion: 3 };
+    let application = null, calls = 0;
+    api.memoryProposals = async () => [];
+    api.acceptance = async () => ({ reviewedPair: pair, application });
+    api.applyPatch = async (id, body) => {
+      calls++;
+      check(id === 'run' && body.roundId === null && body.confirmed && body.pair.patchVersion === 1 &&
+        body.pair.criteriaVersion === 3 && body.commandId, 'Wrong owner confirmation');
+      application = { pair, roundId: null, state: 'applied' };
+      return application;
+    };
+    const reportProps = { project: api, sessionId: 'entry', ready: true, agentName: 'Диспетчер',
+      reportRunId: 'run', messages: [{ id: 'report', role: 'delegation_report', text: 'Готов патч 1.' }] };
+    await render(ConversationMessages, reportProps);
+    const apply = query('.conversation-messages button');
+    check(apply?.textContent === 'Применить в проект', 'Missing action in previously saved report');
+    await act(async () => { apply.click(); apply.click(); });
+    check(calls === 1 && query('.conversation-messages').textContent.includes('Изменения применены') &&
+      !query('.conversation-messages button'), 'Application did not complete exactly once');
+    await render(ConversationMessages, { ...reportProps, sessionId: 'dispatcher', cursor: 'next' });
+    check(query('.conversation-messages').textContent.includes('Изменения применены') &&
+      !query('.conversation-messages button'), 'Lost persisted result when reopening');
     await act(async () => root.unmount());
     query('#result').textContent = 'PASS';
   } catch (error) {

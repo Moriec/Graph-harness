@@ -108,6 +108,7 @@ export interface PresetApplication {
 export interface AcceptancePair { patchVersion: number; criteriaVersion: number; }
 export interface RunAcceptance {
   admission: string;
+  reviewedPair?: AcceptancePair | null;
   criteria: { version: number; items: { id: string; expected: string; method: string }[] }[];
   patches: { version: number; base: string; branch: string; contentHash: string; diff: string; authorIds: string[] }[];
   reports: { pair: AcceptancePair; criterionId: string; checkId: string; status: string; observation: string; artifactRef?: string }[];
@@ -116,13 +117,13 @@ export interface RunAcceptance {
     reviewers: { agentId: string; sessionId: string }[];
     votes: { agentId: string; sessionId: string; decision: string; reason: string; author: boolean }[];
   }[];
-  application: { id: string; pair: AcceptancePair; roundId: string; state: string; message: string } | null;
+  application: { id: string; pair: AcceptancePair; roundId: string | null; state: string; message: string } | null;
 }
 
 export interface ApplyPatch {
   commandId: string;
   pair: AcceptancePair;
-  roundId: string;
+  roundId: string | null;
   confirmed: true;
 }
 
