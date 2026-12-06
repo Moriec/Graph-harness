@@ -522,6 +522,35 @@ class RunDelegationTest {
         }, result.reason());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void verifiesEditsAgainstWorkingBytesWhenGitNormalizesLineEndings(boolean concurrentWrite) throws Exception {
+        var checkout = workspaces.prepare(store.snapshot(project).project(), store.getRun(project, run));
+        var answer = checkout.copy().resolve("answer");
+        Files.writeString(checkout.copy().resolve(".gitattributes"), "answer text eol=lf\n");
+        Files.writeString(answer, "first\r\nsecond\r\n");
+        byte[] reviewed = checkout.capturePatch();
+        try (var snapshot = checkout.verificationCopy(reviewed)) {
+            assertEquals("first\nsecond\n", Files.readString(snapshot.copy().resolve("answer")));
+        }
+        try (var revision = new RunWorkspace.RevisionEdits(checkout, reviewed)) {
+            var call = new Call("edit", "file_edit", Map.of("path", "answer", "before", Files.readString(answer),
+                "after", "replacement\r\n"));
+            java.util.function.Supplier<String> edit = () -> {
+                try { Files.writeString(answer, "replacement\r\n"); }
+                catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                if (concurrentWrite) writeForeignEdit(checkout.copy());
+                return "updated";
+            };
+            if (concurrentWrite) {
+                assertEquals("workspace_changed", assertThrows(ToolFailure.class, () -> revision.edit(call, edit)).getMessage());
+            } else {
+                assertEquals("updated", revision.edit(call, edit));
+                revision.requireCurrent(checkout.capturePatch());
+            }
+        }
+    }
+
     private static void writeForeignEdit(Path copy) {
         try { Files.writeString(copy.resolve("unrelated"), "foreign edit"); }
         catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
