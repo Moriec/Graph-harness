@@ -99,7 +99,7 @@ final class TelegramMiniAppWork {
         var session = KernelStore.session(db, project, sessionId);
         try {
             RunDelegation.requireInteractiveSession(db, project, sessionId, session.runId());
-            BoardSessions.requireReady(db, project, session, false);
+            BoardSessions.requireReady(db, project, session);
             return true;
         } catch (KernelProblem denied) {
             if (denied.status == HttpStatus.NOT_FOUND || denied.status == HttpStatus.CONFLICT) return false;

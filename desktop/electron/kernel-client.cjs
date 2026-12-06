@@ -209,7 +209,7 @@ function createKernelClient({ endpoint, token }) {
       `${projectPath(id)}/runs/${resourceId(runId)}/acceptance/apply`, body, 30_000,
     ),
     executeTurn: (id, sessionId, commandId, text) => request(
-      'POST', `${projectPath(id)}/sessions/${resourceId(sessionId)}/turns`, { commandId, text }, 100_000,
+      'POST', `${projectPath(id)}/sessions/${resourceId(sessionId)}/turns`, { commandId, text, ownerDirected: true }, 100_000,
     ),
     telegramStatus: () => telegramStatus('GET'),
     configureTelegram(token) {

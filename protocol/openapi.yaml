@@ -2821,6 +2821,10 @@ components:
           required: [text]
           properties:
             text: { type: string, minLength: 1, maxLength: 32000 }
+            ownerDirected:
+              type: boolean
+              default: false
+              description: Select this repository conversation for an explicit chat message when the agent slot is free. Finished delegation participants can answer from history without tools. Comparison runs retain their own queue.
             leaseId:
               type: [string, 'null']
               format: uuid

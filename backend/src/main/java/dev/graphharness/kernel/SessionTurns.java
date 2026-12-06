@@ -14,7 +14,13 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 final class SessionTurns {
-    record Input(String commandId, String text, String leaseId) {
+    record Input(String commandId, String text, String leaseId, Boolean ownerDirected) {
+        Input {
+            ownerDirected = Boolean.TRUE.equals(ownerDirected);
+        }
+        Input(String commandId, String text, String leaseId) {
+            this(commandId, text, leaseId, false);
+        }
         Input(String commandId, String text) {
             this(commandId, text, null);
         }
@@ -67,7 +73,7 @@ final class SessionTurns {
         return execute(project, sessionId, input, TurnMode.INTERACTIVE, null, resolveSession);
     }
 
-    private enum TurnMode { INTERACTIVE, FILE_EDITING, HANDOFF, REVIEW }
+    private enum TurnMode { INTERACTIVE, FILE_EDITING, HANDOFF, REVIEW, DISCUSSION }
 
     Outcome executeDelegatedReadOnly(String project, String sessionId, Input input) {
         return execute(project, sessionId, input, TurnMode.HANDOFF, null, null);
@@ -105,6 +111,7 @@ final class SessionTurns {
         }
         var reservation = journal.begin(project, sessionId, input, mode != TurnMode.INTERACTIVE, resolveSession);
         if (reservation.prior() != null) return reservation.prior();
+        var activeMode = reservation.discussionOnly() ? TurnMode.DISCUSSION : mode;
         var key = new Key(project,sessionId,input.commandId());
         var cancelled = new AtomicBoolean();
         var privateCalendar = new AtomicBoolean();
@@ -136,6 +143,11 @@ final class SessionTurns {
                 if (!system.isBlank()) history.add(new Message("system",system,null,null,null,null,null));
                 if (run != null) history.add(new Message("system","Goal: " + run.goal() + "\nCriteria: "
                         + String.join("\n",run.criteria()),null,null,null,null,null));
+                if (activeMode == TurnMode.DISCUSSION) {
+                    history.add(new Message("system", "The assignment has ended. Answer the owner's follow-up conversationally. "
+                        + "Patches are prepared in the run's isolated working copy and require a separate owner action to apply.",
+                        null, null, null, null, null));
+                }
                 int systemMessages = history.size();
                 var recorded = reservation.history();
                 history.addAll(recorded.all());
@@ -143,7 +155,7 @@ final class SessionTurns {
                 var loop = new TurnLoop(request -> {
                     var candidate = request;
                     if (personal) {
-                        var graph = checkRoute(scope,chosenRoute,mode,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
+                        var graph = checkRoute(scope,chosenRoute,activeMode,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
                         candidate = forPersonalRoute(request, graph, recorded, systemMessages, privateCalendar);
                     }
                     var context = window.fit(candidate);
@@ -155,19 +167,19 @@ final class SessionTurns {
                             return null;
                         });
                     }
-                    var beforeSend = checkRoute(scope,chosenRoute,mode,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
+                    var beforeSend = checkRoute(scope,chosenRoute,activeMode,key,reservation.leaseId(),"not_sent",Telemetry.unknown());
                     if (privateCalendar.get() && !calendarAllowed(beforeSend, scope.agentId())) {
                         throw new GatewayFailure("permission_denied", "not_sent", Telemetry.unknown());
                     }
                     var reply = gateway.complete(context.request());
                     var telemetry = reply != null && reply.telemetry() != null ? reply.telemetry() : Telemetry.unknown();
-                    var latest = checkRoute(scope,chosenRoute,mode,key,reservation.leaseId(),"sent", telemetry);
+                    var latest = checkRoute(scope,chosenRoute,activeMode,key,reservation.leaseId(),"sent", telemetry);
                     if (privateCalendar.get() && !calendarAllowed(latest, scope.agentId())) {
                         throw new GatewayFailure("permission_denied", "sent", telemetry);
                     }
                     return reply;
                 });
-                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation, mode, edited),
+                var result = loop.run(scope,chosenRoute,history,new GraphTools(goal, chosenRoute, key, reservation, activeMode, edited),
                         entry -> {
                             observations.gateway(correlation, entry);
                             trace.add(entry);
@@ -215,7 +227,9 @@ final class SessionTurns {
         if (mode != TurnMode.INTERACTIVE) {
             try {
                 store.database().read(connection -> {
-                    RunDelegation.requireTeamTurn(connection, scope.projectId(), scope.runId(), scope.sessionId());
+                    if (mode == TurnMode.DISCUSSION)
+                        RunDelegation.requireDiscussionAccess(connection, scope.projectId(), scope.runId(), scope.sessionId());
+                    else RunDelegation.requireTeamTurn(connection, scope.projectId(), scope.runId(), scope.sessionId());
                     return null;
                 });
             } catch (KernelProblem denied) {
@@ -300,7 +314,7 @@ final class SessionTurns {
         }
 
         public List<Tool> allowed(Scope scope) {
-            if (mode == TurnMode.REVIEW || mode == TurnMode.HANDOFF) return List.of();
+            if (mode == TurnMode.DISCUSSION || mode == TurnMode.REVIEW || mode == TurnMode.HANDOFF) return List.of();
             var graph = journal.graphUnderLease(key.project(), key.session(), key.command(), lease);
             var snap = store.snapshot(scope.projectId());
             var allowed = new ArrayList<>(allowed(graph,scope.agentId()));

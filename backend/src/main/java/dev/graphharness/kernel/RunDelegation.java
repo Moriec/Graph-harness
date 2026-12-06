@@ -263,6 +263,11 @@ final class RunDelegation {
     }
 
     private static void requireFeedbackAccess(Connection c, String project, String run, Status job) throws SQLException {
+        requireFeedbackPermissions(c, project, run, job);
+        requireRecordedCheck(c, project, run, job, job.attempt() - 1);
+    }
+
+    private static void requireFeedbackPermissions(Connection c, String project, String run, Status job) throws SQLException {
         var graph = KernelStore.graphForRun(c, project, run);
         if (!GraphPermissions.allows(graph, job.team().testerId(), job.agentId(), "handoff")) {
             throw KernelProblem.conflict("feedback_link_denied", "The tester cannot hand feedback to this developer");
@@ -271,7 +276,6 @@ final class RunDelegation {
         if (!job.team().developerFileRoots().contains(".")) {
             throw KernelProblem.conflict("feedback_scope_denied", "Developer cannot read all material visible to the tester");
         }
-        requireRecordedCheck(c, project, run, job, job.attempt() - 1);
     }
 
     private static void requireRecordedCheck(Connection c, String project, String run, Status job, int attempt) throws SQLException {
@@ -586,12 +590,41 @@ final class RunDelegation {
         }
     }
 
+    private static boolean ownsSession(Status job, String sessionId) {
+        return job != null && (sessionId.equals(job.sessionId()) || job.team() != null
+            && (sessionId.equals(job.team().dispatcherSessionId()) || sessionId.equals(job.team().testerSessionId())));
+    }
+
+    static boolean finishedParticipant(Connection c, String project, String run, String sessionId) throws SQLException {
+        if (run == null || !KernelRouting.hasTable(c, "run_delegations")) return false;
+        var job = read(c, project, run);
+        return ownsSession(job, sessionId) && List.of("passed", "failed", "interrupted").contains(job.state());
+    }
+
+    static void requireDiscussionAccess(Connection c, String project, String run, String sessionId) throws SQLException {
+        var job = read(c, project, run);
+        if (!ownsSession(job, sessionId) || !List.of("passed", "failed", "interrupted").contains(job.state())) {
+            throw KernelProblem.conflict("session_reserved", "This delegation is not available for discussion");
+        }
+        if (job.team() == null) {
+            // Legacy solo runs did not record the original subtree. Their transcript can contain any project file.
+            var developer = GraphPermissions.agent(KernelStore.graphForRun(c, project, run), job.agentId());
+            DelegationTeam.requireDeveloper(developer);
+            if (!DelegationTeam.fileRoots(developer).contains(".")) {
+                throw KernelProblem.conflict("developer_scope_changed", "Full file access is required for this transcript");
+            }
+        } else {
+            validateTeam(c, project, run, job);
+            if (sessionId.equals(job.sessionId()) && job.team().reviews().stream().anyMatch(DelegationTeam.Review::feedbackDelivered)) {
+                requireFeedbackPermissions(c, project, run, job);
+            }
+        }
+    }
+
     static void requireInteractiveSession(Connection c, String project, String sessionId, String run) throws SQLException {
         if (run == null || !KernelRouting.hasTable(c, "run_delegations")) return;
         var job = read(c, project, run);
-        if (job != null && List.of("queued", "dispatching", "developing", "planning_check", "checking", "reviewing").contains(job.state())
-                && (sessionId.equals(job.sessionId()) || job.team() != null && (sessionId.equals(job.team().dispatcherSessionId())
-                    || sessionId.equals(job.team().testerSessionId())))) {
+        if (ownsSession(job, sessionId) && List.of("queued", "dispatching", "developing", "planning_check", "checking", "reviewing").contains(job.state())) {
             throw KernelProblem.conflict("session_reserved", "The delegation owns this session");
         }
     }
