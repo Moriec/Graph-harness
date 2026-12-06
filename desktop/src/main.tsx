@@ -5,6 +5,8 @@ import { ConnectionsPage } from './connections';
 import { errorMessage } from './llm';
 import type { Harness, LlmOperations, Role, ServiceInput, ServiceTarget, Settings } from './llm';
 import { RolesPage } from './roles';
+import { AgentTemplatesPage } from './agent-templates';
+import { agentTemplatesApi } from './agent-template-api';
 import { UsageDashboard } from './usage-dashboard';
 
 const Projects = lazy(() => import('./projects').then((module) => ({ default: module.Projects })));
@@ -152,6 +154,7 @@ function ModelWorkspace({ api, root, target, page, health, onOpenConnections }: 
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsError, setSettingsError] = useState('');
   const latestRead = useRef(0);
+  const templates = useMemo(() => agentTemplatesApi(root, target.id), [root, target.id]);
 
   const refreshSettings = useCallback(async () => {
     const read = ++latestRead.current;
@@ -216,7 +219,7 @@ function ModelWorkspace({ api, root, target, page, health, onOpenConnections }: 
     <header className="page-heading">
       <h1>{heading}</h1>
       <p>{page === 'roles'
-        ? 'Выберите подключение и модель для каждого агента.'
+        ? 'Сохраняйте настройки агента, чтобы добавлять независимые копии в графы проектов.'
         : 'Подключите ChatGPT Plus или добавьте ключ поддерживаемого API.'}</p>
     </header>
     {settingsError ? (
@@ -229,7 +232,12 @@ function ModelWorkspace({ api, root, target, page, health, onOpenConnections }: 
     {health !== 'unavailable' && !settings && !settingsError ? <p className="notice" role="status">Загрузка настроек…</p> : null}
     {health === 'ready' && settings
       ? page === 'roles'
-        ? <RolesPage api={api} settings={settings} onSave={updateRole} onDelete={removeRole} onOpenConnections={onOpenConnections} />
+        ? <><AgentTemplatesPage templates={templates} llm={api}
+              roles={settings.roles} onOpenConnections={onOpenConnections} />
+          <details className="surface node-settings">
+            <summary>Профили для пробных запросов</summary>
+            <RolesPage api={api} settings={settings} onSave={updateRole} onDelete={removeRole} onOpenConnections={onOpenConnections} />
+          </details></>
         : <><UsageDashboard root={root} target={target} connections={settings.connections} />
           <ConnectionsPage api={api} settings={settings} onChange={refreshSettings} /></>
       : null}

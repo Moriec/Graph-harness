@@ -68,6 +68,14 @@ public final class LlmSettings {
             .anyMatch(connection -> connection.id().equals(id));
     }
 
+    public boolean hasAvailableModel(String connectionId, String model) {
+        try {
+            return models(connectionId).stream().anyMatch(candidate -> candidate.id().equals(model));
+        } catch (LlmProblem missingConnection) {
+            return false;
+        }
+    }
+
     Connection addApiKey(String label, String rawKey, Provider provider) {
         if (provider == null) {
             throw LlmProblem.invalid("Выбери провайдера API-ключа.");

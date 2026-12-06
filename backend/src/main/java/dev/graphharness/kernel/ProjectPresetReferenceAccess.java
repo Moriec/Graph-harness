@@ -43,6 +43,11 @@ final class ProjectPresetReferenceAccess implements PresetReferenceAccess {
         };
     }
 
+    @Override
+    public boolean hasModel(String connectionId, String model) {
+        return settings.hasAvailableModel(connectionId, model);
+    }
+
     private boolean hasConnectionGrant(String projectId, String id) {
         if (grantFile == null || !Files.isRegularFile(grantFile, LinkOption.NOFOLLOW_LINKS)) return false;
         try (var source = Files.newInputStream(grantFile, LinkOption.NOFOLLOW_LINKS)) {

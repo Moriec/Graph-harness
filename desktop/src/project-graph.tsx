@@ -9,6 +9,8 @@ import { errorMessage } from './llm';
 import type { LlmOperations } from './llm';
 import { useVertexRoute, VertexRouteFields } from './vertex-route';
 import type { RouteSelection } from './route-selection';
+import { AddAgentTemplate } from './agent-templates';
+import { templateConfiguration } from './agent-template-api';
 import { SessionInspector } from './session-inspector';
 import type { GraphActivity } from './graph-activity';
 import type {
@@ -77,7 +79,8 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
   const [positionError, setPositionError] = useState('');
   const [busy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [adding, setAdding] = useState<'agent' | 'link' | null>(null);
+  const [adding, setAdding] = useState<'agent' | 'link' | 'template' | null>(null);
+  const [templateSaved, setTemplateSaved] = useState<string | null>(null);
   const persistedViewport = useMemo(() => viewportFromStorage(viewportKey), [viewportKey]);
   const localPositions = useRef(new Map<string, XYPosition>());
   const pendingWrites = useRef(new Map<string, Promise<unknown>>());
@@ -234,11 +237,28 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
     void save({ entryAgentId: graph.entryAgentId, agents: graph.agents, links });
   }
 
+  async function saveTemplate(agent: GraphAgent) {
+    if (!ready || busy) return;
+    setBusy(true);
+    setError('');
+    setTemplateSaved(null);
+    try {
+      await project.templates.create(templateConfiguration(agent));
+      setTemplateSaved(agent.id);
+    } catch (failure) {
+      setError(errorMessage(failure, 'Не удалось сохранить вершину как шаблон.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const editable = ready && !busy;
   const linkSource = agent?.id ?? graph.agents[0]?.id;
   return <section className="graph-workspace" aria-label="Граф проекта">
     <div className="project-toolbar">
       <button type="button" disabled={!editable || snapshot.project.kind === 'personal'} onClick={() => setAdding('agent')}>Создать вершину</button>
+      {snapshot.project.kind === 'repository' && <button type="button" disabled={!editable}
+        onClick={() => { setError(''); setAdding('template'); }}>Добавить из шаблона</button>}
       <button type="button" disabled={!editable || graph.agents.length < 2} onClick={() => setAdding('link')}>Добавить связь</button>
       <button type="button" disabled={!agent} aria-pressed={neighbors} onClick={() => setNeighbors(!neighbors)}>
         {neighbors ? 'Весь граф' : 'Соседи'}
@@ -246,6 +266,13 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
       <span className="field-note">Ревизия {graph.revision}</span>
     </div>
     {adding === 'agent' && <AgentForm llm={llm} active={ready && visible} editable={editable} onSave={saveAgent} onClose={() => setAdding(null)} />}
+    {adding === 'template' && <AddAgentTemplate project={project} revision={graph.revision} editable={editable}
+      onAdd={(updated) => {
+        setSelected(updated.agents.at(-1)?.id ?? null);
+        setNeighbors(false);
+        setAdding(null);
+        onGraph(updated);
+      }} onClose={() => setAdding(null)} />}
     {adding === 'link' && <form className="surface graph-form" onSubmit={addLink}>
       <label>Отправитель <select name="from" defaultValue={linkSource}>
         {graph.agents.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -306,6 +333,8 @@ export function ProjectGraph({ snapshot, project, llm, tasks, viewportKey, ready
         <AgentForm key={snapshot.project.kind === 'personal' ? agent.id + ':' + graph.revision : JSON.stringify([agent.id, agent.route, agent.model])}
           llm={llm} active={ready && visible && settingsOpen} agent={agent} isEntry={graph.entryAgentId === agent.id}
           personal={snapshot.project.kind === 'personal'} editable={editable} onSave={saveAgent} />
+        <button type="button" disabled={!editable} onClick={() => { void saveTemplate(agent); }}>Сохранить как шаблон</button>
+        {templateSaved === agent.id && <p role="status">Шаблон сохранён в разделе «Агенты».</p>}
         {graph.links.some((link) => link.fromAgentId === agent.id || link.toAgentId === agent.id) && <h4>Связи</h4>}
         <ul>{graph.links.map((link, index) => {
           if (link.fromAgentId !== agent.id && link.toAgentId !== agent.id) return null;

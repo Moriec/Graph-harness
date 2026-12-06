@@ -12,6 +12,7 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -24,6 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -99,6 +101,63 @@ public final class KernelStore {
                 validated.links(), rules, current.sourcePreset());
             return commitGraph(connection, project, current, updated);
         });
+    }
+
+    List<AgentTemplateLibrary.Template> agentTemplates() {
+        return database().read(AgentTemplateLibrary::all);
+    }
+
+    AgentTemplateLibrary.Template createAgentTemplate(PresetModels.Agent input) {
+        return database().write(connection -> AgentTemplateLibrary.create(connection, input));
+    }
+
+    AgentTemplateLibrary.Template editAgentTemplate(String id, AgentTemplateLibrary.Edit input) {
+        return database().write(connection -> AgentTemplateLibrary.edit(connection, id, input));
+    }
+
+    void removeAgentTemplate(String id, Long version) {
+        database().write(connection -> {
+            AgentTemplateLibrary.remove(connection, id, version);
+            return null;
+        });
+    }
+
+    AgentTemplateLibrary.Preview previewAgentTemplate(String projectId, AgentTemplateLibrary.Selection input) {
+        return database().read(connection -> {
+            var project = project(connection, projectId);
+            requireRepositoryForTemplate(project);
+            var template = AgentTemplateLibrary.selected(connection, input.templateId(), input.version());
+            return new AgentTemplateLibrary.Preview(
+                AgentTemplateLibrary.unresolved(project, template.configuration(), presetAccess));
+        });
+    }
+
+    Graph addAgentTemplate(String projectId, AgentTemplateLibrary.Add input) {
+        return command(projectId, input.commandId(), "add_agent_template", input, Graph.class, (connection, project) -> {
+            requireRepositoryForTemplate(project);
+            var current = graph(connection, projectId);
+            checkRevision(current, input.expectedRevision());
+            var configuration = AgentTemplateLibrary.selected(connection, input.templateId(), input.version()).configuration();
+            if (!AgentTemplateLibrary.unresolved(project, configuration, presetAccess).isEmpty()) {
+                throw KernelProblem.conflict("agent_template_reference_unresolved", "Agent template references are unavailable for this project");
+            }
+            String agentId = id();
+            var agent = JSON.<ObjectNode>valueToTree(configuration);
+            agent.put("id", agentId);
+            var agents = new ArrayList<JsonNode>(current.agents());
+            agents.add(agent);
+            var entry = current.entryAgentId() == null ? agentId : current.entryAgentId();
+            var updated = new Graph(current.revision() + 1, entry, List.copyOf(agents), current.links(),
+                current.rules(), current.sourcePreset());
+            AgentTemplateLibrary.recordCopy(connection, projectId, agentId);
+            return commitGraph(connection, project, current, updated);
+        });
+    }
+
+    private static void requireRepositoryForTemplate(Project project) {
+        if (!"repository".equals(project.kind())) {
+            throw KernelProblem.invalid("Agent templates can be added to repository projects");
+        }
     }
 
     public List<PresetModels.Preset> listPresets() {
@@ -288,6 +347,9 @@ public final class KernelStore {
     Run insertRun(Connection connection, Project project, Graph graph, String goal, List<String> criteria,
                   String base) throws SQLException {
         String projectId = project.id();
+        if (!canUseTemplateReferences(connection, project, graph, graph.entryAgentId())) {
+            throw KernelProblem.conflict("agent_template_reference_unresolved", "Entry agent has unavailable template references");
+        }
         var preset = graph.sourcePreset();
         PresetModels.AtStart presetAtStart = null;
         if (preset != null) {
@@ -496,8 +558,19 @@ public final class KernelStore {
     }
 
     boolean canUsePresetReferences(String projectId, Graph graph, String agentId) {
-        return graph.sourcePreset() == null || database().read(connection ->
-            unresolvedPresetReferences(project(connection, projectId), graph, agentId).isEmpty());
+        return database().read(connection -> {
+            var project = project(connection, projectId);
+            return unresolvedPresetReferences(project, graph, agentId).isEmpty()
+                && canUseTemplateReferences(connection, project, graph, agentId);
+        });
+    }
+
+    private boolean canUseTemplateReferences(Connection connection, Project project, Graph graph, String agentId)
+            throws SQLException {
+        if (!AgentTemplateLibrary.isCopy(connection, project.id(), agentId)) return true;
+        return graph.agents().stream().filter(agent -> agentId.equals(agent.path("id").stringValue()))
+            .map(PresetLibrary::agentFromGraph).map(PresetLibrary::portableAgent)
+            .allMatch(agent -> AgentTemplateLibrary.unresolved(project, agent, presetAccess).isEmpty());
     }
 
     static Graph graphForRun(Connection connection, String projectId, String runId) throws SQLException {

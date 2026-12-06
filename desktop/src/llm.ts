@@ -1,3 +1,6 @@
+import type {
+  AgentConfiguration, AgentTemplate, AgentTemplateAdd, AgentTemplateEdit, AgentTemplatePreview, AgentTemplateSelection,
+} from './agent-template-api';
 import type { WorkDecisions } from './project-owner-api';
 import type { SessionWork } from './graph-activity';
 import type { CalendarProposal, CommandReview, MemoryFilter, MemoryHit, MemorySource, OwnerCalendarEvent } from './project-owner-api';
@@ -78,6 +81,12 @@ export interface BudgetView {
 }
 
 export interface Harness {
+  listAgentTemplates(targetId: number): Promise<AgentTemplate[]>;
+  createAgentTemplate(targetId: number, configuration: AgentConfiguration): Promise<AgentTemplate>;
+  editAgentTemplate(targetId: number, id: string, input: AgentTemplateEdit): Promise<AgentTemplate>;
+  removeAgentTemplate(targetId: number, id: string, version: number): Promise<void>;
+  previewAgentTemplate(targetId: number, project: string, selection: AgentTemplateSelection): Promise<AgentTemplatePreview>;
+  addAgentTemplate(targetId: number, project: string, input: AgentTemplateAdd): Promise<KernelGraph>;
   getGatewayBudget(targetId: number, id: string, runId: string | null): Promise<BudgetView | null>;
   saveGatewayBudget(targetId: number, id: string, runId: string | null, policy: BudgetInput): Promise<{ version: number }>;
   registerComparisonBudget(targetId: number, id: string, runId: string): Promise<void>;
