@@ -7,6 +7,15 @@ const { createKernelClient } = require('./kernel-client.cjs');
 const projectId = 'c0eff9fc-fca1-4376-8120-d7e92b90cf75';
 const token = 'remote-kernel-token';
 
+test('removes a project by ID on the selected service without passing a filesystem path', async (t) => {
+  const client = await fixture(t, (request, response) => {
+    assert.equal(request.method, 'DELETE');
+    assert.equal(request.url, '/api/v1/kernel/projects/' + projectId);
+    response.writeHead(204).end();
+  });
+  await client.removeProject(projectId);
+});
+
 async function fixture(t, handle) {
   const server = createServer((request, response) => {
     assert.equal(request.headers.authorization, `Bearer ${token}`);

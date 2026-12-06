@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NewWork } from './new-work';
 import { WorkOverview } from './work-overview';
@@ -41,15 +41,74 @@ function projectName(project: KernelProject) {
   return project.directory?.split(/[\\/]/).filter(Boolean).at(-1) || 'Личное пространство';
 }
 
+interface ProjectWorkspace {
+  projects: KernelProject[];
+  showing: string;
+  visited: string[];
+}
+
+function withSelection(projects: KernelProject[], showing: string, visited: string[]): ProjectWorkspace {
+  const available = visited.filter(id => projects.some(item => item.id === id));
+  if (showing && !available.includes(showing)) available.push(showing);
+  return { projects, showing, visited: available };
+}
+
+function RemoveProjectDialog({ project, ready, remove, onCancel, onRemoved }: {
+  project: KernelProject; ready: boolean; remove: (id: string) => Promise<void>;
+  onCancel: () => void; onRemoved: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const description = useId();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  async function confirm() {
+    if (!ready || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await remove(project.id);
+      onRemoved();
+    } catch (failure) {
+      setError(errorMessage(failure, 'Не удалось убрать проект.'));
+      setBusy(false);
+    }
+  }
+
+  return <dialog ref={dialog} className="remove-project-dialog" aria-labelledby={title} aria-describedby={description}
+    onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
+    <h3 id={title}>Убрать «{projectName(project)}» из Graph Harness?</h3>
+    <div id={description}><p className="field-note">{project.directory}</p>
+      <p>Папка и Git останутся на диске. Откройте эту папку снова, чтобы вернуть разговоры, граф и поручения.</p></div>
+    {error && <p className="notice error" role="alert">{error}</p>}
+    <div className="actions">
+      <button type="button" autoFocus disabled={busy} onClick={onCancel}>Отмена</button>
+      <button type="button" disabled={!ready || busy} onClick={() => void confirm()}>{busy ? 'Убираю…' : 'Убрать проект'}</button>
+    </div>
+  </dialog>;
+}
+
 interface ProjectsProps { api: Harness; target: ServiceTarget; ready: boolean; navigation:HTMLElement | null; onShow:()=>void; }
 
 export function Projects({ api, target, ready, navigation, onShow }: ProjectsProps) {
   const service = useMemo(() => projectApi(api, target.id), [api, target.id]);
-  const [projects, setProjects] = useState<KernelProject[]>([]);
-  const [showing, setShowing] = useState('');
+  const [{ projects, showing, visited }, setWorkspace] = useState<ProjectWorkspace>({ projects: [], showing: '', visited: [] });
+  const listChanges = useRef<Map<string, KernelProject | null> | null>(null);
+  const [menu, setMenu] = useState('');
+  const [confirming, setConfirming] = useState<KernelProject | null>(null);
+  const menuTrigger = useRef<HTMLButtonElement | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const [loaded,setLoaded] = useState(false);
   const preference='graph-harness:project:'+JSON.stringify([target.mode,target.address]);
-  const [visited, setVisited] = useState<string[]>([]);
   const [directory, setDirectory] = useState('');
   const [newName, setNewName] = useState('');
   const createRequest = useRef<{ name: string; id: string } | null>(null);
@@ -59,26 +118,55 @@ export function Projects({ api, target, ready, navigation, onShow }: ProjectsPro
 
   useEffect(() => {
     if (!ready) return;
-    let active = true;
+    const changes = new Map<string, KernelProject | null>();
+    listChanges.current = changes;
     void service.list().then(
       (items) => {
-        if (!active) return;
-        setProjects(items); setLoaded(true); setError('');
-        let saved='';
-        try { saved=localStorage.getItem(preference) ?? ''; } catch { /* Optional local preference. */ }
-        const initial=restoreProject(items,saved);
-        if(initial) { setVisited(current=>current.includes(initial)?current:[...current,initial]); }
-        setShowing(current=>items.some(item=>item.id===current)?current:initial);
+        if (listChanges.current !== changes) return;
+        listChanges.current = null;
+        const latest = new Map(items.map(item => [item.id, item]));
+        for (const [id, project] of changes) {
+          if (project) latest.set(id, project);
+          else latest.delete(id);
+        }
+        const available = [...latest.values()];
+        let saved = '';
+        try { saved = localStorage.getItem(preference) ?? ''; } catch { /* Optional local preference. */ }
+        setWorkspace(current => withSelection(available,
+          restoreProject(available, current.showing || saved), current.visited));
+        setLoaded(true);
+        setError('');
       },
-      (failure: unknown) => { if (active) setError(errorMessage(failure, 'Не удалось прочитать проекты.')); },
+      (failure: unknown) => {
+        if (listChanges.current !== changes) return;
+        listChanges.current = null;
+        setError(errorMessage(failure, 'Не удалось прочитать проекты.'));
+      },
     );
-    return () => { active = false; };
+    return () => { listChanges.current = null; };
   }, [ready, service, preference]);
 
+  useEffect(() => {
+    if (!loaded) return;
+    try {
+      if (showing) localStorage.setItem(preference, showing);
+      else localStorage.removeItem(preference);
+    } catch { /* Optional local preference. */ }
+  }, [loaded, showing, preference]);
+
+  useEffect(() => {
+    if (confirming || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const target = menuTrigger.current?.isConnected ? menuTrigger.current
+      : list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? addButton.current;
+    target?.focus();
+  }, [confirming]);
+
   function select(project: KernelProject) {
-    setVisited((current) => current.includes(project.id) ? current : [...current, project.id]);
-    setShowing(project.id);
-    try { localStorage.setItem(preference,project.id); } catch { /* Optional local preference. */ }
+    setWorkspace(current => withSelection(
+      current.projects.some(item => item.id === project.id) ? current.projects : [...current.projects, project],
+      project.id, current.visited));
+    setMenu('');
     onShow();
     setOpening(false);
   }
@@ -90,7 +178,7 @@ export function Projects({ api, target, ready, navigation, onShow }: ProjectsPro
       setError('');
       const opened = await load();
       if (!opened) return;
-      setProjects((current) => current.some(({ id }) => id === opened.id) ? current : [...current, opened]);
+      listChanges.current?.set(opened.id, opened);
       select(opened);
       setNewName('');
       createRequest.current = null;
@@ -102,11 +190,41 @@ export function Projects({ api, target, ready, navigation, onShow }: ProjectsPro
     }
   }
 
-  const projectList=<><ul className="project-list">{projects.map(item=><li key={item.id}>
-    <button type="button" aria-pressed={showing===item.id} title={item.directory ?? ''} onClick={()=>select(item)}>{projectName(item)}</button>
-  </li>)}</ul><button className="link-button open-project" onClick={()=>{onShow();setOpening(true);}}>Добавить проект</button></>;
+  function finishRemoval(project: KernelProject) {
+    listChanges.current?.set(project.id, null);
+    setWorkspace(current => {
+      const remaining = current.projects.filter(item => item.id !== project.id);
+      const next = current.showing === project.id ? restoreProject(remaining, '') : current.showing;
+      return withSelection(remaining, next, current.visited);
+    });
+    setConfirming(null);
+  }
+
+  const projectList = <><ul className="project-list" ref={list}>{projects.map(item =>
+    <li key={item.id} className="project-list-row"
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(current => current === item.id ? '' : current); }}
+      onKeyDown={event => {
+        if (menu === item.id && event.key === 'Escape') {
+          event.preventDefault();
+          setMenu('');
+          menuTrigger.current?.focus();
+        }
+      }}>
+      <button type="button" aria-pressed={showing === item.id} title={item.directory ?? ''} onClick={() => select(item)}>{projectName(item)}</button>
+      {item.kind === 'repository' && <button type="button" className="project-actions-toggle"
+        aria-label={`Действия с проектом «${projectName(item)}»`} aria-expanded={menu === item.id}
+        onClick={event => {
+          menuTrigger.current = event.currentTarget;
+          setMenu(menu === item.id ? '' : item.id);
+        }}>⋯</button>}
+      {menu === item.id && <button type="button" className="project-remove-action" disabled={pending}
+        onClick={() => { setMenu(''); setConfirming(item); restoreFocus.current = true; onShow(); }}>Убрать из Graph Harness…</button>}
+    </li>)}</ul>
+    <button ref={addButton} className="link-button open-project" onClick={() => { onShow(); setOpening(true); }}>Добавить проект</button></>;
   return <>
-    {navigation ? createPortal(projectList,navigation) : projectList}
+    {navigation ? createPortal(projectList, navigation) : projectList}
+    {confirming && <RemoveProjectDialog project={confirming} ready={ready} remove={service.remove}
+      onCancel={() => setConfirming(null)} onRemoved={() => finishRemoval(confirming)} />}
     {(!showing || opening) && <section className="surface project-opening"><h1>{opening || !projects.length ? 'Добавить проект' : 'Выберите проект'}</h1>
       {!ready && <p className="notice" role="status">Проверяем связь со службой. Доступность указана в боковой панели.</p>}
       {ready && !loaded && !error && <p role="status">Загрузка проектов…</p>}

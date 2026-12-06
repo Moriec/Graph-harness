@@ -24,6 +24,28 @@ class ManagedProjectTest {
         assertThatThrownBy(() -> ManagedProject.create(store, projects, "Учебный проект", UUID.randomUUID())).isInstanceOf(KernelProblem.class);
     }
 
+    @Test void detachedProjectSurvivesRestartAndOnlyExplicitOpenRestoresHistory() throws Exception {
+        Path database = temp.resolve("kernel.sqlite");
+        var store = new KernelStore(database);
+        var command = UUID.randomUUID();
+        var project = ManagedProject.create(store, temp, "Example", command);
+        Path checkout = Path.of(project.directory());
+        Path linked = temp.resolve("linked");
+        KernelGit.command(checkout, "worktree", "worktree", "add", "--detach", linked.toString());
+        String gitfile = Files.readString(linked.resolve(".git"));
+        Files.writeString(linked.resolve("untracked"), "work in progress");
+        String base = KernelGit.base(project.directory(), null);
+        store.removeProject(project.id());
+        var restarted = new KernelStore(database);
+        assertThat(restarted.listProjects()).isEmpty();
+        assertThatThrownBy(() -> ManagedProject.create(restarted, temp, "Example", command)).isInstanceOf(KernelProblem.class);
+        assertThat(restarted.listProjects()).isEmpty();
+        assertThat(Files.readString(linked.resolve(".git"))).isEqualTo(gitfile);
+        assertThat(Files.readString(linked.resolve("untracked"))).isEqualTo("work in progress");
+        assertThat(KernelGit.base(linked.toString(), null)).isEqualTo(base);
+        assertThat(restarted.openProject(checkout.toString())).isEqualTo(project);
+    }
+
     @Test void leavesExistingDirectoriesAndFilesOutsideTheRootUntouched() throws Exception {
         var projects = Files.createDirectory(temp.resolve("projects"));
         var store = new KernelStore(temp.resolve("kernel.sqlite"));

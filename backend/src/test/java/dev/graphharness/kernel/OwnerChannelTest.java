@@ -230,6 +230,29 @@ class OwnerChannelTest {
     }
 
     @Test
+    void detachedProjectRejectsTaskCommandsAndHoldsQueuedTaskNotificationsUntilReopened() throws Exception {
+        String project = repository("detach");
+        bind();
+        channel.receive(message(11, 100, 101, "/project " + project + " First task"));
+        var task = board.snapshot(project).tasks().getFirst();
+        channel.sent(channel.reserveDelivery().id(), 60);
+        var assigned = board.claim(project, task.id(), "claim", "entry");
+        board.complete(project, task.id(), "finish", assigned.sessionId(), "Saved result");
+        channel.publishCompletedTransfers();
+        store.removeProject(project);
+        assertThat(channel.reserveDelivery()).isNull();
+        channel.receive(message(12, 100, 101, "/project " + project + " Late task"));
+        assertThat(channel.reserveDelivery().text()).doesNotContain("добавлено на доску");
+        channel.receive(message(13, 100, 101, "/status " + task.id()));
+        assertThat(channel.reserveDelivery().text()).doesNotContain("Saved result");
+        channel.receive(new OwnerChannel.Incoming(14, 100, 101, 60L, "late reply", true));
+        assertThat(channel.reserveDelivery().text()).doesNotContain("Saved result", "доставлено");
+        assertThat(store.openProject(directories.resolve("detach").toString()).id()).isEqualTo(project);
+        assertThat(board.snapshot(project).tasks()).hasSize(1);
+        assertThat(channel.reserveDelivery().text()).contains("Saved result");
+    }
+
+    @Test
     void reminderSurvivesReopeningAndCancelledReminderIsNeverDelivered() {
         bind();
         var first = channel.remind(new OwnerChannel.NewReminder("one", "First reminder",

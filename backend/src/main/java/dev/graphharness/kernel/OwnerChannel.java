@@ -318,6 +318,7 @@ final class OwnerChannel {
         String message = switch (parts[0]) {
             case "/stop" -> {
                 store.database().write(connection -> {
+                    KernelStore.project(connection, project);
                     BoardSessions.stop(connection, project, run);
                     return null;
                 });
@@ -524,6 +525,7 @@ final class OwnerChannel {
             var results = list(connection, """
                 SELECT t.target_project_id, t.task_id, b.run_id, b.target_agent_id, json_extract(b.content, '$.result')
                 FROM project_transfers t
+                JOIN active_projects p ON p.id=t.target_project_id
                 JOIN board_tasks b ON b.project_id = t.target_project_id AND b.id = t.task_id
                 WHERE t.source_project_id = ? AND b.status = 'completed'
                 AND NOT EXISTS (SELECT 1 FROM telegram_outbox o WHERE o.source_key = 'task:' || t.task_id)
@@ -537,12 +539,23 @@ final class OwnerChannel {
         });
     }
 
+    static boolean sendingProjectNotice(Connection c, String projectId) throws SQLException {
+        return KernelRouting.hasTable(c, "telegram_outbox") && KernelRouting.hasTable(c, "project_transfers")
+            && KernelDatabase.hasColumn(c, "telegram_outbox", "delivery_worker") && one(c, """
+                SELECT 1 FROM project_transfers t JOIN telegram_outbox o ON t.task_id=o.task_id
+                WHERE t.target_project_id=? AND o.state='sending' AND o.delivery_worker=? LIMIT 1
+                """, row -> true, projectId, DELIVERY_WORKER) != null;
+    }
+
     Delivery reserveDelivery() {
         initialize();
         return store.database().write(connection -> {
-            var delivery = one(connection, """
-                SELECT id, chat_id, text FROM telegram_outbox WHERE state = 'pending' ORDER BY id LIMIT 1
-                """, row -> new Delivery(row.getLong(1), row.getLong(2), row.getString(3)));
+            String visible = KernelRouting.hasTable(connection, "project_transfers") ? """
+                AND NOT EXISTS (SELECT 1 FROM detached_projects d JOIN project_transfers t
+                    ON t.target_project_id=d.project_id WHERE t.task_id=o.task_id)
+                """ : "";
+            var delivery = one(connection, "SELECT id, chat_id, text FROM telegram_outbox o WHERE state='pending' "
+                + visible + " ORDER BY id LIMIT 1", row -> new Delivery(row.getLong(1), row.getLong(2), row.getString(3)));
             if (delivery != null) {
                 execute(connection, "UPDATE telegram_outbox SET state = 'sending', delivery_worker=? WHERE id = ?", DELIVERY_WORKER, delivery.id());
             }

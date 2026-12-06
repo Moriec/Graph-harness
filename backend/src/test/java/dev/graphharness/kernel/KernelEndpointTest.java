@@ -51,6 +51,54 @@ class KernelEndpointTest {
     }
 
     @Test
+    void removingRepositoryDetachesItUntilItsFolderIsOpenedAgain() throws Exception {
+        String project = open("removable");
+        String route = projectPath(project);
+        saveGraph(project);
+        Path folder = directories.resolve("removable");
+        Files.writeString(folder.resolve("working.txt"), "unsaved work");
+        var snapshot = request("GET", route + "/snapshot", null, 200);
+        var unauthorized = HttpRequest.newBuilder(uri(route)).DELETE().build();
+        assertThat(client.send(unauthorized, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        Path moved = Files.move(folder, directories.resolve("temporarily-away"));
+        var deleted = client.send(authenticated(route).DELETE().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(deleted.statusCode()).isEqualTo(204);
+        assertThat(deleted.body()).isEmpty();
+        assertThat(request("GET", "/projects", null, 200).findValuesAsString("id")).doesNotContain(project);
+        request("GET", route + "/snapshot", null, 404);
+        request("PUT", route + "/graph", """
+            {"commandId":"late","expectedRevision":1,"agents":[],"links":[]}
+            """, 404);
+        assertThat(Files.readString(moved.resolve("working.txt"))).isEqualTo("unsaved work");
+        assertThat(moved.resolve(".git/HEAD")).isRegularFile();
+        Files.move(moved, folder);
+        assertThat(open("removable")).isEqualTo(project);
+        assertThat(request("GET", route + "/snapshot", null, 200)).isEqualTo(snapshot);
+        String personal = request("POST", "/personal", null, 200).path("id").asString();
+        request("DELETE", projectPath(personal), null, 409);
+        request("DELETE", projectPath("absent"), null, 404);
+    }
+
+    @Test
+    void removalWaitsForAnActiveBoardLease() throws Exception {
+        String project = open("busy");
+        saveGraph(project);
+        String route = projectPath(project);
+        var run = request("POST", route + "/runs", """
+            {"commandId":"busy-run","goal":"work","criteria":[]}
+            """, 201);
+        String work = route + "/sessions/" + run.path("entrySessionId").asString() + "/work";
+        var lease = request("POST", work + "/begin", "{\"commandId\":\"reserve\"}", 200);
+        assertThat(request("DELETE", route, null, 409).path("code").asString()).isEqualTo("project_busy");
+        request("POST", work + "/finish", """
+            {"commandId":"finish","leaseId":"%s","nextState":"waiting"}
+            """.formatted(lease.path("leaseId").asString()), 200);
+        request("DELETE", route, null, 204);
+        request("DELETE", route, null, 204);
+        request("GET", work, null, 404);
+    }
+
+    @Test
     void versionedDocumentsAreAuthenticatedAndProjectScoped() throws Exception {
         String first = projectPath(open("documents"));
         String second = projectPath(open("other-documents"));

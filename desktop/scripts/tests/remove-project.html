@@ -1,0 +1,130 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Remove a project from Graph Harness</title>
+<div id="nav" class="sidebar-projects" style="width: 135px"></div>
+<div id="root"></div>
+<output id="result">Running</output>
+<script type="module">
+  import { act, createElement, useState } from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { Projects } from '../../src/projects.tsx';
+  import '../../src/styles.css';
+
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const repo = name => ({ id: name, kind: 'repository', directory: '/repos/' + name, personalSessionId: null });
+  const a = repo('work-a'), b = repo('work-b');
+  const personal = { id: 'my-space', kind: 'personal', directory: null, personalSessionId: 'original' };
+  const nav = document.querySelector('#nav');
+  const target = { id: 8, mode: 'local', address: '', label: 'Fixture' };
+  const preference = 'graph-harness:project:["local",""]';
+  let items = [a, b, personal], holdList = false, finishList, finishRemove, failRemove = false;
+  const calls = [];
+  const service = {
+    forTarget: () => ({}),
+    listKernelProjects: async () => {
+      const snapshot = [...items];
+      if (holdList) await new Promise(resolve => { finishList = resolve; });
+      return snapshot;
+    },
+    removeKernelProject: async (targetId, id) => {
+      check(targetId === target.id, 'Removal sent to another service');
+      calls.push(id);
+      if (failRemove) throw Error('Ошибка службы');
+      await new Promise(resolve => { finishRemove = resolve; });
+      items = items.filter(item => item.id !== id);
+    },
+    chooseKernelFolder: async () => { items.push(a); return a; },
+    getKernelSnapshot: () => new Promise(() => {}),
+    getKernelMessages: async () => [],
+    getKernelBoard: async () => ({ tasks: [] }),
+  };
+  function App() {
+    const [active, setActive] = useState(true);
+    return createElement('div', null,
+      createElement('button', { onClick: () => setActive(false) }, 'Настройки'),
+      createElement('div', { hidden: !active },
+        createElement(Projects, { api: service, target, navigation: nav, ready: active, onShow: () => setActive(true) })));
+  }
+  function check(condition, message) { if (!condition) throw Error(message); }
+  const button = (text, scope = document) => [...scope.querySelectorAll('button')].find(el => el.textContent.trim() === text);
+  const click = async el => {
+    check(el && !el.disabled && el.checkVisibility(), 'Action unavailable: ' + (el?.textContent ?? 'missing'));
+    await act(async () => el.click());
+  };
+  const row = name => [...nav.querySelectorAll('li')].find(el => el.querySelector('button').textContent === name);
+  const menu = name => row(name)?.querySelector('[aria-label]');
+  const dialog = () => document.querySelector('dialog[open]');
+  async function ask(name) {
+    await click(menu(name));
+    await click(button('Убрать из Graph Harness…', row(name)));
+    check(dialog()?.checkVisibility(), 'Confirmation inaccessible from the sidebar');
+    check(dialog().textContent.includes('/repos/' + name) && dialog().textContent.includes('Git'), 'Missing project or Git explanation');
+  }
+  try {
+    localStorage.setItem(preference, a.id);
+    const root = createRoot(document.querySelector('#root'));
+    await act(async () => root.render(createElement(App)));
+    check(!menu('Личное пространство'), 'Offered removal for personal space');
+    check(menu(a.id), 'Missing repository actions');
+    await click(menu(a.id));
+    const action = button('Убрать из Graph Harness…', row(a.id));
+    action.focus();
+    await act(async () => action.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    check(!button('Убрать из Graph Harness…', row(a.id)) && document.activeElement === menu(a.id), 'Escape did not close the menu');
+    await click(button('Настройки'));
+    holdList = true;
+    await ask(a.id);
+    check(document.activeElement === button('Отмена', dialog()), 'Destructive confirmation has initial focus');
+    await click(button('Отмена', dialog()));
+    check(!calls.length && document.activeElement === menu(a.id), 'Cancel changed the project or lost keyboard focus');
+    await ask(b.id);
+    failRemove = true;
+    await click(button('Убрать проект', dialog()));
+    check(dialog().querySelector('[role=alert]').textContent.includes('Ошибка службы') && row(b.id), 'Failure hid the project');
+    failRemove = false;
+    await click(button('Убрать проект', dialog()));
+    check([...dialog().querySelectorAll('button')].every(el => el.disabled), 'Confirmation allowed duplicate requests');
+    await act(async () => finishRemove());
+    check(!row(b.id) && button(a.id, nav).getAttribute('aria-pressed') === 'true'
+      && localStorage.getItem(preference) === a.id, 'Removing inactive project changed the active selection');
+    await act(async () => finishList());
+    holdList = false;
+    check(!row(b.id), 'Stale project list resurrected removed repository');
+
+    await ask(a.id);
+    await click(button('Убрать проект', dialog()));
+    await act(async () => finishRemove());
+    check(!row(a.id) && ![...document.querySelectorAll('.project-details')].some(el => el.textContent.includes(a.directory))
+      && button('Личное пространство', nav).getAttribute('aria-pressed') === 'true'
+      && localStorage.getItem(preference) === personal.id, 'Active removal did not select the remaining project');
+    await click(button('Добавить проект', nav));
+    await click(button('Открыть папку проекта…'));
+    check(button(a.id, nav).getAttribute('aria-pressed') === 'true', 'Explicit reopening did not restore project');
+    await act(async () => root.unmount());
+
+    items = [a, b, personal];
+    localStorage.setItem(preference, a.id);
+    const multipleRoot = createRoot(document.querySelector('#root'));
+    await act(async () => multipleRoot.render(createElement(App)));
+    await ask(a.id);
+    await click(button('Убрать проект', dialog()));
+    await act(async () => finishRemove());
+    check(!localStorage.getItem(preference) && !nav.querySelector('[aria-pressed=true]')
+      && document.querySelector('.project-opening h1').textContent === 'Выберите проект', 'Ambiguous fallback picked an arbitrary project');
+    await act(async () => multipleRoot.unmount());
+
+    items = [a];
+    const singleRoot = createRoot(document.querySelector('#root'));
+    await act(async () => singleRoot.render(createElement(App)));
+    await ask(a.id);
+    await click(button('Убрать проект', dialog()));
+    await act(async () => finishRemove());
+    check(!localStorage.getItem(preference) && !document.querySelector('.project-details')
+      && button('Открыть папку проекта…').checkVisibility(), 'Removing the last project did not clear the workspace');
+    await act(async () => singleRoot.unmount());
+    document.querySelector('#result').textContent = 'PASS';
+  } catch (error) {
+    document.querySelector('#result').textContent = 'FAIL: ' + error.message;
+    throw error;
+  }
+</script>

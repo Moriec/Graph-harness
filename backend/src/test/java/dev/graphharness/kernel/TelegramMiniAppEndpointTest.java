@@ -121,6 +121,16 @@ class TelegramMiniAppEndpointTest {
             assertThat(page.path("messages").size()).isEqualTo(100);
             assertThat(page.path("messages").get(0).path("text").asString()).isEqualTo("answer-1");
             assertThat(page.path("messages").get(99).path("text").asString()).isEqualTo("x".repeat(12_000) + "…");
+            store.removeProject(project.id());
+            var hidden = JSON.readTree(post(http, "/miniapp/overview", Map.of("initData", valid)).body());
+            assertThat(hidden.path("decisions").size()).isZero();
+            assertThat(hidden.path("tasks").size()).isZero();
+            var stale = Map.of("initData", valid, "projectId", project.id(), "taskId", task.id(),
+                "text", "late message", "commandId", java.util.UUID.randomUUID().toString());
+            assertThat(post(http, "/miniapp/conversation", stale).statusCode()).isEqualTo(404);
+            assertThat(post(http, "/miniapp/message", stale).statusCode()).isEqualTo(404);
+            assertThat(store.openProject(repo.toString())).isEqualTo(project);
+            assertThat(JSON.readTree(post(http, "/miniapp/overview", Map.of("initData", valid)).body())).isEqualTo(overviewData);
             var otherRun = store.startRun(project.id(), new KernelModels.StartRun("other-run", "Other run", List.of(), null));
             store.database().write(c -> {
                 KernelDatabase.execute(c, "UPDATE board_tasks SET session_id=? WHERE project_id=? AND id=?",

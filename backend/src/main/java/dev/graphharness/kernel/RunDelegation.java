@@ -40,7 +40,7 @@ final class RunDelegation {
     private record Reservation(Status status, boolean created) {}
     private record OldJob(String project, String run, Status status) {}
     private static final JsonMapper JSON = new JsonMapper();
-    private static final String WORKER = UUID.randomUUID().toString();
+    static final String WORKER = UUID.randomUUID().toString();
     private static final String CRITERION = "owner-check";
     private final KernelStore store;
     private final KernelBoard board;

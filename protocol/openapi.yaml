@@ -1441,6 +1441,17 @@ paths:
           description: Missing or invalid launch token
         default:
           $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/projects/{projectId}:
+    parameters: [ { $ref: '#/components/parameters/KernelProjectId' } ]
+    delete:
+      operationId: removeKernelProject
+      summary: Remove a repository from the list of open projects
+      description: Keeps the working tree, Git repository and project history. Opening the same canonical directory restores the same project.
+      responses:
+        '204':
+          description: The project is no longer open
+        default:
+          $ref: '#/components/responses/KernelProblem'
   /api/v1/kernel/projects/create:
     post:
       operationId: createKernelProject

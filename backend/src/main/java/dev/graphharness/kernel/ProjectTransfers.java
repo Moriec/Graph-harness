@@ -48,11 +48,11 @@ final class ProjectTransfers {
             new SourceRequest(sourceSessionId, input));
         var prepared = store.database().read(connection -> {
             personal(project(connection, sourceProjectId), sourceSessionId);
+            var destination = project(connection, input.targetProjectId());
             var prior = replay(connection, key, Transfer.class);
             if (prior != null) {
                 return new Prepared(null, null, prior);
             }
-            var destination = project(connection, input.targetProjectId());
             if (!"repository".equals(destination.kind())) {
                 throw KernelProblem.missing("Target project");
             }
@@ -109,6 +109,7 @@ final class ProjectTransfers {
         if (target == null) {
             throw KernelProblem.missing("Transfer");
         }
+        project(connection, target);
         return transfer(target, KernelBoard.task(connection, target, taskId));
     }
 

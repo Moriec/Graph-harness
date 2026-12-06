@@ -20,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Records a gateway attempt without owning a second model slot. */
 final class TurnJournal {
     private static final JsonMapper JSON = new JsonMapper();
-    private static final String WORKER = UUID.randomUUID().toString();
+    static final String WORKER = UUID.randomUUID().toString();
     private final KernelStore store;
     private volatile boolean initialized;
 

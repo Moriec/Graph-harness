@@ -199,6 +199,7 @@ export function projectApi(api: Harness, targetId: number) {
   return {
     llm: api.forTarget(targetId),
     list: () => api.listKernelProjects(targetId),
+    remove: (id: string) => api.removeKernelProject(targetId, id),
     presets: () => api.listKernelPresets(targetId),
     createPreset: (body: CreatePreset) => api.createKernelPreset(targetId, body),
     preset: (id: string, version: number) => api.getKernelPreset(targetId, id, version),

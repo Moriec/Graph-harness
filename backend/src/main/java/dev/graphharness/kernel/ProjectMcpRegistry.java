@@ -99,6 +99,7 @@ final class ProjectMcpRegistry {
             return;
         }
         database.get().write(c -> {
+            KernelStore.project(c, project);
             execute(c, "INSERT INTO project_mcp_servers(project_id,id,url) VALUES(?,?,?) ON CONFLICT(project_id,id) DO NOTHING",
                     project, endpoint.id(), endpoint.url());
             requireSame(stored(c, project, endpoint.id()), endpoint);

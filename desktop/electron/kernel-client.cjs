@@ -180,6 +180,9 @@ function createKernelClient({ endpoint, token }) {
       `${projectPath(id)}/preset-connections/${resourceId(connection)}`, { confirmed: true }, 8_000, true),
     applyPreset: (id, body) => request('POST', `${projectPath(id)}/preset`, body),
     listProjects: () => request('GET', '/projects'),
+    async removeProject(id) {
+      await request('DELETE', projectPath(id), undefined, undefined, true);
+    },
     createProject(name, commandId) {
       return request('POST', '/projects/create', { name, commandId }, 20_000);
     },

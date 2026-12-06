@@ -117,6 +117,7 @@ function registerHandlers(router) {
     'kernel:preset-connection': 'allowPresetConnection',
     'kernel:preset-apply': 'applyPreset',
     'kernel:projects': 'listProjects',
+    'kernel:remove-project': 'removeProject',
     'kernel:open': 'openProject',
     'kernel:snapshot': 'snapshot',
     'kernel:messages': 'messages',

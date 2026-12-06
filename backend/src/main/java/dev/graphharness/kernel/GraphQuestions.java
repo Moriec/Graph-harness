@@ -93,6 +93,7 @@ final class GraphQuestions {
     }
 
     static Question get(Connection connection, String projectId, String questionId) throws SQLException {
+        KernelStore.project(connection, projectId);
         var question = one(connection, "SELECT content FROM graph_questions WHERE project_id = ? AND id = ?",
             row -> JSON.readValue(row.getString(1), Question.class), projectId, questionId);
         if (question == null) {

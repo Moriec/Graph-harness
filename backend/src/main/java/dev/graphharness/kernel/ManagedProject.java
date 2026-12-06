@@ -35,7 +35,7 @@ final class ManagedProject {
                     || Files.size(receipt) != 36 || !id.toString().equals(Files.readString(receipt))) {
                 throw KernelProblem.conflict("project_name_taken", "Это имя папки уже занято. Выберите другое имя или откройте существующий проект.");
             }
-            return store.openProject(target.toString());
+            return store.openProject(target.toString(), false);
         } catch (IOException e) {
             throw KernelProblem.unavailable("Не удалось создать проект в каталоге службы.", e);
         }
@@ -43,6 +43,11 @@ final class ManagedProject {
 
     private static void rememberRequest(KernelStore store, UUID id, Path target) {
         store.database().write(connection -> {
+            if (KernelDatabase.one(connection, """
+                    SELECT 1 FROM projects p JOIN detached_projects d ON d.project_id=p.id WHERE p.directory=?
+                    """, row -> true, target.toString()) != null) {
+                throw KernelProblem.conflict("project_detached", "Проект убран из списка. Откройте его папку, чтобы восстановить.");
+            }
             KernelDatabase.execute(connection, """
                 CREATE TABLE IF NOT EXISTS managed_project_requests (
                     command_id TEXT PRIMARY KEY, directory TEXT NOT NULL

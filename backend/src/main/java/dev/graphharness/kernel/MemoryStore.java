@@ -187,6 +187,7 @@ final class MemoryStore {
     void skip(String projectId, String sessionId, String id) {
         initialize();
         store.database().write(connection -> {
+            KernelStore.project(connection, projectId);
             var skipped = one(connection, "SELECT skipped FROM memory_proposals WHERE project_id=? AND session_id=? AND id=?",
                 row -> row.getBoolean(1), projectId, sessionId, id);
             if (skipped == null) throw KernelProblem.missing("Memory proposal");
