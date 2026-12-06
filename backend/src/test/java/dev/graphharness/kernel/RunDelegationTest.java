@@ -480,7 +480,7 @@ class RunDelegationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"PASS", "REVISE", "malformed", "nonzero", "revoked", "oversize", "replaced_check", "replaced_criteria"})
+    @ValueSource(strings = {"PASS", "REVISE", "malformed", "nonzero", "revoked", "oversize", "replaced_check", "replaced_criteria", "superseded_after_pass"})
     void teamPublishesOnlyTheCheckedAndReviewedVersion(String scenario) throws Exception {
         saveTeamGraph(true, false);
         newTeamRun();
@@ -560,10 +560,11 @@ class RunDelegationTest {
         var result = service.status(project, run);
         var evidence = acceptance.snapshot(project, run);
         boolean nonzero = scenario.equals("nonzero");
+        boolean passed = scenario.equals("PASS") || scenario.equals("superseded_after_pass");
         int version = nonzero ? 2 : 1;
         assertEquals(version, result.patchVersion());
         assertEquals(nonzero ? 7 : 0, result.exitCode());
-        assertEquals(scenario.equals("PASS") ? "passed" : "failed", result.state(), result.toString());
+        assertEquals(passed ? "passed" : "failed", result.state(), result.toString());
         var terminal = store.events(project, null).events().stream()
             .filter(e -> e.type().equals("delegation." + result.state())).findFirst().orElseThrow();
         assertEquals("tester", terminal.data().path("agentId").asString());
@@ -581,14 +582,14 @@ class RunDelegationTest {
         var decision = json.valueToTree(result).path("team");
         assertEquals("Set the answer to the expected value.", decision.path("handoff").asString());
         if (scenario.equals("REVISE")) assertEquals("Missing edge case", decision.path("review").asString());
-        if (scenario.equals("PASS") || nonzero) assertEquals("PASS", decision.path("verdict").asString());
+        if (passed || nonzero) assertEquals("PASS", decision.path("verdict").asString());
         if (scenario.equals("revoked") || scenario.equals("malformed")) assertTrue(decision.path("verdict").isNull());
         assertEquals("dispatcher", calls.getFirst());
         assertEquals(result, service.start(project, run, input));
         for (String chat : List.of(store.getRun(project, run).entrySessionId(), result.team().dispatcherSessionId())) {
             String report = ownerReport(chat);
             assertTrue(report.contains("Ход поручения"), report);
-            if (scenario.equals("PASS")) {
+            if (passed) {
                 assertTrue(report.contains("Разработчик: Saved"), report);
                 assertTrue(report.contains("Compared the change and check output") && report.contains("код выхода 0"), report);
                 assertTrue(report.contains("патч 1") && report.contains("true"), report);
@@ -598,6 +599,35 @@ class RunDelegationTest {
             assertFalse(turns(gateway).history(project, chat).stream().anyMatch(m -> report.equals(m.text())));
         }
         assertEquals("pending\n", Files.readString(repo.resolve("answer")));
+        var pair = new AcceptanceModels.Pair(version, result.criteriaVersion());
+        var apply = new AcceptanceModels.ConfirmApply("from-report", pair, null, true);
+        if (scenario.equals("PASS")) {
+            assertThrows(KernelProblem.class, () -> acceptance.apply(project, run,
+                new AcceptanceModels.ConfirmApply("stale", new AcceptanceModels.Pair(version + 1, pair.criteriaVersion()), null, true)));
+            assertEquals(pair.patchVersion(), json.valueToTree(evidence).path("reviewedPair").path("patchVersion").asLong(-1));
+            assertTrue(evidence.rounds().isEmpty());
+            assertThrows(KernelProblem.class, () -> acceptance.apply(project, run,
+                new AcceptanceModels.ConfirmApply("no-confirm", pair, null, false)));
+            Files.writeString(repo.resolve("answer"), "local edit\n");
+            assertEquals("conflict", acceptance.apply(project, run,
+                new AcceptanceModels.ConfirmApply("conflict", pair, null, true)).state());
+            assertEquals("local edit\n", Files.readString(repo.resolve("answer")));
+            Files.writeString(repo.resolve("answer"), "pending\n");
+            var applied = acceptance.apply(project, run, apply);
+            assertEquals("applied", applied.state());
+            assertNull(applied.roundId());
+            assertEquals(applied, acceptance.apply(project, run, apply));
+            assertEquals("fixed1\n", Files.readString(repo.resolve("answer")));
+            assertTrue(acceptance.snapshot(project, run).rounds().isEmpty());
+        } else {
+            if (passed) {
+                acceptance.recordReport(project, run, new AcceptanceModels.RecordReport("supersede", pair,
+                    "owner-check", "later-check", "passed", "different check", "owner"));
+            }
+            assertNull(acceptance.snapshot(project, run).reviewedPair());
+            assertThrows(KernelProblem.class, () -> acceptance.apply(project, run, apply));
+        }
+
     }
 
     private String ownerReport(String chat) {

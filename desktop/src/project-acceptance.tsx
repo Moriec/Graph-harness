@@ -99,7 +99,7 @@ export function ProjectAcceptance({ project, runId, ready, eventCursor, agentNam
     {error && <p className="notice error" role="alert">{error}</p>}
     {stale && <p className="notice" role="status">{data?.application && data.application.roundId === requestedRoundId
       ? data.application.message || data.application.state : 'Решение по этой версии больше не требуется.'}</p>}
-    {data && !stale && <p>{admissionLabel[data.admission] ?? data.admission}</p>}
+    {data && !stale && <p>{data.reviewedPair ? 'Проверен Тестировщиком' : admissionLabel[data.admission] ?? data.admission}</p>}
     {data && !patch && <p>Патч ещё не опубликован.</p>}
     {!stale && patch && <section className="surface graph-form">
       <label>Версия патча <select disabled={Boolean(requestedRoundId)} value={patch.version} onChange={(event) => choosePatch(Number(event.target.value))}>

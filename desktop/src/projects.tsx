@@ -696,6 +696,7 @@ function ProjectDetails({ service, project, ready, viewportKey }: {
         {shownHistory?.error && <p className="notice error" role="alert">{shownHistory.error}</p>}
         {sessionId && <ConversationMessages key={`messages:${sessionId}`} project={api} sessionId={sessionId} ready={ready && page === 'history'}
           reportRunId={selectedRun === session?.runId ? selectedRun : undefined}
+          reportCursor={events.filter(e => e.type.startsWith('acceptance.') || e.type === 'graph.saved' || e.type === 'run.stopped').at(-1)?.cursor}
           cursor={snapshot.cursor} turnRefresh={turnRefresh} messages={shownHistory?.messages ?? []} agentName={selectedAgent?.name ?? 'Агент'} />}
         {sessionId && (!selectedAgent?.route?.connectionId || !selectedAgent.route.model) && <p className="notice">Выберите подключение и модель, чтобы написать этому агенту. <button onClick={()=>{
             setPage('graph');

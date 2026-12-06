@@ -2728,7 +2728,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         pair: { $ref: '#/components/schemas/AcceptancePair' }
-        roundId: { type: string, format: uuid }
+        roundId: { type: [string, 'null'], format: uuid, description: Null for an owner applying the exact patch approved by the delegation tester. }
         state: { enum: [applying, applied, conflict, unknown] }
         message: { type: string }
     RunAcceptance:
@@ -2748,6 +2748,11 @@ components:
           type: array
           items: { $ref: '#/components/schemas/AcceptanceRound' }
         admission: { enum: [waiting, changes_required, admitted] }
+        reviewedPair:
+          description: The current patch and criteria approved by the delegation tester and eligible without a voting round.
+          anyOf:
+            - { $ref: '#/components/schemas/AcceptancePair' }
+            - type: 'null'
         application:
           anyOf:
             - { $ref: '#/components/schemas/AcceptanceApplication' }
@@ -2812,7 +2817,7 @@ components:
       properties:
         commandId: { $ref: '#/components/schemas/KernelCommandId' }
         pair: { $ref: '#/components/schemas/AcceptancePair' }
-        roundId: { type: string, format: uuid }
+        roundId: { type: [string, 'null'], format: uuid, description: Null for an owner applying the exact patch approved by the delegation tester. }
         confirmed: { const: true }
     KernelSessionTurnInput:
       allOf:

@@ -81,7 +81,8 @@ public final class AcceptanceStore {
         ensureInstalled();
         return kernel.database().read(connection -> {
             KernelStore.run(connection, projectId, runId);
-            return read(connection, projectId, runId).snapshot(view(currentAttempt(connection, projectId, runId)));
+            var state = read(connection, projectId, runId);
+            return state.snapshot(view(currentAttempt(connection, projectId, runId)), reviewedPair(connection, projectId, runId, state));
         });
     }
 
@@ -277,7 +278,7 @@ public final class AcceptanceStore {
             KernelStore.run(connection, projectId, runId);
             var prior = findAttempt(connection, projectId, runId, input.commandId());
             if (prior != null) {
-                if (!prior.pair().equals(input.pair()) || !prior.roundId().equals(input.roundId())) {
+                if (!prior.pair().equals(input.pair()) || !Objects.equals(prior.roundId(), input.roundId())) {
                     throw KernelProblem.conflict("command_id_conflict", "Command ID already used with different content");
                 }
                 return new Reservation(view(prior), null, null);
@@ -289,15 +290,20 @@ public final class AcceptanceStore {
             }
             var state = read(connection, projectId, runId);
             state.requireCurrent(input.pair());
-            var round = state.activeRound();
-            if (round == null || !round.id().equals(input.roundId()) || !ACCEPTED.equals(round.state())
-                    || !ADMITTED.equals(state.admission())) {
-                throw KernelProblem.conflict("round_not_accepted", "This patch and criteria need an accepted review round");
+            if (input.roundId() == null) {
+                if (!input.pair().equals(reviewedPair(connection, projectId, runId, state))) {
+                    throw KernelProblem.conflict("patch_not_reviewed", "Эта версия патча больше не доступна для применения из отчёта.");
+                }
+            } else {
+                var round = state.activeRound();
+                if (round == null || !round.id().equals(input.roundId()) || !ACCEPTED.equals(round.state())
+                        || !ADMITTED.equals(state.admission())) {
+                    throw KernelProblem.conflict("round_not_accepted", "This patch and criteria need an accepted review round");
+                }
+                var graph = KernelStore.graphForRun(connection, projectId, runId);
+                round.reviewers().forEach(entry -> requireEligible(graph, entry.agentId()));
             }
-            var graph = KernelStore.graphForRun(connection, projectId, runId);
-            round.reviewers().forEach(entry -> requireEligible(graph, entry.agentId()));
-            var pending = new Application(applicationId, input.pair(), round.id(), "applying",
-                "Applying accepted patch");
+            var pending = new Application(applicationId, input.pair(), input.roundId(), "applying", "Applying accepted patch");
             execute(connection, """
                 INSERT INTO acceptance_applies(project_id, run_id, command_id, content) VALUES (?, ?, ?, ?)
                 """, projectId, runId, input.commandId(), JSON.writeValueAsString(pending));
@@ -318,6 +324,15 @@ public final class AcceptanceStore {
             appendAttempt(connection, projectId, runId, "acceptance.apply_finished", finished);
             return finished;
         });
+    }
+
+    private static Pair reviewedPair(Connection c, String project, String run, State state) throws SQLException {
+        var pair = state.pair();
+        if (!ADMITTED.equals(state.admission()) || state.rounds().stream().anyMatch(round -> pair.equals(round.pair()))) return null;
+        String checkId = RunDelegation.approvedCheck(c, project, run, pair);
+        if (checkId == null) return null;
+        var latest = state.latestReport(pair, RunDelegation.CRITERION);
+        return latest != null && checkId.equals(latest.checkId()) && "passed".equals(latest.status()) ? pair : null;
     }
 
     private static void appendAttempt(Connection connection, String projectId, String runId, String event,
@@ -450,9 +465,8 @@ public final class AcceptanceStore {
         var state = read(connection, projectId, runId);
         state.requireCurrent(pair);
         requireWritable(currentAttempt(connection, projectId, runId));
-        var latest = state.reports().reversed().stream()
-            .filter(r -> pair.equals(r.pair()) && criterion.equals(r.criterionId())).findFirst();
-        if (latest.isEmpty() || !checkId.equals(latest.get().checkId())) {
+        var latest = state.latestReport(pair, criterion);
+        if (latest == null || !checkId.equals(latest.checkId())) {
             throw KernelProblem.conflict("check_superseded", "A later report replaced the reviewed check");
         }
     }
@@ -573,9 +587,14 @@ public final class AcceptanceStore {
             }
         }
 
-        Snapshot snapshot(Application application) {
+        Report latestReport(Pair pair, String criterion) {
+            return reports.reversed().stream().filter(r -> pair.equals(r.pair()) && criterion.equals(r.criterionId()))
+                .findFirst().orElse(null);
+        }
+
+        Snapshot snapshot(Application application, Pair reviewedPair) {
             return new Snapshot(List.copyOf(criteria), List.copyOf(patches), List.copyOf(reports), List.copyOf(rounds),
-                admission(), application);
+                admission(), application, reviewedPair);
         }
 
         String admission() {
