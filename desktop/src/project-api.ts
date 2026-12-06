@@ -199,6 +199,8 @@ export function projectApi(api: Harness, targetId: number) {
     preset: (id: string, version: number) => api.getKernelPreset(targetId, id, version),
     renamePreset: (id: string, name: string) => api.renameKernelPreset(targetId, id, name),
     savePresetVersion: (id: string, body: PresetVersion) => api.saveKernelPresetVersion(targetId, id, body),
+    chooseFolder: () => api.chooseKernelFolder(targetId),
+    create: (name: string, commandId: string) => api.createKernelProject(targetId, name, commandId),
     open: (directory: string) => api.openKernelProject(targetId, directory),
     openPersonal: () => api.openKernelPersonal(targetId),
     calendarProposals: () => api.getCalendarProposals(targetId),

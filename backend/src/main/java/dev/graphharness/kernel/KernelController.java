@@ -3,6 +3,9 @@ package dev.graphharness.kernel;
 import static dev.graphharness.kernel.KernelModels.*;
 
 import java.util.List;
+import java.nio.file.Path;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -28,7 +31,11 @@ final class KernelController {
     private final KernelStore store;
     private final KernelEventStream streams;
 
-    KernelController(KernelStore store, KernelEventStream streams) {
+    private final Path projectsRoot;
+
+    KernelController(KernelStore store, KernelEventStream streams,
+                     @Value("${HARNESS_PROJECTS_DIR:${user.home}/Graph Harness/Projects}") Path projectsRoot) {
+        this.projectsRoot = projectsRoot;
         this.store = store;
         this.streams = streams;
     }
@@ -41,6 +48,13 @@ final class KernelController {
     @PostMapping("/projects")
     Project openProject(@RequestBody OpenProject request) {
         return store.openProject(request.directory());
+    }
+
+    record CreateProject(String name, UUID commandId) {}
+
+    @PostMapping("/projects/create")
+    Project createProject(@RequestBody CreateProject input) {
+        return ManagedProject.create(store, projectsRoot, input.name(), input.commandId());
     }
 
     @PostMapping("/personal")

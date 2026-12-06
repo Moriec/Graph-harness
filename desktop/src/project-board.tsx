@@ -83,7 +83,7 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
     {creating && <form className="surface graph-form" onSubmit={publish}>
       <label>Название <input name="title" required /></label>
       <label>Ожидаемый результат <textarea name="expectedResult" required /></label>
-      <label>Сессия автора <select name="authorSessionId" required>
+      <label>От чьего имени поставить поручение <select name="authorSessionId" required>
         {snapshot.sessions.filter((session) => session.runId).map((session) => <option key={session.id} value={session.id}>
           {agentName(session.agentId)} · {snapshot.runs.find((run) => run.id === session.runId)?.goal}
         </option>)}
@@ -122,8 +122,8 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
         <dt>Исполнитель</dt><dd>{agentName(task.assigneeAgentId)}</dd>
         {waitingReason(task, tasks) && <><dt>Причина ожидания</dt><dd>{waitingReason(task, tasks)}</dd></>}
       </dl>
-      {task.sessionId && <button type="button" onClick={() => onSession(task.sessionId!)}>Открыть сессию</button>}
-      <button type="button" onClick={() => onRun(task.runId)}>Открыть запуск</button>
+      {task.sessionId && <button type="button" onClick={() => onSession(task.sessionId!)}>Разговор с исполнителем</button>}
+      <button type="button" onClick={() => onRun(task.runId)}>Основной разговор команды</button>
       {task.status === 'open' && <form className="graph-form" onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);

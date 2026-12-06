@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('electron');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
@@ -58,7 +58,17 @@ function registerHandlers(router) {
   for (const [channel, method] of Object.entries(llmHandlers)) {
     handle(channel, (targetId, ...args) => router.invokeLlm(targetId, method, ...args));
   }
+  handle('kernel:choose-folder', async (targetId) => {
+    const target = router.target();
+    if (target.mode !== 'local' || target.id !== targetId) throw Error('Выберите локальную службу для открытия папки.');
+    const options = { title: 'Открыть папку проекта', properties: ['openDirectory'] };
+    const window = BrowserWindow.getFocusedWindow();
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths.length) return null;
+    return router.invokeKernel(targetId, 'openProject', result.filePaths[0]);
+  });
   const kernelHandlers = {
+    'kernel:create-project': 'createProject',
     'kernel:budget-read': 'readBudget',
     'kernel:budget-save': 'saveBudget',
     'kernel:comparison-budget': 'registerComparisonBudget',

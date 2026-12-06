@@ -53,8 +53,13 @@ final class KernelGit {
     }
 
     private static String query(Path path, String failure, String... args) {
-        var command = new java.util.ArrayList<>(java.util.List.of("git", "--no-optional-locks", "-C",
-            path.toString(), "rev-parse"));
+        var arguments = new java.util.ArrayList<>(java.util.List.of("rev-parse"));
+        arguments.addAll(java.util.List.of(args));
+        return command(path, failure, arguments.toArray(String[]::new));
+    }
+
+    static String command(Path path, String failure, String... args) {
+        var command = new java.util.ArrayList<>(java.util.List.of("git", "--no-optional-locks", "-C", path.toString()));
         command.addAll(java.util.List.of(args));
         var builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
         builder.environment().keySet().removeIf(key -> key.startsWith("GIT_"));

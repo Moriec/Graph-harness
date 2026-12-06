@@ -45,7 +45,7 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
         runId = run.id;
         authorId = run.entrySessionId;
       }
-      if (!runId || !authorId) throw Error('Выберите доступную сессию автора.');
+      if (!runId || !authorId) throw Error('Выберите разговор автора.');
       const body = {
         authorSessionId: authorId,
         title: goal,
@@ -67,12 +67,12 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
       <h2 tabIndex={-1}>Новое поручение</h2>
       {!snapshot.graph.entryAgentId && !sessions.length ? (
         <>
-          <p>Для первого запуска нужна входная вершина графа.</p>
+          <p>Добавьте первого агента в граф или выберите готовую команду. Этот агент начнёт разговор по вашему поручению.</p>
           <div className="actions">
             <button className="primary" onClick={onGraph}>
-              Настроить граф
+              Добавить агента в граф
             </button>
-            <button onClick={onPresets}>Выбрать пресет</button>
+            <button onClick={onPresets}>Выбрать готовую команду</button>
           </div>
         </>
       ) : (
@@ -92,13 +92,13 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
               <textarea required value={expected} onChange={(event) => setExpected(event.target.value)} />
             </label>
             {created ? (
-              <p className="field-note">Запуск создан. Поручение будет опубликовано в нём.</p>
+              <p className="field-note">Работа над целью создана. Осталось опубликовать поручение.</p>
             ) : (
               <label>
-                Запуск и сессия автора
+                К какому разговору относится поручение?
                 <select value={author} onChange={(event) => setAuthor(event.target.value)}>
                   {snapshot.graph.entryAgentId && (
-                    <option value="">Новый запуск · {agentName(snapshot.graph.entryAgentId)}</option>
+                    <option value="">Начать новый разговор · {agentName(snapshot.graph.entryAgentId)}</option>
                   )}
                   {sessions.map((session) => (
                     <option key={session.id} value={session.id}>
@@ -110,7 +110,7 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
               </label>
             )}
             <label>
-              Адресат
+              Кому поручить?
               <select value={target} onChange={(event) => setTarget(event.target.value)}>
                 <option value="">Без назначения</option>
                 {snapshot.graph.agents.map((agent) => (
@@ -125,7 +125,7 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
                 {pending
                   ? 'Публикация…'
                   : createRun
-                    ? 'Создать запуск и поручение'
+                    ? 'Создать поручение'
                     : 'Опубликовать поручение'}
               </button>
             </div>

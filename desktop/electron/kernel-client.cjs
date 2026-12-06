@@ -112,6 +112,9 @@ function createKernelClient({ endpoint, token }) {
     previewPreset: (id, selection) => request('POST', `${projectPath(id)}/preset-preview`, selection),
     applyPreset: (id, body) => request('POST', `${projectPath(id)}/preset`, body),
     listProjects: () => request('GET', '/projects'),
+    createProject(name, commandId) {
+      return request('POST', '/projects/create', { name, commandId }, 20_000);
+    },
     openProject(directory) {
       if (typeof directory !== 'string' || !directory.trim() || directory.length > 4096) {
         throw new Error('Укажите путь к репозиторию на хосте службы.');
