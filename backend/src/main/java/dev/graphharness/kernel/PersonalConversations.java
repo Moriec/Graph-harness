@@ -32,6 +32,7 @@ final class PersonalConversations {
                     throw KernelProblem.conflict("session_busy", "Дождитесь завершения ответа агента.");
                 }
 
+                OwnerChannel.forgetConversation(c, projectId, sessionId);
                 for (String id : new HashSet<>(input.forgetMemoryIds())) {
                     try (var remove = c.prepareStatement("""
                         DELETE FROM memory_findings WHERE project_id=? AND source_session_id=? AND id=? AND scope_run_id IS NULL

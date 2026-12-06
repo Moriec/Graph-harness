@@ -1,3 +1,4 @@
+import { presetDisplayName } from './preset-name';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage } from './llm';
@@ -39,8 +40,8 @@ function label(state: string | null) {
   return state ? outcomeLabels[state] ?? state : 'Ожидается';
 }
 
-function presetLabel(preset: ComparisonLabel) {
-  return `${preset.name} · версия ${preset.selection.version}`;
+function presetLabel(preset: ComparisonLabel, presets: KernelPreset[]) {
+  return `${presetDisplayName(preset.name, preset.selection.presetId, presets)} · версия ${preset.selection.version}`;
 }
 
 function measured(value: number | null, measuredTurns: number, turns: number) {
@@ -230,7 +231,7 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
               setLeftVersion(String(next?.version ?? 1));
             }}>
               <option value="">Выберите пресет</option>
-              {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+              {presets.map((preset) => <option key={preset.id} value={preset.id}>{presetDisplayName(preset.name, preset.id, presets)}</option>)}
             </select></label>
           </div>
           <div className="graph-form">
@@ -240,7 +241,7 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
               setRightVersion(String(next?.version ?? 1));
             }}>
               <option value="">Выберите пресет</option>
-              {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+              {presets.map((preset) => <option key={preset.id} value={preset.id}>{presetDisplayName(preset.name, preset.id, presets)}</option>)}
             </select></label>
           </div>
         </div>
@@ -269,7 +270,7 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
     </form>
     {preview && <section className="surface graph-form" aria-label="План сравнения">
       <h4>План сравнения</h4>
-      <p>{presetLabel(preview.plan.left)} · {presetLabel(preview.plan.right)}</p>
+      <p>{presetLabel(preview.plan.left, presets)} · {presetLabel(preview.plan.right, presets)}</p>
       <p>{preview.plan.scenario.goal}</p>
       <p>{format.format(preview.plan.perSide.tokens ?? 0)} токенов на сторону, {format.format(preview.plan.total.tokens ?? 0)} суммарно</p>
       <div><button type="button" className="primary" disabled={!ready || pending} onClick={start}>Создать два запуска</button></div>
@@ -285,10 +286,10 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
         onClick={registerBudget}>Сохранить бюджеты двух запусков</button>}
     </div>}
     {report && <div className="comparison-columns">
-      <ComparisonSideReport title={presetLabel(report.comparison.plan.left)} result={report.left} side={report.comparison.left}
+      <ComparisonSideReport title={presetLabel(report.comparison.plan.left, presets)} result={report.left} side={report.comparison.left}
         criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))}
         currency={report.comparison.plan.perSide.currency} onOpenRun={onOpenRun} />
-      <ComparisonSideReport title={presetLabel(report.comparison.plan.right)} result={report.right} side={report.comparison.right}
+      <ComparisonSideReport title={presetLabel(report.comparison.plan.right, presets)} result={report.right} side={report.comparison.right}
         criteria={Object.fromEntries(report.comparison.plan.scenario.criteria.map(({ id, expected }) => [id, expected]))}
         currency={report.comparison.plan.perSide.currency} onOpenRun={onOpenRun} />
     </div>}

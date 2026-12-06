@@ -682,7 +682,7 @@ public final class KernelStore {
         return projectId + ":" + sequence;
     }
 
-    private static String fingerprint(Object value) {
+    static String fingerprint(Object value) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(JSON.writeValueAsString(value).getBytes(UTF_8)));

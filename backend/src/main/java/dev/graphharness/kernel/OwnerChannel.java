@@ -32,6 +32,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 final class OwnerChannel {
+    private static final String DELIVERY_WORKER = UUID.randomUUID().toString();
     private static final SecureRandom RANDOM = new SecureRandom();
     private final KernelStore store;
     private final KernelRouting routing;
@@ -212,6 +213,19 @@ final class OwnerChannel {
                 return new Notice("Уточнение доставлено в сессию поручения " + task + ".", task);
             }
         }
+        // Bind the update before creating any local transcript or cached schedule answer.
+        boolean active = store.database().write(connection -> {
+            if (received(connection, incoming.updateId()) || one(connection,
+                "SELECT 1 FROM sessions WHERE project_id=? AND id=?", row -> true, personal.id(), personal.personalSessionId()) == null) {
+                return false;
+            }
+            execute(connection, """
+                INSERT OR IGNORE INTO telegram_outbox(source_key,chat_id,text,state,source_project_id,source_session_id)
+                VALUES (?,?,'','processing',?,?)
+                """, "tg:" + incoming.updateId(), incoming.chatId(), personal.id(), personal.personalSessionId());
+            return true;
+        });
+        if (!active) return null;
         if (personalReply != null) {
             String answer = personalReply.respond(personal, command, text);
             if (answer != null) {
@@ -462,7 +476,7 @@ final class OwnerChannel {
                 SELECT id, chat_id, text FROM telegram_outbox WHERE state = 'pending' ORDER BY id LIMIT 1
                 """, row -> new Delivery(row.getLong(1), row.getLong(2), row.getString(3)));
             if (delivery != null) {
-                execute(connection, "UPDATE telegram_outbox SET state = 'sending' WHERE id = ?", delivery.id());
+                execute(connection, "UPDATE telegram_outbox SET state = 'sending', delivery_worker=? WHERE id = ?", DELIVERY_WORKER, delivery.id());
             }
             return delivery;
         });
@@ -535,8 +549,11 @@ final class OwnerChannel {
 
     private void record(Incoming incoming, Notice notice, long now) {
         store.database().write(connection -> {
+            if (received(connection, incoming.updateId())) return null;
             record(connection, incoming.updateId(), now);
             if (notice != null) {
+                execute(connection, "UPDATE telegram_outbox SET text=?,state='pending' WHERE source_key=? AND state='processing'",
+                    notice.text(), "tg:" + incoming.updateId());
                 enqueue(connection, "tg:" + incoming.updateId(), incoming.chatId(), notice, null);
             }
             return null;
@@ -572,6 +589,81 @@ final class OwnerChannel {
         }
     }
 
+    static void forgetConversation(Connection c, String projectId, String sessionId) throws SQLException {
+        if (!KernelRouting.hasTable(c, "telegram_outbox")) return;
+        migrateConversationOutbox(c);
+        if (one(c, """
+            SELECT 1 FROM telegram_outbox WHERE source_project_id=? AND source_session_id=?
+                AND state='sending' AND delivery_worker=?
+            """, r -> true, projectId, sessionId, DELIVERY_WORKER) != null) {
+            throw KernelProblem.conflict("session_busy", "Дождитесь завершения отправки ответа в Telegram.");
+        }
+        execute(c, """
+            UPDATE commands SET result='null' WHERE project_id=? AND operation='schedule_reply' AND id IN (
+                SELECT 'telegram:' || substr(source_key,4) FROM telegram_outbox WHERE source_project_id=? AND source_session_id=?)
+            """, projectId, projectId, sessionId);
+        execute(c, """
+            INSERT OR IGNORE INTO telegram_receipts(update_id,received_at)
+            SELECT CAST(substr(source_key,4) AS INTEGER), ? FROM telegram_outbox
+            WHERE source_project_id=? AND source_session_id=? AND state='processing'
+            """, System.currentTimeMillis(), projectId, sessionId);
+        execute(c, "DELETE FROM telegram_outbox WHERE source_project_id=? AND source_session_id=?", projectId, sessionId);
+    }
+
+    private static void migrateConversationOutbox(Connection c) throws SQLException {
+        if (KernelDatabase.hasColumn(c, "telegram_outbox", "source_session_id")) return;
+        execute(c, "ALTER TABLE telegram_outbox ADD COLUMN source_project_id TEXT");
+        execute(c, "ALTER TABLE telegram_outbox ADD COLUMN source_session_id TEXT");
+        execute(c, "ALTER TABLE telegram_outbox ADD COLUMN delivery_worker TEXT");
+        execute(c, "CREATE INDEX telegram_conversation_outbox ON telegram_outbox(source_project_id,source_session_id)");
+        if (KernelRouting.hasTable(c, "session_turns")) {
+            execute(c, """
+                UPDATE telegram_outbox AS o SET source_project_id=t.project_id, source_session_id=t.session_id
+                FROM session_turns t JOIN projects p ON p.id=t.project_id AND p.kind='personal'
+                JOIN sessions s ON s.project_id=p.id AND s.id=t.session_id AND s.run_id IS NULL
+                WHERE o.source_key='tg:' || substr(t.command_id,10) AND t.command_id LIKE 'telegram:%'
+                    AND o.task_id IS NULL AND o.reminder_id IS NULL
+                """);
+        }
+        execute(c, """
+            UPDATE telegram_outbox AS o SET source_project_id=m.project_id, source_session_id=m.session_id
+            FROM commands cmd JOIN projects p ON p.id=cmd.project_id AND p.kind='personal'
+            JOIN messages m ON m.project_id=p.id AND json_extract(m.content,'$.id')=json_extract(cmd.result,'$.id')
+            JOIN sessions s ON s.project_id=p.id AND s.id=m.session_id AND s.run_id IS NULL
+            WHERE cmd.operation='append_message' AND cmd.id LIKE 'telegram:%'
+               AND o.source_key='tg:' || substr(cmd.id,10) AND o.task_id IS NULL AND o.reminder_id IS NULL
+            """);
+        // Schedule commands used to cache just an answer. Require the exact input fingerprint,
+        // its adjacent assistant answer, and a single matching personal conversation.
+        var candidates = list(c, """
+            SELECT cmd.project_id, cmd.id, cmd.fingerprint, a.session_id, json_extract(u.content,'$.text')
+            FROM commands cmd JOIN projects p ON p.id=cmd.project_id AND p.kind='personal'
+            JOIN messages a ON a.project_id=p.id AND json_extract(a.content,'$.role')='assistant'
+                AND json_extract(a.content,'$.text')=json_extract(cmd.result,'$')
+            JOIN sessions s ON s.project_id=a.project_id AND s.id=a.session_id AND s.run_id IS NULL
+            JOIN messages u ON u.sequence=a.sequence-1 AND u.project_id=a.project_id AND u.session_id=a.session_id
+                AND json_extract(u.content,'$.role')='user'
+            WHERE cmd.operation='schedule_reply' AND cmd.id LIKE 'telegram:%'
+            """, r -> new LegacySchedule(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5)));
+        var matches = candidates.stream().filter(row -> row.fingerprint().equals(KernelStore.fingerprint(row.prompt())))
+            .collect(java.util.stream.Collectors.groupingBy(LegacySchedule::command));
+        for (var group : matches.values()) {
+            var row = group.getFirst();
+            if (group.stream().anyMatch(other -> !other.session().equals(row.session()))) continue;
+            String key = "tg:" + row.command().substring("telegram:".length());
+            execute(c, """
+                INSERT OR IGNORE INTO telegram_outbox(source_key,chat_id,text,state,source_project_id,source_session_id)
+                SELECT ?,chat_id,'','processing',?,? FROM telegram_owner WHERE slot=1 AND chat_id IS NOT NULL
+                """, key, row.project(), row.session());
+            execute(c, """
+                UPDATE telegram_outbox SET source_project_id=?,source_session_id=?
+                WHERE source_key=? AND task_id IS NULL AND reminder_id IS NULL
+                """, row.project(), row.session(), key);
+        }
+    }
+
+    private record LegacySchedule(String project,String command,String fingerprint,String session,String prompt) {}
+
     private void initialize() {
         if (!initialized) {
             initializeOnce();
@@ -600,6 +692,7 @@ final class OwnerChannel {
                     text TEXT NOT NULL, task_id TEXT, reminder_id TEXT, state TEXT NOT NULL, telegram_message_id INTEGER
                 )
                 """);
+            migrateConversationOutbox(connection);
             execute(connection, """
                 CREATE INDEX IF NOT EXISTS telegram_reply_route ON telegram_outbox(chat_id, telegram_message_id)
                 """);

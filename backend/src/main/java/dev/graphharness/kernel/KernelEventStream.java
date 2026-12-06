@@ -5,12 +5,15 @@ import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @Component
 final class KernelEventStream {
+    private static final Logger LOG = LoggerFactory.getLogger(KernelEventStream.class);
     private static final long HEARTBEAT = TimeUnit.SECONDS.toNanos(5);
 
     private final KernelStore store;
@@ -69,5 +72,12 @@ final class KernelEventStream {
     @PreDestroy
     void stop() {
         streams.shutdownNow();
+        try {
+            if (!streams.awaitTermination(12, TimeUnit.SECONDS)) {
+                LOG.warn("Event streams are still stopping after cancellation");
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        }
     }
 }
