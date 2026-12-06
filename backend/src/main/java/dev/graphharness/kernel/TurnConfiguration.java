@@ -8,6 +8,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 
 import java.net.URI;
 import java.nio.file.Path;
@@ -92,12 +93,8 @@ class TurnConfiguration {
     }
 
     @Bean
-    GatewayMemoryEmbedder memoryEmbedder(
-            @Value("${HARNESS_MEMORY_GATEWAY_URL:}") String url,
-            @Value("${HARNESS_MEMORY_GATEWAY_TOKEN:}") String token,
-            @Value("${HARNESS_MEMORY_EMBEDDING_MODEL:}") String model,
-            @Value("${harness.api.token}") String ownerToken) {
-        return new GatewayMemoryEmbedder(url, token, model, ownerToken);
+    GatewayMemoryEmbedder memoryEmbedder(Environment environment, @Value("${harness.api.token}") String ownerToken) {
+        return MemoryGatewayProfile.open(environment, ownerToken);
     }
 
     @Bean
