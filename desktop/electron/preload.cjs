@@ -67,6 +67,8 @@ contextBridge.exposeInMainWorld('harness', {
   executeKernelTurn: (targetId, id, sessionId, commandId, text) => ipcRenderer.invoke('kernel:execute-turn', targetId, id, sessionId, commandId, text),
   openKernelPersonal: (targetId) => ipcRenderer.invoke('kernel:personal', targetId),
   createKernelPersonalSession: (targetId, id, commandId) => ipcRenderer.invoke('kernel:personal-session-create', targetId, id, commandId),
+  getCalendarConnection: targetId => ipcRenderer.invoke('calendar:status', targetId),
+  connectCalendar: targetId => ipcRenderer.invoke('calendar:connect', targetId),
   getCalendarProposals: (targetId, sessionId) => ipcRenderer.invoke('kernel:calendar-proposals', targetId, sessionId),
   confirmCalendarProposal: (targetId, id, sessionId) => ipcRenderer.invoke('kernel:confirm-calendar-proposal', targetId, id, sessionId),
   getSessionWork: (targetId, id, sessionId) => ipcRenderer.invoke('kernel:session-work', targetId, id, sessionId),

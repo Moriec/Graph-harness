@@ -475,3 +475,24 @@ test('reads and saves project documents using the authenticated selected service
     ['PUT', path + '/document', edit],
   ]);
 });
+
+test('calendar connection IPC status strips secrets and redacts upstream errors', async t => {
+  const calls = [];
+  const replies = [
+    Response.json({ connected: false, managedExternally: false, secret: 'private' }),
+    Response.json({ connected: true, managedExternally: false, secret: 'private' }),
+    Response.json({ message: 'private' }, { status: 403 }),
+  ];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, options });
+    return replies.shift();
+  });
+  const kernel = createKernelClient({ endpoint: async () => 'http://127.0.0.1:123', token: 'fixture' });
+  assert.deepEqual(await kernel.calendarConnection(), { connected: false, managedExternally: false });
+  const credentials = { clientId: 'id', clientSecret: 'secret', refreshToken: 'refresh' };
+  assert.deepEqual(await kernel.saveCalendarConnection(credentials), { connected: true, managedExternally: false });
+  assert.equal(calls[1].options.method, 'PUT');
+  assert.equal(calls[1].url, 'http://127.0.0.1:123/api/v1/kernel/personal/calendar/connection');
+  assert.deepEqual(JSON.parse(calls[1].options.body), credentials);
+  await assert.rejects(kernel.saveCalendarConnection(credentials), error => !error.message.includes('private'));
+});

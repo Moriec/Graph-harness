@@ -8,11 +8,12 @@ import { RolesPage } from './roles';
 import { AgentTemplatesPage } from './agent-templates';
 import { agentTemplatesApi } from './agent-template-api';
 import { TelegramSettings } from './telegram-settings';
+import { CalendarSettings } from './calendar-settings';
 import { UsageDashboard } from './usage-dashboard';
 
 const Projects = lazy(() => import('./projects').then((module) => ({ default: module.Projects })));
 
-type Page = 'roles' | 'connections' | 'projects' | 'service' | 'telegram';
+type Page = 'roles' | 'connections' | 'projects' | 'service' | 'telegram' | 'calendar';
 type Health = 'checking' | 'ready' | 'unavailable';
 
 const healthText: Record<Health, string> = {
@@ -81,6 +82,7 @@ function App() {
         <button type="button" disabled={switching} aria-current={page === 'roles' ? 'page' : undefined} onClick={() => setPage('roles')}>Агенты</button>
         <button type="button" disabled={switching} aria-current={page === 'connections' ? 'page' : undefined} onClick={() => setPage('connections')}>Подключения</button>
         <button type="button" disabled={switching} aria-current={page === 'telegram' ? 'page' : undefined} onClick={() => setPage('telegram')}>Telegram</button>
+        <button type="button" disabled={switching} aria-current={page === 'calendar' ? 'page' : undefined} onClick={() => setPage('calendar')}>Google Calendar</button>
         <button type="button" aria-current={page === 'service' ? 'page' : undefined} onClick={() => setPage('service')}>Служба</button>
       </nav></details>
       <div className="service-status">
@@ -96,6 +98,7 @@ function App() {
         </Suspense>
       </div>}
       {api && target && page === 'telegram' && <TelegramSettings key={target.id} api={api} target={target} />}
+      {api && target && page === 'calendar' && <CalendarSettings key={target.id} api={api} target={target} />}
       {api && target && page === 'service' && <ServiceSettings target={target} onSelect={select} />}
       {api && target && llm && (page === 'roles' || page === 'connections') &&
         <ModelWorkspace key={target.id} api={llm} root={api} target={target} page={page} health={health} onOpenConnections={() => setPage('connections')} />}

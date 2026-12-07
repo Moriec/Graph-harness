@@ -32,21 +32,11 @@
 
 ## Личный календарь
 
-Укажите `HARNESS_GOOGLE_CALENDAR_ID` и `HARNESS_GOOGLE_CALENDAR_CREDENTIALS_FILE` для Google Calendar. JSON-файл содержит `client_id`, `client_secret` и `refresh_token` для доступа приложения к событиям и занятости выбранного календаря. Учётные данные хранятся вне репозитория.
+В Electron откройте **Настройки → Google Calendar → Подключить**. В системном браузере выберите аккаунт и разрешите просмотр занятости и управление событиями своих календарей. Вернитесь в Electron и дождитесь статуса **Календарь подключён**. Личный агент будет использовать основной календарь этого аккаунта. Для смены аккаунта нажмите **Подключить заново**. После смены попросите агента заново предложить незавершённые события. [Права Google Calendar](https://developers.google.com/workspace/calendar/api/auth)
 
-Для первой проверки со своим Google Calendar создайте OAuth-клиент типа **Desktop app** для Graph Harness и включите Calendar API. Скачанный файл клиента и итоговый файл авторизации хранятся отдельно. Путь ко второму передаётся Java-службе, для основного календаря укажите идентификатор `primary`. [Настройка приложения в Google](https://developers.google.com/workspace/calendar/api/quickstart/python)
+Если сборка просит JSON, для неё ещё не задан OAuth-клиент. В Google Cloud проекта Graph Harness включите Google Calendar API, настройте экран согласия и создайте клиент типа **Desktop app**. Если приложение имеет статус Testing, добавьте свой аккаунт в список тестовых пользователей. Скачайте JSON клиента и выберите его в окне Electron. Для поставки готового входа издатель может добавить JSON регистрации приложения в секрет сборки `GOOGLE_CALENDAR_DESKTOP_CLIENT_JSON`. [Настройка приложения в Google](https://developers.google.com/workspace/calendar/api/quickstart/python)
 
-На машине с браузером установите `google-auth-oauthlib[tool]` в виртуальное окружение и выполните команду ниже. `GOOGLE_DESKTOP_CLIENT` указывает на скачанный файл, `HARNESS_GOOGLE_CALENDAR_CREDENTIALS_FILE` — на новый приватный файл вне репозитория. Браузер покажет аккаунт и запрашиваемые права. Для принадлежащего вам календаря достаточно прав на собственные события и занятость. [Права Google Calendar](https://developers.google.com/workspace/calendar/api/auth)
-
-```sh
-umask 077
-google-oauthlib-tool --client-secrets "$GOOGLE_DESKTOP_CLIENT" \
-  --scope https://www.googleapis.com/auth/calendar.events.owned \
-  --scope https://www.googleapis.com/auth/calendar.freebusy \
-  --save --credentials "$HARNESS_GOOGLE_CALENDAR_CREDENTIALS_FILE"
-```
-
-После запуска службы с двумя переменными попросите личного агента найти свободные полчаса. Журнал должен показать успешный `calendar_free_slot`. Запись проверяется отдельным подтверждением черновика в Electron.
+На удалённой службе доступ настраивает администратор. Существующая конфигурация через `HARNESS_GOOGLE_CALENDAR_ID` и `HARNESS_GOOGLE_CALENDAR_CREDENTIALS_FILE` имеет приоритет. Файл содержит `client_id`, `client_secret` и `refresh_token` и хранится вне репозитория.
 
 Приложение использует API владельца `GET /api/v1/kernel/personal/calendar/proposals` и `POST /api/v1/kernel/personal/calendar/proposals/{id}/confirm`. Сервер берёт точные параметры из сохранённого черновика и проверяет занятость перед записью. API также позволяет владельцу отправить прямой запрос с точным событием, устойчивым `commandId` и `confirmed: true`. Схемы запросов описаны в [OpenAPI](../protocol/openapi.yaml).
 

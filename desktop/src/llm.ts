@@ -97,7 +97,17 @@ export interface TelegramReplacement { confirmationId: string; botUsername: stri
 
 export interface TelegramBinding { code: string; expiresAt: string }
 
+export interface CalendarConnection {
+  connected: boolean;
+  managedExternally: boolean;
+  clientConfigured: boolean;
+  signingIn: boolean;
+  error?: string;
+}
+
 export interface Harness {
+  getCalendarConnection(targetId: number): Promise<CalendarConnection>;
+  connectCalendar(targetId: number): Promise<void>;
   getTelegramStatus(targetId: number): Promise<TelegramStatus>;
   configureTelegram(targetId: number, token: string): Promise<TelegramStatus>;
   configureTelegramFile(targetId: number): Promise<TelegramStatus | null>;

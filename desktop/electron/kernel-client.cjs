@@ -101,6 +101,16 @@ function createKernelClient({ endpoint, token }) {
     return { configured, bound, botUsername, modelReplies, managedExternally };
   }
 
+  async function calendarConnection(method, body) {
+    try {
+      const { connected, managedExternally } = await request(method, '/personal/calendar/connection', body);
+      if (typeof connected !== 'boolean' || typeof managedExternally !== 'boolean') throw Error();
+      return { connected, managedExternally };
+    } catch {
+      throw Error(method === 'GET' ? 'Не удалось получить состояние Google Calendar.' : 'Не удалось сохранить подключение Google Calendar.');
+    }
+  }
+
   function budgetScope(id, runId) {
     projectPath(id);
     if (runId !== null) resourceId(runId);
@@ -245,6 +255,9 @@ function createKernelClient({ endpoint, token }) {
     },
     openPersonal: () => request('POST', '/personal'),
     createPersonalSession: (id, commandId) => request('POST', `${projectPath(id)}/personal-sessions`, { commandId }),
+    calendarConnection: () => calendarConnection('GET'),
+    saveCalendarConnection: ({ clientId, clientSecret, refreshToken }) =>
+      calendarConnection('PUT', { clientId, clientSecret, refreshToken }),
     calendarProposals: (sessionId) => request('GET', '/personal/calendar/proposals' + calendarSessionQuery(sessionId)),
     confirmCalendarProposal: (id, sessionId) => request(
       'POST', `/personal/calendar/proposals/${resourceId(id)}/confirm${calendarSessionQuery(sessionId)}`, undefined, 60_000,
