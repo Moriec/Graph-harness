@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export function stageGoogleClient(bundleDir, registrationFile) {
@@ -22,4 +22,7 @@ export function stageGoogleClient(bundleDir, registrationFile) {
     throw Error('Expected a Google Desktop OAuth client registration.');
   }
   writeFileSync(output, JSON.stringify({ installed: { client_id, client_secret } }), { flag: 'wx', mode: 0o600 });
+  // The distributed app registration must be readable by each user of a shared install.
+  // Owner refresh credentials are never bundled.
+  if (process.platform !== 'win32') chmodSync(output, 0o644);
 }

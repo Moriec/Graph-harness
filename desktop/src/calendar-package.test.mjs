@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, statSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stageGoogleClient } from '../scripts/stage-google-client.mjs';
@@ -14,6 +14,7 @@ test('provisions only the desktop registration and omits it on the next unconfig
   writeFileSync(registration, JSON.stringify({ installed: { ...client, auth_uri: 'unused' } }));
   stageGoogleClient(dir, registration);
   assert.deepEqual(JSON.parse(readFileSync(destination, 'utf8')), { installed: client });
+  if (process.platform !== 'win32') assert.equal(statSync(destination).mode & 0o777, 0o644);
   stageGoogleClient(dir);
   assert.equal(existsSync(destination), false);
   writeFileSync(registration, JSON.stringify({ ...client, refresh_token: 'fixture-only' }));
