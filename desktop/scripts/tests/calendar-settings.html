@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Calendar settings regression</title>
+<div id="root"></div><output id="result">Running</output>
+<script type="module">
+  import { act } from 'react';
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const query = selector => document.querySelector(selector);
+  const text = () => query('main').textContent;
+  const button = label => [...document.querySelectorAll('button')].find(item => item.textContent === label);
+  const click = label => act(async () => button(label).click());
+  const settlePoll = () => act(async () => new Promise(resolve => setTimeout(resolve, 1650)));
+  function check(condition, message) { if (!condition) throw Error(message); }
+  try {
+    let target = { id: 11, mode: 'local', label: 'Этот компьютер', address: '' };
+    let status = { connected: false, signingIn: false, clientConfigured: false, managedExternally: false };
+    let readFails = true;
+    let connectMode = 'cancel';
+    const attempts = [];
+    window.harness = {
+      getServiceTarget: async () => target,
+      getBackendHealth: async () => false,
+      forTarget: () => ({}),
+      selectService: async input => {
+        check(input.mode === 'remote', 'remote destination was not selected');
+        return target = { ...input, id: 12, label: 'Тестовый сервер' };
+      },
+      getCalendarConnection: async id => {
+        check(id === target.id, 'read sent to previous target');
+        if (readFails) throw Error('Служба недоступна');
+        return { ...status };
+      },
+      connectCalendar: async (...args) => {
+        check(args.length === 1 && args[0] === 11, 'unexpected sign-in target or renderer credential');
+        attempts.push(args[0]);
+        if (connectMode === 'fail') throw Error('Не удалось открыть браузер');
+        if (connectMode === 'start') status = { ...status, clientConfigured: true, signingIn: true, error: undefined };
+      },
+    };
+
+    await act(async () => { await import('../../src/main.tsx'); });
+    await act(async () => query('details.shell-settings summary').click());
+    await click('Google Calendar');
+    check(query('nav[aria-label="Настройки"] button[aria-current="page"]').textContent === 'Google Calendar', 'settings route missing');
+    check(text().includes('Служба недоступна') && !button('Подключить'), 'read errors allow sign-in');
+    readFails = false;
+    await click('Обновить статус');
+    check(text().includes('Календарь не подключён') && text().includes('Desktop app'), 'missing first-run client instructions');
+    await click('Подключить');
+    check(button('Подключить') && !query('main [role="alert"]'), 'cancelled file picker left pending');
+    connectMode = 'fail';
+    await click('Подключить');
+    check(text().includes('Не удалось открыть браузер') && button('Подключить'), 'launch failure not retryable');
+    connectMode = 'start';
+    await click('Подключить');
+    check(text().includes('Завершите вход') && !button('Подключить'), 'sign-in not pending');
+    status = { ...status, signingIn: false, error: 'Доступ к календарю отклонён' };
+    await settlePoll();
+    check(text().includes(status.error) && button('Подключить') && !text().includes('Desktop app'), 'consent denial not retryable');
+    check(!button('Обновить статус'), 'configured client should need only the connect action');
+    await click('Подключить');
+    status = { ...status, signingIn: false, connected: true };
+    await settlePoll();
+    check(text().includes('Календарь подключён') && !button('Подключить'), 'callback completion not observed');
+    await click('Подключить заново');
+    check(text().includes('Календарь подключён') && text().includes('Завершите вход') && !button('Подключить заново'), 'existing connection lost during sign-in');
+    status = { ...status, signingIn: false, error: 'Доступ к календарю отклонён' };
+    await settlePoll();
+    check(text().includes(status.error) && text().includes('Календарь подключён') && button('Подключить заново'), 'denied reconnect hid existing connection or retry');
+    await click('Подключить заново');
+    status = { ...status, signingIn: false };
+    await settlePoll();
+    check(text().includes('Календарь подключён') && !text().includes('Завершите вход') && !query('main [role="alert"]'), 'successful reconnect remained pending or failed');
+    status = { ...status, managedExternally: true };
+    await click('Обновить статус');
+    check(text().includes('настройках запуска') && !button('Подключить') && !button('Подключить заново'), 'external credentials were editable');
+
+    await click('Служба');
+    await act(async () => {
+      query('#service-mode').value = 'remote';
+      query('#service-mode').dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      for (const [selector, value] of [['#service-label','Сервер'], ['#service-address','127.0.0.1:12345'], ['#service-token','fixture']]) {
+        const field = query(selector);
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    await act(async () => query('#service-mode').form.requestSubmit());
+    status = { ...status, clientConfigured: false, managedExternally: false };
+    await click('Google Calendar');
+    check(text().includes('Тестовый сервер') && text().includes('хосте удалённой службы'), 'remote destination unclear');
+    check(!button('Подключить') && !button('Подключить заново') && !text().includes('Desktop app') && attempts.length === 6, 'remote or automatic local sign-in');
+    query('#result').textContent = 'PASS';
+  } catch (error) {
+    query('#result').textContent = 'FAIL: ' + error.message;
+  }
+</script>

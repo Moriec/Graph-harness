@@ -7,6 +7,8 @@ const { connectLocalService } = require('./backend.cjs');
 const { createServiceRouter } = require('./service-router.cjs');
 const { servicePreference } = require('./service-preference.cjs');
 const { registerTelegramHandlers } = require('./telegram-settings.cjs');
+const { calendarSignIn } = require('./calendar-oauth.cjs');
+const { calendarClientStore } = require('./calendar-client-store.cjs');
 const { prepareLlmStorage } = require('./llm-storage.cjs');
 
 const rendererPath = join(__dirname, '..', 'dist', 'index.html');
@@ -27,7 +29,7 @@ async function createWindow(show = true) {
   return window;
 }
 
-function registerHandlers(router) {
+function registerHandlers(router, calendar) {
   function handle(channel, handler) {
     ipcMain.handle(channel, (event, ...args) => {
       const frame = event.senderFrame;
@@ -45,6 +47,8 @@ function registerHandlers(router) {
     const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
     return result.canceled ? null : result.filePaths[0];
   });
+  handle('calendar:status', id => calendar.status(id));
+  handle('calendar:connect', id => calendar.connect(id));
   handle('backend:health', router.health);
   handle('backend:target', router.target);
   handle('backend:select', router.select);
@@ -195,7 +199,21 @@ if (require('electron-squirrel-startup')) {
         openExternal,
       }),
     });
-    registerHandlers(backend);
+    const calendar = calendarSignIn({ router: backend, openExternal,
+      store: calendarClientStore({ safeStorage, userDataPath,
+        overridePath: process.env.GRAPH_HARNESS_GOOGLE_DESKTOP_CLIENT_FILE,
+        packagedPath: app.isPackaged ? join(process.resourcesPath, 'google-calendar-desktop-client.json') : undefined,
+        selectFile: async () => {
+          const options = { title: 'Выбрать JSON OAuth-клиента Google типа Desktop app',
+            properties: ['openFile'], filters: [{ name: 'Google Desktop client', extensions: ['json'] }] };
+          const window = BrowserWindow.getFocusedWindow();
+          const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+          return result.canceled ? null : result.filePaths[0];
+        },
+      }),
+    });
+    app.on('will-quit', calendar.dispose);
+    registerHandlers(backend, calendar);
 
     const window = await createWindow(!smoke);
     if (smoke) {
