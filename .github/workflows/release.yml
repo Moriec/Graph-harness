@@ -46,6 +46,8 @@ jobs:
           - target: macos-x64
             runner: macos-15-intel
     uses: ./.github/workflows/package.yml
+    secrets:
+      google_calendar_desktop_client_json: ${{ secrets.GOOGLE_CALENDAR_DESKTOP_CLIENT_JSON }}
     with:
       target: ${{ matrix.target }}
       runner: ${{ matrix.runner }}

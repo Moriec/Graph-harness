@@ -1,4 +1,7 @@
+const { existsSync } = require('node:fs');
 const { join } = require('node:path');
+
+const googleClient = join(__dirname, '.bundle', 'google-calendar-desktop-client.json');
 
 module.exports = {
   packagerConfig: {
@@ -8,6 +11,7 @@ module.exports = {
       join(__dirname, '.bundle', 'harness-backend.jar'),
       join(__dirname, '.bundle', 'runtime'),
       join(__dirname, '.bundle', 'llm-runtime'),
+      ...(existsSync(googleClient) ? [googleClient] : []),
     ],
     ignore: [/^\/\.bundle(\/|$)/, /^\/src(\/|$)/, /^\/scripts(\/|$)/, /^\/litellm(\/|$)/],
   },
