@@ -51,7 +51,8 @@ class PersonalTurnToolsTest {
     @LocalServerPort private int port;
     @Autowired private KernelStore store;
     @Autowired private MemoryStore memory;
-    @Autowired private OwnerCalendar calendar;
+    @Autowired private CalendarConnection calendar;
+    @Autowired private CalendarCredentialCipher calendarCipher;
     @Autowired private CalendarTransport transport;
     @Autowired private OwnerChannel channel;
     @Autowired private List<AgentCapability> capabilities;
@@ -330,7 +331,8 @@ class PersonalTurnToolsTest {
         configure(personal, "personal_calendar_propose");
         var google = new GoogleCalendarHttp("");
         try {
-            var drafts = new CalendarDrafts(store, new OwnerCalendar("fixture-calendar", google::request));
+            var drafts = new CalendarDrafts(store, new CalendarConnection(store, calendarCipher,
+                new OwnerCalendar("fixture-calendar", google::request), google));
             var scope = new dev.graphharness.turn.TurnLoop.Scope(personal.id(), null,
                 store.snapshot(personal.id()).graph().entryAgentId(), personal.personalSessionId(), null);
             var proposed = drafts.propose(scope, "missing-oauth", "Unavailable fixture", START, END, ZONE);

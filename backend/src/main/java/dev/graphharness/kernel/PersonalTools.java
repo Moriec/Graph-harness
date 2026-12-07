@@ -49,11 +49,11 @@ final class PersonalTools implements AgentCapability {
 
     private final KernelStore store;
     private final ScheduleLookup schedule;
-    private final OwnerCalendar calendar;
+    private final CalendarConnection calendar;
     private final CalendarDrafts drafts;
     private final OwnerChannel channel;
 
-    PersonalTools(KernelStore store, ScheduleLookup schedule, OwnerCalendar calendar, CalendarDrafts drafts,
+    PersonalTools(KernelStore store, ScheduleLookup schedule, CalendarConnection calendar, CalendarDrafts drafts,
                   OwnerChannel channel) {
         this.store = store;
         this.schedule = schedule;
@@ -88,9 +88,9 @@ final class PersonalTools implements AgentCapability {
         try {
             return JSON.writeValueAsString(switch (call.name()) {
                 case "schedule_next" -> next(args);
-                case "calendar_events" -> calendar.events(new OwnerCalendar.WindowInput(
+                case "calendar_events" -> calendar.current().events(new OwnerCalendar.WindowInput(
                     text(args, "from", 60), text(args, "until", 60), text(args, "zone", 100)));
-                case "calendar_free_slot" -> calendar.free(new OwnerCalendar.FreeInput(
+                case "calendar_free_slot" -> calendar.current().free(new OwnerCalendar.FreeInput(
                     text(args, "from", 60), text(args, "until", 60), text(args, "zone", 100),
                     duration(args.get("durationMinutes"))));
                 case "calendar_propose_event" -> drafts.propose(scope, commandId(scope, call),

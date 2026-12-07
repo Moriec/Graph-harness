@@ -649,6 +649,42 @@ paths:
           description: No available item in the requested period
         default:
           $ref: '#/components/responses/KernelProblem'
+  /api/v1/kernel/personal/calendar/connection:
+    get:
+      operationId: getOwnerCalendarConnection
+      summary: Read the local profile's Google Calendar connection status
+      responses:
+        '200':
+          description: Configuration status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerCalendarConnection' }
+        default:
+          $ref: '#/components/responses/KernelProblem'
+    put:
+      operationId: connectOwnerCalendar
+      summary: Store desktop OAuth credentials and select the account's primary calendar
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientId, clientSecret, refreshToken]
+              properties:
+                clientId: { type: string, minLength: 1, maxLength: 8192, writeOnly: true }
+                clientSecret: { type: string, minLength: 1, maxLength: 8192, writeOnly: true }
+                refreshToken: { type: string, minLength: 1, maxLength: 8192, writeOnly: true }
+      responses:
+        '200':
+          description: New connection saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerCalendarConnection' }
+        '409':
+          description: Connection is managed by the service environment
+        default:
+          $ref: '#/components/responses/KernelProblem'
   /api/v1/kernel/personal/calendar/free:
     post:
       operationId: findOwnerCalendarSlot
@@ -2628,6 +2664,12 @@ components:
         text: { type: string }
         startsAt: { type: string, format: date-time }
         endsAt: { type: string, format: date-time }
+    OwnerCalendarConnection:
+      type: object
+      required: [connected, managedExternally]
+      properties:
+        connected: { type: boolean, description: Usable credentials are configured locally }
+        managedExternally: { type: boolean, description: The service uses its configured credentials file }
     OwnerCalendarFree:
       type: object
       required: [from, until, zone, durationMinutes]

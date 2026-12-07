@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,12 +20,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/kernel/personal")
 final class OwnerChannelController {
     private final OwnerChannel channel;
-    private final OwnerCalendar calendar;
+    private final CalendarConnection calendar;
     private final CalendarDrafts drafts;
     private final ScheduleLookup schedule;
     private final TelegramRuntime telegram;
 
-    OwnerChannelController(OwnerChannel channel, OwnerCalendar calendar, ScheduleLookup schedule, CalendarDrafts drafts, TelegramRuntime telegram) {
+    OwnerChannelController(OwnerChannel channel, CalendarConnection calendar, ScheduleLookup schedule, CalendarDrafts drafts, TelegramRuntime telegram) {
         this.telegram = telegram;
         this.channel = channel;
         this.calendar = calendar;
@@ -81,22 +82,32 @@ final class OwnerChannelController {
         return next == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(next);
     }
 
+    @GetMapping("/calendar/connection")
+    CalendarConnection.Status calendarConnection() {
+        return calendar.status();
+    }
+
+    @PutMapping("/calendar/connection")
+    CalendarConnection.Status connectCalendar(@RequestBody CalendarConnection.Credentials credentials) {
+        return calendar.connect(credentials);
+    }
+
     @GetMapping("/calendar/events")
     List<OwnerCalendar.CalendarEvent> calendarEvents(@RequestParam String from, @RequestParam String until,
                                                    @RequestParam String zone) {
-        return calendar.events(new OwnerCalendar.WindowInput(from, until, zone));
+        return calendar.current().events(new OwnerCalendar.WindowInput(from, until, zone));
     }
 
     @PostMapping("/calendar/free")
     ResponseEntity<OwnerCalendar.FreeSlot> free(@RequestBody OwnerCalendar.FreeInput input) {
-        var slot = calendar.free(input);
+        var slot = calendar.current().free(input);
         return slot == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(slot);
     }
 
     @PostMapping("/calendar/events")
     @ResponseStatus(HttpStatus.CREATED)
     OwnerCalendar.CalendarEvent createEvent(@RequestBody OwnerCalendar.EventInput input) {
-        return calendar.create(input);
+        return calendar.create(input, null, () -> {});
     }
 
     @GetMapping("/calendar/proposals")
@@ -107,6 +118,12 @@ final class OwnerChannelController {
     @PostMapping("/calendar/proposals/{id}/confirm")
     OwnerCalendar.CalendarEvent confirmCalendarEvent(@PathVariable String id, @RequestParam(required = false) String sessionId) {
         return drafts.confirm(id, sessionId);
+    }
+
+    // A JSON parser error can include the credential that failed to parse.
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<KernelController.Problem> unreadableBody() {
+        return KernelController.problem(KernelProblem.invalid("Некорректный формат запроса."));
     }
 
     @ExceptionHandler(KernelProblem.class)

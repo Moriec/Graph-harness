@@ -1,6 +1,7 @@
 package dev.graphharness.llm;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import dev.graphharness.kernel.CalendarCredentialCipher;
 import dev.graphharness.kernel.TelegramTokenCipher;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -26,7 +27,9 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
-final class LlmStore implements TelegramTokenCipher {
+final class LlmStore implements TelegramTokenCipher, CalendarCredentialCipher {
+    private static final String TELEGRAM_PURPOSE = "graph-harness/telegram-token/v1";
+    private static final String CALENDAR_PURPOSE = "graph-harness/google-calendar/v1";
     private static final byte FIRST_VERSION = 1;
     private static final byte FILE_VERSION = 2;
     private static final int NONCE_BYTES = 12;
@@ -96,25 +99,43 @@ final class LlmStore implements TelegramTokenCipher {
 
     @Override
     public byte[] sealTelegramToken(String token) throws GeneralSecurityException {
-        byte[] nonce = new byte[NONCE_BYTES];
-        random.nextBytes(nonce);
-        byte[] ciphertext = telegramCipher(Cipher.ENCRYPT_MODE, nonce).doFinal(token.getBytes(StandardCharsets.UTF_8));
-        return ByteBuffer.allocate(nonce.length + ciphertext.length).put(nonce).put(ciphertext).array();
+        return seal(token, TELEGRAM_PURPOSE);
     }
 
     @Override
     public String openTelegramToken(byte[] sealed) throws GeneralSecurityException {
+        return open(sealed, TELEGRAM_PURPOSE);
+    }
+
+    @Override
+    public byte[] sealCalendarCredentials(String credentials) throws GeneralSecurityException {
+        return seal(credentials, CALENDAR_PURPOSE);
+    }
+
+    @Override
+    public String openCalendarCredentials(byte[] sealed) throws GeneralSecurityException {
+        return open(sealed, CALENDAR_PURPOSE);
+    }
+
+    private byte[] seal(String token, String purpose) throws GeneralSecurityException {
+        byte[] nonce = new byte[NONCE_BYTES];
+        random.nextBytes(nonce);
+        byte[] ciphertext = credentialCipher(Cipher.ENCRYPT_MODE, nonce, purpose).doFinal(token.getBytes(StandardCharsets.UTF_8));
+        return ByteBuffer.allocate(nonce.length + ciphertext.length).put(nonce).put(ciphertext).array();
+    }
+
+    private String open(byte[] sealed, String purpose) throws GeneralSecurityException {
         if (sealed.length < NONCE_BYTES + TAG_BITS / 8) throw new GeneralSecurityException("Invalid credential");
         byte[] nonce = java.util.Arrays.copyOf(sealed, NONCE_BYTES);
-        byte[] clear = telegramCipher(Cipher.DECRYPT_MODE, nonce).doFinal(sealed, nonce.length, sealed.length - nonce.length);
+        byte[] clear = credentialCipher(Cipher.DECRYPT_MODE, nonce, purpose).doFinal(sealed, nonce.length, sealed.length - nonce.length);
         return new String(clear, StandardCharsets.UTF_8);
     }
 
-    private Cipher telegramCipher(int mode, byte[] nonce) throws GeneralSecurityException {
+    private Cipher credentialCipher(int mode, byte[] nonce, String purpose) throws GeneralSecurityException {
         if (!persistent()) throw new GeneralSecurityException("Persistent credential storage is unavailable");
         var cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(mode, key, new GCMParameterSpec(TAG_BITS, nonce));
-        cipher.updateAAD("graph-harness/telegram-token/v1".getBytes(StandardCharsets.UTF_8));
+        cipher.updateAAD(purpose.getBytes(StandardCharsets.UTF_8));
         return cipher;
     }
 
