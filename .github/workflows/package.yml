@@ -2,6 +2,9 @@ name: Package desktop app
 
 on:
   workflow_call:
+    secrets:
+      google_calendar_desktop_client_json:
+        required: false
     inputs:
       target:
         type: string
@@ -56,6 +59,17 @@ jobs:
           args=(--batch-mode --no-transfer-progress -f backend/pom.xml)
           if [[ -n "$RELEASE_VERSION" ]]; then args+=("-Drevision=$RELEASE_VERSION"); fi
           mvn "${args[@]}" verify
+      - name: Stage Google Desktop application registration for a release
+        if: inputs.version != ''
+        env:
+          DESKTOP_CLIENT_JSON: ${{ secrets.google_calendar_desktop_client_json }}
+        run: |
+          if [[ -n "$DESKTOP_CLIENT_JSON" ]]; then
+            umask 077
+            client_file="$RUNNER_TEMP/graph-harness-google-client.json"
+            printf '%s' "$DESKTOP_CLIENT_JSON" > "$client_file"
+            printf 'GRAPH_HARNESS_BUNDLE_GOOGLE_CLIENT_FILE=%s\n' "$client_file" >> "$GITHUB_ENV"
+          fi
       - name: Package and start the desktop app
         working-directory: desktop
         run: |

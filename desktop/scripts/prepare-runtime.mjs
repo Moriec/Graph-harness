@@ -1,3 +1,4 @@
+import { stageGoogleClient } from './stage-google-client.mjs';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,6 +14,8 @@ if (!javaHome || !existsSync(jar)) {
 const bundle = join(desktop, '.bundle');
 mkdirSync(bundle, { recursive: true });
 if (realpathSync(bundle) !== bundle) throw new Error('The bundle directory must stay inside desktop.');
+
+stageGoogleClient(bundle, process.env.GRAPH_HARNESS_BUNDLE_GOOGLE_CLIENT_FILE);
 
 const runtime = join(bundle, 'runtime');
 if (lstatSync(runtime, { throwIfNoEntry: false })) {
