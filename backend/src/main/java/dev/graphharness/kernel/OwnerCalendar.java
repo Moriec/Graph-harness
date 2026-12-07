@@ -29,6 +29,7 @@ final class OwnerCalendar {
     private static final JsonMapper JSON = new JsonMapper();
     private final String calendarId;
     private final Transport transport;
+    private final String target;
 
     @Autowired
     OwnerCalendar(GoogleCalendarHttp transport, @Value("${HARNESS_GOOGLE_CALENDAR_ID:}") String calendarId) {
@@ -36,6 +37,11 @@ final class OwnerCalendar {
     }
 
     OwnerCalendar(String calendarId, Transport transport) {
+        this(calendarId, digest(calendarId), transport);
+    }
+
+    OwnerCalendar(String calendarId, String target, Transport transport) {
+        this.target = target;
         this.calendarId = calendarId;
         this.transport = transport;
     }
@@ -139,9 +145,11 @@ final class OwnerCalendar {
             interval.end().toString(), interval.zone().getId(), request.confirmed());
     }
 
+    boolean hasTarget() { return !calendarId.isBlank(); }
+
     String configuredTarget() {
         requireConfigured();
-        return digest(calendarId);
+        return target;
     }
 
     private CalendarEvent find(String path, String id, String fingerprint) {

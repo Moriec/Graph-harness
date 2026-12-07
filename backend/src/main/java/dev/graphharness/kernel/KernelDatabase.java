@@ -30,7 +30,7 @@ final class KernelDatabase {
             }
             write(connection -> {
                 int current = one(connection, "PRAGMA user_version", row -> row.getInt(1));
-                if (current < 0 || current > 9) {
+                if (current < 0 || current > 10) {
                     throw new SQLException("Unsupported kernel schema version: " + current);
                 }
                 if (current < 1) {
@@ -60,6 +60,7 @@ final class KernelDatabase {
                     migrate(connection, 9);
                     BuiltinAgentTemplates.upgradeRolePermissions(connection);
                 }
+                if (current < 10) migrate(connection, 10);
                 return null;
             });
         } catch (IOException | SQLException exception) {

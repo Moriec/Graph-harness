@@ -10,6 +10,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -21,45 +23,79 @@ final class GoogleCalendarHttp {
     private static final JsonMapper JSON = new JsonMapper();
     private final String credentialsFile;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-    private Access access;
+    private final String calendarBase;
+    private final URI tokenEndpoint;
+    private final Session external;
 
+    @Autowired
     GoogleCalendarHttp(@Value("${HARNESS_GOOGLE_CALENDAR_CREDENTIALS_FILE:}") String credentialsFile) {
+        this(credentialsFile, "https://www.googleapis.com/calendar/v3", URI.create("https://oauth2.googleapis.com/token"));
+    }
+
+    GoogleCalendarHttp(String credentialsFile, String calendarBase, URI tokenEndpoint) {
         this.credentialsFile = credentialsFile;
+        this.calendarBase = calendarBase;
+        this.tokenEndpoint = tokenEndpoint;
+        this.external = new Session(this::readExternal);
     }
 
-    OwnerCalendar.Response request(String method, String path, JsonNode body) {
-        var request = HttpRequest.newBuilder(URI.create("https://www.googleapis.com/calendar/v3" + path))
-            .timeout(Duration.ofSeconds(12)).header("Authorization", "Bearer " + token())
-            .header("Content-Type", "application/json").method(method, body == null
-                ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
-        var response = send(request.build());
-        if (response.statusCode() == 401) {
-            synchronized (this) {
-                access = null;
-            }
-        }
-        return new OwnerCalendar.Response(response.statusCode(), parse(response.body()));
+    boolean externallyManaged() {
+        return !credentialsFile.isBlank();
     }
 
-    private synchronized String token() {
-        if (access != null && access.expiresAt().isAfter(Instant.now().plusSeconds(30))) {
-            return access.token();
-        }
-        if (credentialsFile.isBlank()) {
-            throw OwnerCalendar.unavailable();
-        }
-        JsonNode credentials;
+    boolean hasExternalCredentials() {
         try {
-            credentials = parse(Files.readString(Path.of(credentialsFile)));
+            readExternal();
+            return true;
+        } catch (KernelProblem error) {
+            return false;
+        }
+    }
+
+    private CalendarConnection.Credentials readExternal() {
+        if (!externallyManaged()) throw OwnerCalendar.unavailable();
+        try {
+            var json = parse(Files.readString(Path.of(credentialsFile)));
+            return new CalendarConnection.Credentials(value(json, "client_id"), value(json, "client_secret"), value(json, "refresh_token"));
         } catch (IOException | IllegalArgumentException error) {
             throw OwnerCalendar.unavailable();
         }
-        String clientId = value(credentials, "client_id");
-        String clientSecret = value(credentials, "client_secret");
-        String refreshToken = value(credentials, "refresh_token");
-        String form = "grant_type=refresh_token&client_id=" + OwnerCalendar.encode(clientId)
-            + "&client_secret=" + OwnerCalendar.encode(clientSecret) + "&refresh_token=" + OwnerCalendar.encode(refreshToken);
-        var request = HttpRequest.newBuilder(URI.create("https://oauth2.googleapis.com/token"))
+    }
+
+    OwnerCalendar.Response request(String method, String path, JsonNode body) {
+        return external.request(method, path, body);
+    }
+
+    OwnerCalendar.Transport session(CalendarConnection.Credentials credentials) {
+        return new Session(() -> credentials);
+    }
+
+    private final class Session implements OwnerCalendar.Transport {
+        private final Supplier<CalendarConnection.Credentials> credentials;
+        private Access access;
+
+        Session(Supplier<CalendarConnection.Credentials> credentials) {
+            this.credentials = credentials;
+        }
+
+        @Override public synchronized OwnerCalendar.Response request(String method, String path, JsonNode body) {
+            if (access == null || !access.expiresAt().isAfter(Instant.now().plusSeconds(30))) {
+                access = refresh(credentials.get());
+            }
+            var request = HttpRequest.newBuilder(URI.create(calendarBase + path))
+                .timeout(Duration.ofSeconds(12)).header("Authorization", "Bearer " + access.token())
+                .header("Content-Type", "application/json").method(method, body == null
+                    ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+            var response = send(request.build());
+            if (response.statusCode() == 401) access = null;
+            return new OwnerCalendar.Response(response.statusCode(), parse(response.body()));
+        }
+    }
+
+    private Access refresh(CalendarConnection.Credentials credentials) {
+        String form = "grant_type=refresh_token&client_id=" + OwnerCalendar.encode(credentials.clientId())
+            + "&client_secret=" + OwnerCalendar.encode(credentials.clientSecret()) + "&refresh_token=" + OwnerCalendar.encode(credentials.refreshToken());
+        var request = HttpRequest.newBuilder(tokenEndpoint)
             .timeout(Duration.ofSeconds(12)).header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(form)).build();
         var result = send(request);
@@ -67,8 +103,7 @@ final class GoogleCalendarHttp {
             throw OwnerCalendar.unavailable();
         }
         var body = parse(result.body());
-        access = new Access(value(body, "access_token"), Instant.now().plusSeconds(body.path("expires_in").asLong(300)));
-        return access.token();
+        return new Access(value(body, "access_token"), Instant.now().plusSeconds(body.path("expires_in").asLong(300)));
     }
 
     private static String value(JsonNode json, String key) {
@@ -103,5 +138,7 @@ final class GoogleCalendarHttp {
         http.shutdownNow();
     }
 
-    private record Access(String token, Instant expiresAt) {}
+    private record Access(String token, Instant expiresAt) {
+        @Override public String toString() { return "Google access token"; }
+    }
 }

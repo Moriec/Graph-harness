@@ -24,15 +24,15 @@ final class CalendarDrafts {
     private static final JsonMapper JSON = new JsonMapper();
     private static final Duration LIFETIME = Duration.ofMinutes(30);
     private final KernelStore store;
-    private final OwnerCalendar calendar;
+    private final CalendarConnection calendar;
 
-    CalendarDrafts(KernelStore store, OwnerCalendar calendar) {
+    CalendarDrafts(KernelStore store, CalendarConnection calendar) {
         this.store = store;
         this.calendar = calendar;
     }
 
     Draft propose(Scope scope, String id, String summary, String start, String end, String zone) {
-        String target = calendar.configuredTarget();
+        String target = calendar.current().configuredTarget();
         var input = OwnerCalendar.validateEvent(new OwnerCalendar.EventInput(id, summary, start, end, zone, false));
         return store.command(scope.projectId(), id, "propose_calendar_event", input, Draft.class, (connection, project) -> {
             var graph = PersonalTools.requireGrant(connection, project, scope, CALENDAR_PROPOSE);
@@ -70,7 +70,7 @@ final class CalendarDrafts {
         check(personal, session, stored);
         var input = stored.input();
         var event = calendar.create(new OwnerCalendar.EventInput(input.commandId(), input.summary(), input.startsAt(),
-            input.endsAt(), input.zone(), true), () -> check(personal, session, stored));
+            input.endsAt(), input.zone(), true), stored.target(), () -> check(personal, session, stored));
         return store.database().write(connection -> {
             execute(connection, "UPDATE owner_calendar_drafts SET result = ? WHERE project_id = ? AND id = ?",
                 JSON.writeValueAsString(event), personal.id(), id);
@@ -93,7 +93,7 @@ final class CalendarDrafts {
                 return false;
             }
         });
-        if (!allowed || !calendar.configuredTarget().equals(stored.target())) {
+        if (!allowed) {
             throw KernelProblem.conflict("calendar_proposal_stale",
                 "Граф или календарь изменился. Проверьте права вершины и попросите создать новый черновик.");
         }
