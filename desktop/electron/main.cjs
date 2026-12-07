@@ -232,6 +232,14 @@ if (require('electron-squirrel-startup')) {
           && Array.isArray(settings.connections) && typeof settings.storagePersistent === 'boolean';
       })()`);
       if (!llmReady) throw new Error('LLM settings IPC did not round-trip a draft role');
+      const calendarReady = await window.webContents.executeJavaScript(`(async () => {
+        const api = window.harness;
+        const status = await api.getCalendarConnection((await api.getServiceTarget()).id);
+        return typeof status.connected === 'boolean' && typeof status.managedExternally === 'boolean'
+          && typeof status.clientConfigured === 'boolean' && status.signingIn === false;
+      })()`);
+      if (!calendarReady) throw new Error('Calendar settings IPC did not return the owner connection status');
+      console.log('HARNESS_CALENDAR_SMOKE_OK');
       console.log('HARNESS_SMOKE_OK');
       await backend.stopLocalForSmoke();
       window.close();

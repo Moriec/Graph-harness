@@ -25,7 +25,7 @@ try {
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   if (result.error) throw result.error;
-  if (result.status !== 0 || !result.stdout.includes('HARNESS_SMOKE_OK')) {
+  if (result.status !== 0 || !result.stdout.includes('HARNESS_SMOKE_OK') || !result.stdout.includes('HARNESS_CALENDAR_SMOKE_OK')) {
     throw new Error(`Packaged desktop smoke test failed (exit code ${result.status})`);
   }
   await smokeProxy();
