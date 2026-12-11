@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -824,6 +825,7 @@ class RunDelegationTest {
     }
 
     @ParameterizedTest
+    @Timeout(60)
     @ValueSource(strings = {"accepted", "revise", "nonzero", "invalid", "timeout", "stale_criteria", "dirty", "revoked",
         "owner_approve", "owner_deny", "policy_changed", "cancelled", "restarted", "superseded", "review_auto", "review_deny", "review_withheld", "graph_changed", "dirty_waiting",
         "self_review", "explicit_deny", "graph_revise", "format_corrected"})
@@ -954,48 +956,55 @@ class RunDelegationTest {
                     "observed " + Files.readString(verification.copy().resolve("answer")), false);
             }, Runnable::run);
         var input = new RunDelegation.Start("auto", "developer", null, "dispatcher", "tester");
-        if (graph) startGraph(service, "auto");
-        var started = java.util.concurrent.CompletableFuture.supplyAsync(() -> graph ? null : service.start(project, run, input));
-        if (waits) {
-            var waiting = service.status(project, run);
-            long deadline = System.nanoTime() + java.time.Duration.ofSeconds(8).toNanos();
-            while (!waiting.state().equals("awaiting_check_approval") && !started.isDone() && System.nanoTime() < deadline) {
-                Thread.sleep(10);
-                waiting = service.status(project, run);
-            }
-            assertEquals("awaiting_check_approval", waiting.state(), waiting.toString());
-            assertTrue(scripts.isEmpty());
-            assertTrue(acceptance.snapshot(project, run).reports().isEmpty());
-            var ticket = gate.pendingOwnerCommands(project).getFirst();
-            assertEquals(waiting.checkTicketId(), ticket.id());
-            var target = gate.forOwner(project, ticket.id()).verification();
-            assertEquals(waiting.attempt(), target.attempt());
-            assertEquals(waiting.patchVersion(), target.patchVersion());
-            assertEquals(waiting.criteriaVersion(), target.criteriaVersion());
-            assertEquals(waiting.taskId(), ticket.taskId());
-            assertEquals(waiting.team().testerSessionId(), ticket.sessionId());
-            assertEquals(script, gate.forOwner(project, ticket.id()).operation().script());
-            if (scenario.equals("policy_changed")) gate.setPolicy(project,
-                new CommandGate.Policy(0, List.of(op), List.of(), List.of(), "owner", null, false, false));
-            if (scenario.equals("graph_changed")) saveTeamGraph(true, true);
-            if (scenario.equals("dirty_waiting")) writeForeignEdit(copy);
-            if (scenario.equals("superseded")) acceptance.setCriteria(project, run, new AcceptanceModels.SetCriteria("replace", 1L,
-                List.of(new AcceptanceModels.Criterion("other", "different", "manual"))));
-            if (scenario.equals("cancelled")) store.database().write(c -> { BoardSessions.stop(c, project, run); return null; });
-            if (scenario.equals("restarted")) {
-                store.database().write(c -> { KernelDatabase.execute(c, "UPDATE run_delegations SET worker='old' WHERE run_id=?", run); return null; });
-                new RunDelegation(store, board, acceptance, turns(req -> { throw new AssertionError(); }),
-                    workspaces, gate, null, null).status(project, run);
-            }
-            boolean approve = !List.of("owner_deny", "self_review", "review_withheld").contains(scenario);
+        RunDelegation.Status queued = null;
+        if (graph) {
+            startGraph(service, "auto");
+        } else if (waits) {
             try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
-                var one = pool.submit(() -> gate.decide(project, ticket.id(), approve));
-                var two = pool.submit(() -> gate.decide(project, ticket.id(), approve));
-                one.get();
-                two.get();
+                try {
+                    var started = pool.submit(() -> service.start(project, run, input));
+                    var waiting = service.status(project, run);
+                    while (!waiting.state().equals("awaiting_check_approval") && !started.isDone()) {
+                        Thread.sleep(10);
+                        waiting = service.status(project, run);
+                    }
+                    assertEquals("awaiting_check_approval", waiting.state(), waiting.toString());
+                    assertTrue(scripts.isEmpty());
+                    assertTrue(acceptance.snapshot(project, run).reports().isEmpty());
+                    var ticket = gate.pendingOwnerCommands(project).getFirst();
+                    assertEquals(waiting.checkTicketId(), ticket.id());
+                    var target = gate.forOwner(project, ticket.id()).verification();
+                    assertEquals(waiting.attempt(), target.attempt());
+                    assertEquals(waiting.patchVersion(), target.patchVersion());
+                    assertEquals(waiting.criteriaVersion(), target.criteriaVersion());
+                    assertEquals(waiting.taskId(), ticket.taskId());
+                    assertEquals(waiting.team().testerSessionId(), ticket.sessionId());
+                    assertEquals(script, gate.forOwner(project, ticket.id()).operation().script());
+                    if (scenario.equals("policy_changed")) gate.setPolicy(project,
+                        new CommandGate.Policy(0, List.of(op), List.of(), List.of(), "owner", null, false, false));
+                    if (scenario.equals("graph_changed")) saveTeamGraph(true, true);
+                    if (scenario.equals("dirty_waiting")) writeForeignEdit(copy);
+                    if (scenario.equals("superseded")) acceptance.setCriteria(project, run, new AcceptanceModels.SetCriteria("replace", 1L,
+                        List.of(new AcceptanceModels.Criterion("other", "different", "manual"))));
+                    if (scenario.equals("cancelled")) store.database().write(c -> { BoardSessions.stop(c, project, run); return null; });
+                    if (scenario.equals("restarted")) {
+                        store.database().write(c -> { KernelDatabase.execute(c, "UPDATE run_delegations SET worker='old' WHERE run_id=?", run); return null; });
+                        new RunDelegation(store, board, acceptance, turns(req -> { throw new AssertionError(); }),
+                            workspaces, gate, null, null).status(project, run);
+                    }
+                    boolean approve = !List.of("owner_deny", "self_review", "review_withheld").contains(scenario);
+                    var one = pool.submit(() -> gate.decide(project, ticket.id(), approve));
+                    var two = pool.submit(() -> gate.decide(project, ticket.id(), approve));
+                    one.get();
+                    two.get();
+                    queued = started.get();
+                } finally {
+                    pool.shutdownNow();
+                }
             }
+        } else {
+            queued = service.start(project, run, input);
         }
-        var queued = started.get(10, java.util.concurrent.TimeUnit.SECONDS);
         assertEquals(useReviewer && !scenario.equals("self_review") ? 1 : 0, commandReviews.get());
         var result = service.status(project, run);
         if (graph) {
