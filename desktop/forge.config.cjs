@@ -1,5 +1,6 @@
 const { existsSync } = require('node:fs');
 const { join } = require('node:path');
+const { prepareSquirrelVendor } = require('./scripts/prepare-squirrel-vendor.cjs');
 
 const googleClient = join(__dirname, '.bundle', 'google-calendar-desktop-client.json');
 
@@ -19,7 +20,11 @@ module.exports = {
     {
       name: '@electron-forge/maker-squirrel',
       platforms: ['win32'],
-      config: { name: 'graph_harness', setupExe: 'GraphHarnessSetup.exe' },
+      config: async () => ({
+        name: 'graph_harness',
+        setupExe: 'GraphHarnessSetup.exe',
+        ...(process.platform === 'win32' ? { vendorDirectory: await prepareSquirrelVendor() } : {}),
+      }),
     },
     { name: '@electron-forge/maker-dmg', platforms: ['darwin'] },
   ],
