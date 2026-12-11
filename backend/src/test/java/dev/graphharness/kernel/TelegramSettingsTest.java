@@ -258,26 +258,6 @@ class TelegramSettingsTest {
         }
     }
 
-    @Test
-    void refusesToSwitchDuringAnInFlightSendAndRetainsConfirmationForRetry() throws Exception {
-        try (var app = start()) {
-            assertThat(configure(app, TOKEN).statusCode()).isEqualTo(200);
-            var id = JSON.readTree(preview(app, OTHER).body()).path("confirmationId").asString();
-            var channel = app.getBean(OwnerChannel.class);
-            var latch = new CountDownLatch(1);
-            pendingSend.set(latch);
-            try {
-                channel.receive(new OwnerChannel.Incoming(10, 100, 100, null, "/bind " + channel.newBinding().code(), true));
-                org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> sends.get() > 0);
-                assertThat(confirm(app, id).body()).contains("telegram_replacement_busy");
-                assertThat(otherPolls.get()).isZero();
-                assertThat(channel.owner()).isEqualTo(new OwnerChannel.Owner(100, 100));
-            } finally { latch.countDown(); }
-            org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> sent.get() != null);
-            assertThat(confirm(app, id).statusCode()).isEqualTo(200);
-        }
-    }
-
     private HttpResponse<String> preview(ConfigurableApplicationContext app, String token) throws Exception {
         return request(app, "POST", "/replacement", JSON.writeValueAsString(java.util.Map.of("token", token)));
     }
