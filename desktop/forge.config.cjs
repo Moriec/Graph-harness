@@ -14,7 +14,10 @@ module.exports = {
       join(__dirname, '.bundle', 'llm-runtime'),
       ...(existsSync(googleClient) ? [googleClient] : []),
     ],
-    ignore: [/^\/\.bundle(\/|$)/, /^\/src(\/|$)/, /^\/scripts(\/|$)/, /^\/litellm(\/|$)/],
+    ignore: [
+      /^\/\.bundle(\/|$)/, /^\/src(\/|$)/, /^\/scripts(\/|$)/, /^\/litellm(\/|$)/,
+      /^\/assets\/installer\.gif$/,
+    ],
   },
   makers: [
     {
@@ -23,6 +26,7 @@ module.exports = {
       config: async () => ({
         name: 'graph_harness',
         setupExe: 'GraphHarnessSetup.exe',
+        loadingGif: join(__dirname, 'assets', 'installer.gif'),
         ...(process.platform === 'win32' ? { vendorDirectory: await prepareSquirrelVendor() } : {}),
       }),
     },
