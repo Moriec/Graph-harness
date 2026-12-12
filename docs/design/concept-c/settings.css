@@ -1,0 +1,87 @@
+nav{width:var(--nav-width);padding:0 15px 15px}
+nav header{padding:0 0 0 9px;margin-bottom:12px}
+nav header a{font-size:14px;font-weight:500;gap:10px}
+nav header a svg{width:17px}
+nav h3{margin:21px 10px 7px}
+nav h3:first-of-type{margin-top:5px}
+nav button.active{background:#323232;color:var(--text)}
+nav button{margin-bottom:2px}
+nav .foot{border-top:1px solid var(--line);padding-top:12px}
+nav .foot button{align-items:center}
+nav .foot small{display:block;color:var(--quiet);margin-top:1px}
+main header{padding:0 27px}
+main header .icon{margin-left:auto}
+main header .icon:first-child{margin:0}
+nav:not([hidden])+main header button:first-child{display:none}
+#page{padding-top:32px}
+.wrap{max-width:854px}
+.top{margin-bottom:12px}
+h1{font-size:var(--heading-size)}
+.intro{font-size:14px;color:var(--muted);max-width:67ch;line-height:1.55}
+section{margin-top:32px}
+section+section{margin-top:42px}
+h2{font-size:16px}
+.stack{border:1px solid #404040;border-radius:15px;background:var(--surface-raised);overflow:hidden}
+.stack>div+div{border-top:1px solid #3e3e3e}
+.stack .item{padding:18px 20px;gap:15px;min-height:79px}
+.stack .item:hover{background:var(--selected)}
+.item .state{min-width:auto;margin-right:6px;color:var(--muted);font-size:13px}
+.state .dot{background:var(--success);margin-right:2px}
+.item .state.warn{color:var(--waiting)}
+.mark{display:grid;place-items:center;flex:none;width:39px;height:39px;background:#363636;border-radius:11px;color:#ddd;font-size:16px;font-weight:650}
+.mark.brand{background:#f2f2f2;color:#151515}
+.mark img{display:block;width:27px;height:27px;mix-blend-mode:multiply}
+.mark svg{width:20px;height:20px}
+.mark.tiny{width:26px;height:26px;border-radius:7px;background:transparent;font-size:12px;color:#c5c5c5}
+.mark.tiny img{filter:invert(1);mix-blend-mode:screen;width:19px;height:19px}
+.mark.tiny img[src*=anthropic]{width:17px}
+.item strong{font-size:15px;font-weight:550}
+.item small{font-size:13px}
+.catalog .item strong{font-size:14px}
+.catalog .item{min-height:58px;border-bottom:1px solid var(--line);padding:11px 6px}
+.catalog .item:last-child{border-bottom:0}
+.catalog .item:hover{border-radius:8px}
+.catalog .item .quiet{font-size:13px}
+.catalog .item>svg:last-child{margin-left:4px}
+select.mini{width:auto;max-width:47%;font-size:13px;line-height:18px;padding:6px 9px;border-radius:9px;margin:0 0 0 auto;background:transparent;color:var(--muted);border:1px solid #434343}
+select.mini option{background:var(--panel)}
+#page .line{padding-left:0;margin-top:12px}
+.dialogbody{max-height:58vh;overflow:auto}
+dialog .line{padding:11px;gap:13px}
+dialog .line small,dialog .test{display:block;font-size:13px;margin-top:3px}
+dialog .line strong{font-size:14px;font-weight:550}
+dialog .line>svg:last-child{margin-left:auto;color:var(--quiet)}
+dialog p{font-size:14px}
+dialog pre{text-align:center;font-size:22px;letter-spacing:3px}
+dialog dl{font-size:13px;margin-top:15px}
+dialog .mark{width:35px;height:35px}
+dialog .mark img{width:24px}
+dialog .danger{border:1px solid var(--danger-line)}
+dialog .note{margin:14px 0}
+dialog textarea{min-height:145px}
+dialog footer{flex-wrap:wrap}
+#page .note{margin-top:16px}
+#page .setting{display:flex;align-items:center;justify-content:space-between;padding:18px 2px;gap:12px;border-bottom:1px solid var(--line);margin:0;font-size:14px;color:var(--text)}
+.setting small{display:block;margin-top:4px;font-size:13px}
+.setting select{margin:0;width:180px;background:#272727;flex:none}
+.setting input{accent-color:var(--text)}
+#page .setting:last-child{border:0}
+#page .empty{border:0;padding:24px}
+#page .empty button{margin-top:12px}
+#page p,.item .desc,nav .foot span{overflow-wrap:anywhere;min-width:0}
+#page .sectionTitle{flex-wrap:wrap}
+#page .regular .item small{white-space:normal;overflow-wrap:anywhere}
+#page .regular .item .desc{overflow-wrap:anywhere}
+body.compact .stack .item{min-height:56px;padding-block:10px}
+body.compact .catalog .item{min-height:45px;padding-block:7px}
+body.large .item strong,body.large .intro,body.large .setting,body.large nav button:not(.icon){font-size:16px}
+body.large small,body.large .item small{font-size:14px}
+@media(max-width:980px){nav{width:231px}#page{padding-top:15px}.stack .item{padding:14px;gap:11px}}
+@media(max-width:830px){nav{width:min(275px,90vw)}main header{padding:0 12px}}
+@media(max-width:620px){.stack .item{padding:13px 10px;gap:9px}.stack .item .state{font-size:0;gap:0;margin-right:0}.stack .item .state.warn{font-size:12px}.catalog .item{gap:7px}.catalog .item .quiet{font-size:12px}.item .desc small{white-space:normal;overflow-wrap:anywhere}.setting select{width:135px}.top .primary{padding:8px 11px}.sectionTitle{gap:5px}h1{font-size:24px}#page .setting{flex-wrap:wrap}.item .desc strong{font-size:14px}.mark{width:33px;height:33px}.mark img{width:24px}.intro{font-size:13px}.catalog .item .quiet{max-width:35%;overflow-wrap:anywhere}}
+
+@media(max-width:620px){
+ .stack .item .state{font-size:11px;gap:3px;flex-shrink:0;white-space:normal;max-width:90px}
+ .stack .item .state .dot{margin:0}
+ .sectionTitle select.mini{max-width:100%}
+}

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Свободный граф · Graph Harness</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="graph.css">
+<link rel="stylesheet" href="editor.css">
+</head><body>
+<header>
+  <a href="index.html"><i data-icon="Workflow"></i>Graph Harness</a>
+  <i data-icon="ChevronRight"></i><strong>Свободный граф</strong>
+  <span class="spacer"></span><small>Демо</small>
+  <div class="group" id="sizes" aria-label="Примеры команд">
+    <button data-size="15">15</button><button data-size="30">30</button><button data-size="50">50</button>
+  </div>
+  <button id="search" aria-label="Поиск агента" title="Поиск · Ctrl K"><i data-icon="Search"></i></button>
+  <button id="undo" aria-label="Отменить действие" title="Отменить · Ctrl Z"><i data-icon="Undo2"></i></button>
+  <button id="reset" aria-label="Сбросить пример" title="Сбросить пример"><i data-icon="RotateCcw"></i></button>
+</header>
+<main>
+<section id="map" aria-label="Свободный граф">
+  <div id="viewport"><div id="scene">
+    <svg id="edges" aria-hidden="true"></svg>
+    <div id="nodes"></div>
+  </div></div>
+  <div class="top">
+    <div class="group" id="filters">
+      <button data-filter="all">Все</button><button data-filter="near">Соседи</button>
+      <button data-filter="busy">В работе</button><button data-filter="wait">Нужен ответ</button>
+    </div>
+    <div class="row"><button id="layout"><i data-icon="Network"></i>Упорядочить</button>
+    <button class="primary" id="add"><i data-icon="Plus"></i>Агент</button></div>
+  </div>
+  <div class="bottom">
+    <div class="group">
+      <button id="minus" aria-label="Отдалить"><i data-icon="Minus"></i></button>
+      <button id="zoom" title="Масштаб 100%">100%</button>
+      <button id="plus" aria-label="Приблизить"><i data-icon="Plus"></i></button>
+      <button id="fit" title="Вписать граф · F" aria-label="Вписать граф"><i data-icon="Scan"></i></button>
+    </div>
+    <div class="group"><button id="play" title="Показать одно сообщение на видимой связи"><i data-icon="ArrowRight"></i>Передать сообщение</button></div>
+    <small id="count"></small>
+  </div>
+  <div id="hint" role="status"></div>
+</section>
+<aside hidden></aside>
+</main>
+<div id="menu" hidden></div>
+<dialog aria-label="Действия на графе"></dialog>
+<script src="icons.js"></script><script src="release-15.js"></script><script src="editor.js"></script>
+</body></html>

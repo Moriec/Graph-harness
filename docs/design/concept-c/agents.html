@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Агенты · Graph Harness</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="work.css"><link rel="stylesheet" href="agents.css">
+</head><body>
+<div id="shell">
+<nav aria-label="Агенты проекта">
+<header><button data-a="back"><span data-i="ArrowLeft"></span>Граф агентов</button><button class="icon end" aria-label="Скрыть список" data-a="nav"><span data-i="PanelLeft"></span></button></header>
+<div class="row heading">Агенты <span id="amount"></span><button class="icon end" aria-label="Добавить агента" title="Добавить агента" data-a="add"><span data-i="Plus"></span></button></div>
+<label class="search"><span data-i="Search"></span><input aria-label="Найти агента" type="search" placeholder="Найти агента"></label>
+<div id="agents"></div>
+<div class="foot"><button data-a="demo"><span data-i="SlidersHorizontal"></span>Сценарии демо</button></div>
+</nav>
+<main>
+<header><button class="icon" data-a="nav" aria-label="Список агентов"><span data-i="PanelLeft"></span></button><span data-i="FolderGit2"></span>atlas-web <span data-i="ChevronRight"></span><strong>Настройки агента</strong><button class="icon end" data-a="demo" aria-label="Сценарии демо"><span data-i="SlidersHorizontal"></span></button></header>
+<div id="banner" role="status" hidden></div>
+<div id="page"><div class="wrap"><div id="identity" class="row"></div><div class="tabs" aria-label="Разделы"></div><div id="fields"></div></div></div>
+<footer><div class="wrap row"></div></footer>
+</main></div>
+<dialog aria-labelledby="modalHeading"></dialog><div id="toast" role="status" hidden></div>
+<script src="work-icons.js"></script><script src="release-15.js"></script><script src="agents.js"></script>
+<script src="shell-a11y.js"></script>
+</body></html>

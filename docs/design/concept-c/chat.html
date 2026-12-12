@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Разговоры · Graph Harness</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="chat.css">
+</head><body>
+<div id="shell">
+  <nav aria-label="Навигация">
+    <header><a href="index.html" title="Дизайн-каталог"><i data-icon="Workflow"></i>Graph Harness</a>
+      <button data-act="side" class="icon end" title="Свернуть панель"><i data-icon="PanelLeft"></i></button></header>
+    <button data-act="new"><i data-icon="SquarePen"></i>Новый разговор</button>
+    <button data-act="search"><i data-icon="Search"></i>Поиск<kbd class="end">Ctrl K</kbd></button>
+    <div id="threads"></div>
+    <div class="foot"><a href="settings.html" target="_blank" rel="noopener"><i data-icon="SlidersHorizontal"></i>Настройки</a><button data-act="demo"><i data-icon="SlidersHorizontal"></i>Сценарии демо<i class="end" data-icon="ChevronsUpDown"></i></button></div>
+  </nav>
+  <main>
+    <header id="head"></header>
+    <div id="body">
+      <section id="chat" aria-label="Разговор">
+        <div id="scroll" tabindex="0" aria-label="История сообщений"><div id="messages" class="measure"></div></div>
+        <div id="dock">
+          <button class="icon" data-act="down" id="down" title="Последнее сообщение" hidden><i data-icon="ArrowDown"></i></button>
+          <div class="measure">
+            <div id="state" role="status"></div>
+            <form id="composer">
+              <div id="extras"></div>
+              <textarea rows="1" maxlength="32000" autocomplete="off" aria-label="Текст сообщения" placeholder="Напишите сообщение…"></textarea>
+              <div class="row" id="bar"></div>
+              <div id="picker" hidden></div>
+            </form>
+            <div class="row" id="details"></div>
+          </div>
+        </div>
+      </section>
+      <aside hidden aria-label="Подробности"></aside>
+    </div>
+  </main>
+</div>
+<dialog aria-labelledby="dialogTitle"></dialog><div id="toast" role="status" hidden></div>
+<script src="chat-icons.js"></script><script src="chat.js"></script>
+<script src="shell-a11y.js"></script>
+</body></html>

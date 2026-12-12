@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Граф агентов · Исследование 03</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="graph.css">
+</head><body>
+<header>
+  <a href="index.html" title="К дизайн-системе"><i data-icon="Workflow"></i>Graph Harness</a>
+  <span class="crumb"><i data-icon="ChevronRight"></i>atlas-web</span>
+  <i data-icon="ChevronRight"></i><strong>Граф агентов</strong>
+  <span class="spacer"></span><small>Прототип · 03</small>
+  <button id="undo" title="Отменить последнее изменение" aria-label="Отменить последнее изменение" disabled><i data-icon="Undo2"></i></button>
+  <button id="reset" title="Исходный пример" aria-label="Исходный пример"><i data-icon="RotateCcw"></i></button>
+  <button id="toggle" aria-label="Инспектор" title="Инспектор"><i data-icon="PanelRight"></i></button>
+</header>
+<main>
+<section id="map" aria-label="Карта агентов">
+  <div id="viewport"><div id="scene">
+    <svg id="edges" width="840" height="500" aria-hidden="true"></svg>
+    <div id="nodes"></div>
+  </div></div>
+  <div class="top">
+    <div class="group" id="filters" aria-label="Фильтр графа">
+      <button data-filter="all">Все</button><button data-filter="near">Соседи</button>
+      <button data-filter="busy">В работе</button><button data-filter="wait">Нужен ответ</button>
+    </div>
+    <button class="primary" id="connect"><i data-icon="Link2"></i>Связать</button>
+  </div>
+  <div class="bottom">
+    <div class="group">
+      <button id="minus" aria-label="Отдалить"><i data-icon="Minus"></i></button>
+      <button id="zoom" title="Масштаб 100%">100%</button>
+      <button id="plus" aria-label="Приблизить"><i data-icon="Plus"></i></button>
+      <button id="fit" title="Вписать граф" aria-label="Вписать граф"><i data-icon="Scan"></i></button>
+    </div>
+    <small id="count"></small>
+  </div>
+  <div id="hint" role="status"></div>
+</section>
+<aside aria-label="Инспектор"></aside>
+</main>
+<script src="icons.js"></script><script src="graph.js"></script>
+</body></html>
