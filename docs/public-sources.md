@@ -1,5 +1,7 @@
 # Read-only research tools
 
+> The menu paths below describe the current Electron client. In the [target agent profile](design/concept-c/agents.md), external sources appear under **Инструменты**. The [target settings](design/concept-c/settings.md) keep skills scoped to the project.
+
 In Electron open **Граф → Настройки вершины → Поиск и внешние источники**. Each checkbox grants one tool to that agent. Save the vertex after changing a grant.
 
 | Tool | Input | Result |

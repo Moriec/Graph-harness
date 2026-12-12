@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вариант A · 15 агентов</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="graph.css">
+<style>
+.node { padding:12px;gap:10px }
+.node b {font-weight:600;font-size:15px}
+.node .badge {background:#353535}
+#count {font-size:13px}
+.node .status {font-size:13px}
+.compact .node .badge {width:27px;height:32px;background:transparent}
+.compact .node b {font-size:17px}
+.compact .node .status {font-size:15px}
+.compact .node {padding:8px;gap:6px}
+.compact .node .badge svg {width:24px;height:24px}
+dialog {width:min(490px,94vw);background:var(--panel);color:var(--text);border:1px solid #494949;border-radius:16px;box-shadow:0 16px 70px #0006}
+dialog::backdrop {background:#0007}
+dialog input {background:none;border:none;color:var(--text);font:var(--body);font-size:16px;flex:1;min-width:0;padding:10px 6px}
+#results {margin-top:12px;max-height:55vh;overflow:auto}
+#results button {width:100%;justify-content:start;text-align:left}
+#results small {margin-left:auto}
+</style></head><body>
+<header>
+  <a href="index.html" title="К дизайн-системе"><i data-icon="Workflow"></i>Graph Harness</a>
+  <span class="crumb"><i data-icon="ChevronRight"></i>atlas-web</span>
+  <i data-icon="ChevronRight"></i><strong>Граф агентов</strong>
+  <span class="spacer"></span><small>A · Свободный граф</small>
+  <button id="find" title="Поиск агента · Ctrl K" aria-label="Поиск агента"><i data-icon="Search"></i></button>
+  <button id="undo" title="Отменить последнее изменение" aria-label="Отменить последнее изменение" disabled><i data-icon="Undo2"></i></button>
+  <button id="reset" title="Исходный пример" aria-label="Исходный пример"><i data-icon="RotateCcw"></i></button>
+  <button id="toggle" aria-label="Инспектор" title="Инспектор"><i data-icon="PanelRight"></i></button>
+</header>
+<main>
+<section id="map" aria-label="Карта агентов">
+  <div id="viewport"><div id="scene">
+    <svg id="edges" width="840" height="500" aria-hidden="true"></svg>
+    <div id="nodes"></div>
+  </div></div>
+  <div class="top">
+    <div class="group" id="filters" aria-label="Фильтр графа">
+      <button data-filter="all">Все</button><button data-filter="near">Соседи</button>
+      <button data-filter="busy">В работе</button><button data-filter="wait">Нужен ответ</button>
+    </div>
+    <button class="primary" id="connect"><i data-icon="Link2"></i>Связать</button>
+  </div>
+  <div class="bottom">
+    <div class="group">
+      <button id="minus" aria-label="Отдалить"><i data-icon="Minus"></i></button>
+      <button id="zoom" title="Масштаб 100%">100%</button>
+      <button id="plus" aria-label="Приблизить"><i data-icon="Plus"></i></button>
+      <button id="fit" title="Вписать граф" aria-label="Вписать граф"><i data-icon="Scan"></i></button>
+    </div>
+    <small id="count"></small>
+  </div>
+  <div id="hint" role="status"></div>
+</section>
+<aside hidden aria-label="Инспектор"></aside>
+</main>
+<dialog><div class="row"><i data-icon="Search"></i><input aria-label="Найти агента" placeholder="Имя агента или поручение" type="search"><button id="close" aria-label="Закрыть"><i data-icon="X"></i></button></div><div id="results"></div></dialog>
+<script src="icons.js"></script><script src="release-15.js"></script><script src="free-15.js"></script><script src="graph.js"></script>
+</body></html>

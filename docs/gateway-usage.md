@@ -4,14 +4,14 @@ The host's kernel SQLite database stores one row per managed LiteLLM attempt. A 
 
 ## Configure a budget
 
-Open a project in Electron and select **Бюджет**. Set a project policy and a policy for each ordinary run before sending an agent turn. Personal space uses only its project policy. For pairs, choose limits when creating a comparison, then use **Сохранить бюджеты двух запусков** from that comparison's report. The shared project policy still applies. Select **Разрешить работу без лимита** to register an explicitly uncapped scope. A blank or missing policy pauses managed dispatch.
+In the current Electron client, open a project and select **Инструменты → Бюджет**. For service-wide usage, open **Настройки → Подключения → Расходы**. The [proposed work overview](design/concept-c/work.md) also shows a project spending summary. It does not replace budget configuration. Set a project policy and a policy for each ordinary run before sending an agent turn. Personal space uses only its project policy. For pairs, choose limits when creating a comparison, then use **Сохранить бюджеты двух запусков** from that comparison's report. The shared project policy still applies. Select **Разрешить работу без лимита** to register an explicitly uncapped scope. A blank or missing policy pauses managed dispatch.
 
 All endpoints below use the authenticated owner kernel API under `/api/v1/kernel/gateway-usage`. Inference-only gateway credentials do not authorize these operations.
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /budget?projectId=…&runId=…` | Read policy and remaining budget. Omit `runId` for a project. HTTP 204 means the scope has no policy. |
-| `PUT /budget` | Register `{projectId, runId, expectedVersion, tokenLimit, moneyLimit, callLimit?}`. Use version `0` for initial registration and the version returned by the existing policy for edits. Null limit fields make that resource uncapped. |
+| `PUT /budget` | Register `{projectId, runId, expectedVersion, tokenLimit, moneyLimit, callLimit?}`. Use version `0` for initial registration and the version returned by the existing policy for edits. Null limit fields make that resource uncapped. Omit `callLimit` on an edit to preserve its previous value. Send an explicit `null` to clear it. |
 | `GET /comparison-budget?projectId=…&runId=…` | Read registered pair scope, hard call cap and conservative attempts used. |
 | `PUT /comparison-budget` | Register the immutable pair selected by `{projectId, runId}` so the same policy covers both sides and their shared total. |
 | `PUT /route` | Register a dated `{connectionId, model, effectiveFrom, maxInputTokens, tariff}`. `maxInputTokens` is a verified upper bound for the configured provider route. |

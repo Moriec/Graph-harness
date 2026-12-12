@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Graph Harness · Дизайн-система</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="catalog.css">
+</head><body>
+<header><div class="row limit"><strong><span id="brand"></span>Graph Harness</strong>
+<nav aria-label="Каталог"><a href="#screens">Экраны</a><a href="#library">Компоненты</a><a href="#colors">Токены</a><a href="#handoff">Разработка</a></nav>
+<small>Вариант C　/　12.12.2026</small></div></header>
+<main class="limit">
+<section id="screens">
+<h1>Рабочее пространство</h1>
+<p>Выберите экран, чтобы посмотреть макет, открыть прототип или свериться со спецификацией.</p>
+<div id="sections" class="row" role="group" aria-label="Экраны продукта"></div>
+<div class="stage">
+<a id="preview" href="editor.html"><img width="1440" height="900" src="editor-15.png" alt="Редактор графа"></a>
+<div class="statusline"><div><h2 id="name">Граф агентов</h2><p id="description"></p></div><div class="row actions"><a id="doc" href="graph.md">Правила</a><a class="cta" id="open" href="editor.html">Открыть прототип ↗</a></div></div></div>
+<div class="row" id="variants" aria-label="Связанные примеры"></div>
+</section>
+<section id="library"><h2>Компоненты и состояния</h2><p>Образцы используют общие токены. Проверьте наведение и фокус с клавиатуры.</p>
+<div class="samples">
+<div><h3>Действия</h3><div class="row" id="controls"><button class="cta">Сохранить</button><button class="border">Отмена</button><button class="danger">Удалить</button><button disabled>Недоступно</button></div><small id="feedback" role="status">Основное действие одно в каждом контексте.</small></div>
+<div><h3>Состояния агента</h3><div class="row" id="badges"></div><small>Пиктограмма и подпись сохраняют смысл без цвета.</small></div>
+<div><h3>Поле ввода</h3><label>Имя агента <input id="example" value="Тестировщик" maxlength="100" aria-describedby="hint"></label><small id="hint">До 100 символов. Очистите поле для проверки ошибки.</small></div>
+<div><h3>Движение</h3><div class="row"><button id="motion" class="border">Передать</button><div class="wire"></div><span id="outcome" role="status">Ожидает</span></div><small>Направление, результат и режим уменьшенного движения.</small></div>
+</div></section>
+<section id="colors"><h2>Токены</h2><p>Значения из <a href="tokens.css">tokens.css</a>. Нажмите на цвет, чтобы скопировать переменную.</p>
+<div id="swatches"></div><small role="status" id="status"></small><div id="metrics"></div></section>
+<section id="handoff"><h2>Передача в разработку</h2>
+<div class="links">
+<a href="README.md">Маршрут по материалам ↗</a><a href="handoff.md">Контракты компонентов ↗</a><a href="audit.md">Результаты ревизии ↗</a><a href="tokens.json">Токены JSON ↗</a><a href="../frontend-implementation.md">План реализации ↗</a>
+</div>
+<details><summary>Предыдущие исследования</summary><p>Эти макеты показывают отдельные решения. Для новых экранов используйте актуальные спецификации выше.</p>
+<div class="links"><a href="workspace.html">Карта и быстрый ответ</a><a href="graph.html">Права связи</a><a href="free-15.html">Первая раскладка 15 агентов</a><a href="rights.png">Два направления связи</a></div></details>
+</section>
+</main><footer class="limit">Автономные макеты с вымышленными данными. <a href="LICENSE-lucide.txt">Лицензия Lucide</a></footer>
+<script src="work-icons.js"></script><script src="catalog.js"></script></body></html>
