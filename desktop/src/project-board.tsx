@@ -1,3 +1,4 @@
+import { AgentIcon } from './agent-icon';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { isDelegationActive } from './delegation-api';
@@ -5,6 +6,8 @@ import { errorMessage } from './llm';
 import type { KernelSnapshot, KernelTask, ProjectResource } from './project-api';
 
 interface BoardProps {
+  assignee?: string;
+  query?: string;
   snapshot: KernelSnapshot;
   tasks: KernelTask[];
   project: ProjectResource;
@@ -34,12 +37,15 @@ export function waitingReason(task: KernelTask, tasks: KernelTask[]) {
   return '';
 }
 
-export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun, onChanged,
+export function ProjectBoard({ assignee, query = '', snapshot, tasks, project, ready, onSession, onRun, onChanged,
   selectedTask, onSelect: setSelectedTask, onBack }: BoardProps) {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const filtered = tasks.filter(item => (!assignee || item.assigneeAgentId === assignee) && (item.title + ' ' + item.id).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const task = tasks.find((entry) => entry.id === selectedTask);
+  const runTasks = task ? tasks.filter(item => item.runId === task.runId) : [];
+  const completed = runTasks.filter(item => item.status === 'completed').length;
   const editableRun = task?.status === 'accepted' ? task.runId : undefined;
   const [reservation, setReservation] = useState<{ runId: string; taskId: string | null }>();
   const [reservationError, setReservationError] = useState('');
@@ -120,15 +126,17 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
         <button type="button" onClick={() => setCreating(false)}>Отмена</button>
       </div>
     </form>}
+    {(query || assignee) && !filtered.length && <p role="status">Поручений по запросу нет.</p>}
     <div className="board-columns">
       {(Object.keys(statuses) as (keyof typeof statuses)[]).filter(status => !['failed', 'stopped'].includes(status) || tasks.some(item => item.status === status)).map((status) =>
         <section key={status} className="board-column" aria-label={statuses[status]}>
-          <h3>{statuses[status]}</h3>
-          <ul>{tasks.filter((item) => item.status === status).map((item) => <li key={item.id}>
+          <h3 data-status={status}>{statuses[status]} <small>{filtered.filter(item => item.status === status).length}</small></h3>
+          <ul>{filtered.filter((item) => item.status === status).map((item) => <li key={item.id}>
             <button type="button" aria-pressed={selectedTask === item.id} onClick={() => setSelectedTask(item.id)}>
+              <small title={item.id}>{item.id.slice(0, 8)}</small>
               <strong>{item.title}</strong>
-              <span>{item.assigneeAgentId ? agentName(item.assigneeAgentId) : 'Исполнитель не назначен'}</span>
-              {waitingReason(item, tasks) && <span>{waitingReason(item, tasks)}</span>}
+              <span className="task-state">{waitingReason(item, tasks) || statuses[item.status]}</span>
+              <span><AgentIcon name={item.assigneeAgentId ? agentName(item.assigneeAgentId) : ''} entry={!!item.assigneeAgentId && item.assigneeAgentId === snapshot.graph.entryAgentId}/>{item.assigneeAgentId ? agentName(item.assigneeAgentId) : 'Исполнитель не назначен'}</span>
             </button>
           </li>)}</ul>
         </section>,
@@ -136,8 +144,12 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
     </div>
     {task && <section className="surface selected-task">
       {onBack && <button className="link-button" type="button" onClick={onBack}>← К вершине графа</button>}
-      <h3 tabIndex={-1}>{task.title}</h3>
-      <p className="field-note">ID задачи {task.id}</p>
+      <header><h3 tabIndex={-1}>{task.title}</h3><button type="button" aria-label="Закрыть поручение" onClick={() => setSelectedTask('')}>×</button></header>
+      {task.dependencies.length > 0 && <div className="dependencies">Зависимости {task.dependencies.map(id => {
+        const dependency = tasks.find(item => item.id === id);
+        return <button key={id} disabled={!dependency} onClick={() => setSelectedTask(id)}>{dependency ? dependency.title + ' · ' + statuses[dependency.status] : id}</button>;
+      })}</div>}
+      <p className="field-note">{statuses[task.status]} · {task.id}</p>
       <p>{task.expectedResult}</p>
       <dl>
         <dt>Автор</dt><dd>{agentName(task.authorAgentId)}</dd>
@@ -145,6 +157,17 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
         <dt>Исполнитель</dt><dd>{agentName(task.assigneeAgentId)}</dd>
         {waitingReason(task, tasks) && <><dt>Причина ожидания</dt><dd>{waitingReason(task, tasks)}</dd></>}
       </dl>
+      {runTasks.length > 1 && <section className="task-progress">
+        <h4>Поручения запуска · {completed} из {runTasks.length} готово</h4>
+        <progress value={completed} max={runTasks.length} aria-label="Завершено поручений" />
+        {runTasks.map(item => (
+          <button type="button" key={item.id} aria-current={item.id === task.id ? 'true' : undefined}
+            onClick={() => setSelectedTask(item.id)}>
+            <AgentIcon name={agentName(item.assigneeAgentId ?? item.targetAgentId)}/>
+            <span>{item.title}<small>{agentName(item.assigneeAgentId ?? item.targetAgentId)} · {statuses[item.status]}</small></span>
+          </button>
+        ))}
+      </section>}
       {task.sessionId && <button type="button" onClick={() => onSession(task.sessionId!)}>Разговор с исполнителем</button>}
       <button type="button" onClick={() => onRun(task.runId)}>Основной разговор команды</button>
       {task.status === 'open' && <form className="graph-form" onSubmit={(event) => {
@@ -157,7 +180,7 @@ export function ProjectBoard({ snapshot, tasks, project, ready, onSession, onRun
           {snapshot.graph.agents.filter(({ id }) => !task.targetAgentId || id === task.targetAgentId).map((agent) =>
             <option key={agent.id} value={agent.id}>{agent.name}</option>)}
         </select></label>
-        <button type="submit" disabled={!mutable}>Принять задачу</button>
+        <button type="submit" disabled={!mutable || task.dependencies.some(id => !tasks.some(other => other.id === id && other.status === 'completed'))}>Принять задачу</button>
       </form>}
       {task.status === 'accepted' && task.sessionId && <form className="graph-form" onSubmit={(event) => {
         event.preventDefault();

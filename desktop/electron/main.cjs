@@ -1,4 +1,5 @@
-const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('electron');
+const { windowChrome, installWindowMenu } = require('./window-chrome.cjs');
+const { app, Menu, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('electron');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
@@ -16,6 +17,7 @@ const rendererUrl = pathToFileURL(rendererPath).href;
 
 async function createWindow(show = true) {
   const window = new BrowserWindow({
+    ...windowChrome,
     width: 900,
     height: 640,
     show,
@@ -25,6 +27,7 @@ async function createWindow(show = true) {
       sandbox: true,
     },
   });
+  installWindowMenu(window, Menu);
   await window.loadFile(rendererPath);
   return window;
 }

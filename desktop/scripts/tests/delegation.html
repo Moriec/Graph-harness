@@ -3,7 +3,7 @@
 <title>Delegated work regression</title>
 <div id="root"></div><output id="result">Running</output>
 <script type="module">
-  import { act, createElement } from 'react';
+  import { act, createElement, useState } from 'react';
   import { createRoot } from 'react-dom/client';
   import { NewWork } from '../../src/new-work.tsx';
   import { ConversationMessages } from '../../src/project-memory.tsx';
@@ -64,10 +64,9 @@
   const submit = () => click('.new-work form button[type=submit]');
   const setMode = async value => {
     const control = query('[name=mode]');
-    const advanced = control.closest('details');
-    if (!advanced.open) await click('.new-work details summary');
+    check(control.checkVisibility(), 'Execution mode must be directly accessible');
     await act(async () => { control.value = value; control.dispatchEvent(new Event('change', { bubbles: true })); });
-    await click('.new-work details summary');
+    if (query('.new-work details').open) await click('.new-work details summary');
   };
   try {
     const formProps = { api, snapshot, ready: true, onStarted: (run, session) => { opened = { run, session }; },
@@ -75,8 +74,8 @@
     await render(NewWork, formProps);
     const form = query('.new-work form');
     const visibleFields = [...form.querySelectorAll('input, textarea, select')].filter(el => el.checkVisibility());
-    check(visibleFields.length === 1 && visibleFields[0].matches('textarea[name=goal]') &&
-      visibleFields[0].labels[0].textContent.includes('Задача для графа'), 'New work must open with just the graph task');
+    check(visibleFields.length === 2 && visibleFields[0].matches('select[name=mode]') && visibleFields[0].value === 'graph' &&
+      visibleFields[1].matches('textarea[name=goal]') && visibleFields[1].labels[0].textContent.includes('Задача для графа'), 'New work must default to graph mode and expose only mode and goal');
     check(form.querySelector('button[type=submit]').innerText === 'Поручить и начать', 'Wrong primary graph action');
     await setMode('single');
     check(query('[name=developer]').options.length === 1 && query('[name=developer]').value === 'dev', 'Wrong agent filter');
@@ -121,9 +120,14 @@
     }
     checkResult();
     let restored;
-    await render(WorkOverview, { project: api, snapshot: { ...snapshot, runs: [opened.run] }, tasks: [], activity: {}, ready: true,
-      activePage: true, boardLoaded: true, onRun: run => { restored = run; } });
-    await click('details summary');
+    function WorkPages() {
+      const [view, navigate] = useState('overview');
+      return createElement(WorkOverview, { project: api, snapshot: { ...snapshot, runs: [opened.run] },
+        tasks: [], activity: {}, ready: true, view, navigate, activePage: view === 'overview',
+        boardLoaded: true, onRun: run => { restored = run; } });
+    }
+    await render(WorkPages, {});
+    await act(async () => [...document.querySelectorAll('.work-tabs button')].find(item => item.textContent === 'История').click());
     await click('[data-work-id=run]');
     check(restored?.id === 'run', 'Cannot reopen run from overview');
     await render(ProjectDelegation, statusProps);

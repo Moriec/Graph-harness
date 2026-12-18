@@ -29,6 +29,6 @@ export function personalChatTitle(messages: KernelMessage[]) {
 export function personalChatChoices(sessions: KernelSession[], canonicalId: string | null, titles: Record<string, string>) {
   return sessions.filter(session => session.runId === null).map((session, index) => {
     const name = session.id === canonicalId ? 'Основной разговор · Telegram' : `Разговор ${index + 1}`;
-    return { id: session.id, label: titles[session.id] ? name + ' · ' + titles[session.id] : name };
+    return { id: session.id, label: titles[session.id] ? titles[session.id] + ' · ' + name : name };
   });
 }
