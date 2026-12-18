@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><title>Graph Harness · Исполнение графа</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #343536;
+      color: #eee;
+      font:
+        14px "Segoe UI",
+        sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 480px;
+      max-width: 94vw;
+      box-shadow: 0 12px 48px #0005;
+    }
+    footer {
+      margin-top: 24px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    button {
+      background: #242424;
+      color: inherit;
+      border: 1px solid #555;
+      border-radius: 8px;
+      font: inherit;
+      width: 92px;
+      padding: 8px 0;
+      cursor: pointer;
+    }
+    input {
+      flex: 1;
+      accent-color: #8bbcff;
+    }
+    output {
+      font-variant-numeric: tabular-nums;
+    }
+    p {
+      color: #ddd;
+      text-align: center;
+    }
+  </style>
+  <main>
+    <canvas
+      width="480"
+      height="276"
+      aria-label="Установка Graph Harness"
+    ></canvas>
+    <footer>
+      <button>Пауза</button
+      ><input
+        type="range"
+        min="0"
+        max="4800"
+        step="10"
+        value="0"
+        aria-label="Время анимации"
+      /><output></output>
+    </footer>
+    <p></p>
+  </main>
+  <script>
+    const $ = (q) => document.querySelector(q),
+      out = $("canvas").getContext("2d", { willReadFrequently: true }),
+      buf = document.createElement("canvas");
+    buf.width = 1440;
+    buf.height = 828;
+    const c = buf.getContext("2d", { willReadFrequently: true });
+    c.scale(3, 3);
+    const clamp = (x) => Math.min(1, Math.max(0, x)),
+      smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x)),
+      mix = (a, b, t) =>
+        "rgb(" +
+        a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",") +
+        ")",
+      blue = [139, 188, 255];
+    function line(path, color, w, opacity = 1) {
+      c.globalAlpha = opacity;
+      c.strokeStyle = color;
+      c.lineWidth = w;
+      c.lineCap = "round";
+      c.stroke(path);
+      c.globalAlpha = 1;
+    }
+    function dot(x, y, r, color, opacity = 1) {
+      c.globalAlpha = opacity;
+      c.fillStyle = color;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fill();
+      c.globalAlpha = 1;
+    }
+    // Both pulses meet when the shared segment starts, without a gap.
+    const mergeTime = 3380;
+    const segments = [
+      ["M112 96H144", 300, 680],
+      ["M144 96C176 96 170 56 208 56", 680, 1450],
+      ["M144 96C176 96 170 136 208 136H240", 680, 1900],
+      ["M208 56H272", 1660, 2360],
+      ["M240 136H272C310 136 304 96 336 96", 2150, mergeTime],
+      ["M272 56C310 56 304 96 336 96", 2540, mergeTime],
+      ["M336 96H368", mergeTime, 3770],
+    ].map(([d, start, end]) => {
+      let p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", d);
+      return { p, path: new Path2D(d), len: p.getTotalLength(), start, end };
+    });
+    function render(t) {
+      c.fillStyle = "#1c1c1c";
+      c.fillRect(0, 0, 480, 276);
+      c.strokeStyle = "#414141";
+      c.lineWidth = 1;
+      c.strokeRect(0.5, 0.5, 479, 275);
+      for (let x = 16; x < 480; x += 16)
+        for (let y = 16; y < 176; y += 16)
+          dot(
+            x,
+            y,
+            1,
+            "#414141",
+            smooth((1 - Math.hypot((x - 240) / 240, (y - 96) / 85)) * 1.65),
+          );
+      c.textAlign = "center";
+      c.font = '600 26px "Segoe UI"';
+      c.letterSpacing = "-0.65px";
+      c.fillStyle = "#f2f2f2";
+      c.fillText("Graph Harness", 240, 199);
+      c.font = '15px "Segoe UI"';
+      c.letterSpacing = "0px";
+      c.fillStyle = "#bcbcbc";
+      c.fillText("Устанавливаем приложение…", 240, 226);
+      let fade = 1 - smooth((t - 4120) / 620),
+        heads = [];
+      for (const { p, path, len, start, end } of segments) {
+        line(path, "#707070", 1.9);
+        if (t < start || fade === 0) continue;
+        let f = clamp((t - start) / (end - start));
+        c.setLineDash([len * f, len + 3]);
+        line(
+          path,
+          "#8bbcff",
+          2,
+          fade * (0.46 + 0.54 * (1 - smooth((t - end) / 420))),
+        );
+        c.setLineDash([]);
+        if (f < 1) heads.push(p.getPointAtLength(f * len));
+      }
+      for (const pos of heads) {
+        dot(pos.x, pos.y, 9, "#8bbcff", 0.14);
+        dot(pos.x, pos.y, 4, "#abd0ff");
+      }
+      for (const [x, y, start] of [
+        [112, 96, 60],
+        [208, 56, 1330],
+        [240, 136, 1780],
+        [272, 56, 2240],
+        [368, 96, 3650],
+      ]) {
+        const a = smooth((t - start) / 210) * fade,
+          pulse = a * (1 - smooth((t - start - 230) / 420)),
+          r = 10 + pulse * 1.25;
+        if (pulse) dot(x, y, 16 + pulse, "#8bbcff", 0.12 * pulse);
+        let box = new Path2D();
+        box.roundRect(x - r, y - r, 2 * r, 2 * r, 6);
+        c.fillStyle = mix([41, 41, 41], [38, 51, 67], a);
+        c.fill(box);
+        line(box, mix([146, 146, 146], blue, a), 1.6 + 0.4 * a);
+        dot(x, y, 3 + pulse, mix([204, 204, 204], blue, a));
+      }
+      out.imageSmoothingQuality = "high";
+      out.drawImage(buf, 0, 0, 480, 276);
+      $("input").value = t;
+      $("output").value = (t / 1000).toFixed(1) + " / 4.8 с";
+      $("p").textContent =
+        t < 680
+          ? "Запуск"
+          : t < 1900
+            ? "Разделение на две ветви"
+            : t < mergeTime
+              ? "Параллельное исполнение"
+              : t < 3770
+                ? "Объединение результатов"
+                : t < 4120
+                  ? "Выходная вершина"
+                  : "Возврат к началу";
+    }
+    let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches,
+      time = playing ? 0 : 2100,
+      last = performance.now();
+    function toggle(v) {
+      playing = v;
+      $("button").textContent = v ? "Пауза" : "Запустить";
+    }
+    toggle(playing);
+    render(time);
+    $("button").onclick = () => toggle(!playing);
+    $("input").oninput = (e) => {
+      toggle(false);
+      render((time = +e.target.value));
+    };
+    function tick(now) {
+      if (playing) render((time = (time + now - last) % 4800));
+      last = now;
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</html>
