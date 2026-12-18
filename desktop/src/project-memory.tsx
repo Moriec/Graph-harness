@@ -1,8 +1,31 @@
+import { AgentIcon } from './agent-icon';
+import { Copy } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ReportApplication } from './report-application';
 import { errorMessage } from './llm';
 import type { KernelMessage, ProjectResource } from './project-api';
 import type { MemoryHit, MemoryProposal } from './project-owner-api';
+
+function CopyText({ text, label }: { text: string; label: string }) {
+  const [status, setStatus] = useState('');
+  return <button className="copy-text" type="button" aria-label={label} onClick={async () => {
+    try { await navigator.clipboard.writeText(text); setStatus('Скопировано'); }
+    catch { setStatus('Не удалось скопировать'); }
+  }}><Copy size={15}/><span role="status">{status}</span></button>;
+}
+
+// Only fenced code is interpreted. HTML and URLs remain inert text.
+function MessageBody({ text }: { text: string }) {
+  const blocks = text.split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$)/gm);
+  return <>{blocks.map((part, index) => {
+    if (index % 2 === 0) return part && <p key={index}>{part}</p>;
+    const language = part.slice(3, part.indexOf('\n')).trim();
+    const source = part.slice(part.indexOf('\n') + 1, part.lastIndexOf('```'));
+    return <div key={index} className="code-snippet"><header>{language || 'Код'}<CopyText text={source} label="Скопировать код"/></header><pre tabIndex={0} aria-label={language || 'Код'}><code>
+      {source}
+    </code></pre></div>;
+  })}</>;
+}
 
 interface ConversationProps {
   project: ProjectResource;
@@ -65,9 +88,10 @@ export function ConversationMessages({ project, sessionId, ready, cursor, turnRe
   }
 
   return <>
-    <ul className="conversation-messages">{messages.map(message => <li key={message.id}>
-      <strong>{{user:'Вы',assistant:agentName,delegation_report:agentName,tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong>
-      <p>{message.text}</p>
+    <ul className="conversation-messages">{messages.map(message => <li key={message.id} data-role={message.role} data-message={message.id}>
+      <strong>{(message.role === 'assistant' || message.role === 'delegation_report') && <AgentIcon name={agentName}/> }{{user:'Вы',assistant:agentName,delegation_report:agentName,tool:'Инструмент',system:'Система'}[message.role] ?? message.role}</strong>
+      <MessageBody text={message.text} />
+      {message.role === 'assistant' && <CopyText text={message.text} label="Скопировать ответ"/>}
       {message.role === 'delegation_report' && reportRunId && <>
         <a href={`#delegation-${reportRunId}`}>Открыть ход поручения</a>
         <ReportApplication key={reportRunId} project={project} runId={reportRunId} ready={ready} cursor={reportCursor} />

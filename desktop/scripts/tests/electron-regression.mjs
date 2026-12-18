@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const profile = mkdtempSync(join(tmpdir(), 'harness-electron-test-'));
+const profile = process.env.HARNESS_TEST_PROFILE || mkdtempSync(join(tmpdir(), 'harness-electron-test-'));
 app.setPath('userData', profile);
 app.setPath('crashDumps', join(profile, 'crashes'));
 app.on('window-all-closed', () => {});
@@ -22,7 +22,8 @@ void app.whenReady().then(async () => {
     const { createServer } = await import('vite');
     server = await createServer({
       root: fileURLToPath(new URL('../../', import.meta.url)), cacheDir: join(profile, 'vite'),
-      logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false },
+      optimizeDeps: { entries: fixtures.map(name => 'scripts/tests/' + name) },
+      logLevel: 'error', server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
     });
     await server.listen();
     for (const fixture of fixtures) {
@@ -52,7 +53,11 @@ void app.whenReady().then(async () => {
     status = 1;
   } finally {
     await server?.close();
-    rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+    // Chromium still holds its profile open while the application is running on Windows.
+    if (!process.env.HARNESS_TEST_PROFILE) app.once('quit', () => {
+      try { rmSync(profile, { recursive: true, force: true, maxRetries: 3 }); }
+      catch (error) { console.warn('Could not remove temporary test profile', error.code); }
+    });
     app.exit(status);
   }
 });

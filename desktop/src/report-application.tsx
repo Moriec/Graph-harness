@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { ChevronRight, FileDiff, X } from 'lucide-react';
+import { PatchPreview } from './patch-preview';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { errorMessage } from './llm';
 import type { AcceptancePair, ProjectResource } from './project-api';
 
@@ -10,6 +12,20 @@ interface Props {
 }
 
 export function ReportApplication({ project, runId, ready, cursor }: Props) {
+  const [review, setReview] = useState<{version:number; diff:string; contentHash:string}>();
+  const stats = useMemo(() => {
+    if (!review) return;
+    let added = 0, removed = 0, inHunk = false;
+    for (const line of review.diff.split('\n')) {
+      if (line.startsWith('diff ')) inHunk = false;
+      if (line.startsWith('@@')) inHunk = true;
+      if (!inHunk) continue;
+      if (line.startsWith('+')) added++;
+      if (line.startsWith('-')) removed++;
+    }
+    return added || removed ? { added, removed } : undefined;
+  }, [review]);
+  const drawer = useRef<HTMLDialogElement>(null);
   const [pair, setPair] = useState<AcceptancePair | null>(null);
   const [state, setState] = useState('');
   const [error, setError] = useState('');
@@ -24,10 +40,12 @@ export function ReportApplication({ project, runId, ready, cursor }: Props) {
     void project.acceptance(runId).then(snapshot => {
       if (!active || submitting.current) return;
       setPair(snapshot.reviewedPair ?? null);
+      setReview(snapshot.patches?.find(patch => patch.version === snapshot.reviewedPair?.patchVersion));
       setState(snapshot.application?.state ?? '');
     }, failure => {
       if (!active || submitting.current) return;
       setPair(null);
+      setReview(undefined);
       setError(errorMessage(failure, 'Не удалось прочитать состояние патча.'));
     });
     return () => { active = false; };
@@ -54,6 +72,18 @@ export function ReportApplication({ project, runId, ready, cursor }: Props) {
   }
 
   return <>
+    {review && <>
+      <button className="review-link" type="button" onClick={() => drawer.current?.showModal()}>
+        <FileDiff/>Изменения · версия {review.version}
+        {stats && <span className="diff-count"><span>+{stats.added}</span> −{stats.removed}</span>}
+        <ChevronRight/>
+      </button>
+      <dialog ref={drawer} className="review-drawer" aria-label="Изменения">
+        <header><h3>Изменения</h3><button aria-label="Закрыть изменения" onClick={() => drawer.current?.close()}><X/></button></header>
+        <PatchPreview key={review.contentHash} diff={review.diff} expanded />
+        <p className="field-note">Предпросмотр. Изменения не применяются к файлам при просмотре.</p>
+      </dialog>
+    </>}
     {state === 'applied' && <p role="status">Изменения применены в папке проекта.</p>}
     {state === 'applying' && <p role="status">Применяем изменения…</p>}
     {state === 'unknown' && <p role="status">Служба не смогла подтвердить результат. Проверьте файлы в папке проекта.</p>}

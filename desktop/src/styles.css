@@ -1,10 +1,12 @@
+@import '@xyflow/react/dist/style.css';
 @import './theme.css';
 
+
 :root {
-  font: 14px/1.45 "Segoe UI", Arial, sans-serif;
+  font: var(--body);
   color: var(--text);
   background: var(--page);
-  --mono: "IBM Plex Mono", "Cascadia Code", Consolas, monospace;
+
 }
 
 * { box-sizing: border-box; }
@@ -21,8 +23,8 @@ button, input, select, textarea {
 button {
   min-height: 36px;
   padding: 6px 11px;
-  border: 1px solid var(--line-strong);
-  border-radius: 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   background: var(--button);
   font-weight: 600;
   text-align: center;
@@ -70,7 +72,7 @@ button.link-button:hover:not(:disabled) {
 
 .shell {
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-columns: clamp(216px, 18vw, 264px) minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -80,7 +82,7 @@ button.link-button:hover:not(:disabled) {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 16px;
   padding: 20px 14px 15px;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
@@ -156,8 +158,8 @@ button.link-button:hover:not(:disabled) {
 .unavailable .dot { background: var(--error); }
 
 main {
-  width: min(100%, 1100px);
-  padding: 25px 26px 28px;
+  width: 100%; min-width: 0;
+  padding: 24px clamp(18px, 2.4vw, 44px);
 }
 
 .page-heading {
@@ -391,7 +393,7 @@ main > .notice { margin-bottom: 12px; }
 .token-counts:empty { display: none; }
 
 @media (max-width: 765px) {
-  .shell { grid-template-columns: 157px minmax(0, 1fr); }
+  .shell { grid-template-columns: 194px minmax(0, 1fr); }
   .sidebar { padding-inline: 10px; }
   .brand { font-size: 14px; }
   main { padding: 20px 16px; }
@@ -537,7 +539,6 @@ main > .notice { margin-bottom: 12px; }
 .node-wait { color: var(--warning); }
 .graph-agent-card { min-width: 0; border-left: 1px solid var(--line); padding: 16px; }
 .session-inspection, .inspector-empty { display: grid; gap: 12px; }
-.inspector-eyebrow { font-size: 11px; color: var(--muted); }
 .session-inspection h3 { font-size: 21px; letter-spacing: -.5px; }
 .session-inspection h4 { margin: 0; font-size: 13px; }
 .session-heading { justify-content: space-between; margin-top: 3px; }
@@ -550,7 +551,7 @@ main > .notice { margin-bottom: 12px; }
 .state-running::before { content: '▶'; }
 .state-completed { color: var(--success); }
 .state-completed::before { content: '✓'; }
-.wait-cause { display: grid; gap: 5px; padding: 9px 12px; background: var(--warning-bg); border-left: 2px solid var(--warning-line); border-radius: 3px; }
+.wait-cause { display: grid; gap: 5px; padding: 9px 12px; background: var(--warning-bg); border: 1px solid var(--warning-line); border-radius: 8px; }
 .wait-cause strong { font-size: 11px; color: var(--warning); }
 .wait-cause p, .inspector-note, .inspector-empty p { font-size: 12px; line-height: 1.5; }
 .wait-cause blockquote { margin: 0; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
@@ -580,9 +581,8 @@ input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; a
 .project-details > nav { border-bottom: 1px solid var(--line); padding-bottom: 7px; }
 .project-details > nav button { background: transparent; border-color: transparent; color: var(--muted); }
 .project-details > nav button[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
-.run-entry summary, .project-presets > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.run-entry summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .run-entry .run-form { margin-top: 8px; }
-.project-presets { margin: 0 0 8px; }
 .project-options { display: flex; flex-wrap: wrap; column-gap: 18px; row-gap: 6px; }
 .project-options details { margin: 0; }
 .project-options details[open] { flex-basis: 100%; }
@@ -623,7 +623,7 @@ input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; a
 .work-row small { color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 3px; }
 .work-row > span:last-child { color: var(--accent); font-size: 13px; }
 .work-row > .warning-text { color: var(--warning) !important; }
-.decision-row { border-left: 3px solid var(--warning-line); }
+.decision-row { border-color: var(--warning-line); background: var(--warning-bg); }
 .workspace-tools { position: relative; margin-left: auto; }
 .workspace-tools > div { position: absolute; z-index: 20; right: 0; top: 100%; display: grid; min-width: 178px; padding: 5px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: 7px; }
 .workspace-tools button { text-align: left; }

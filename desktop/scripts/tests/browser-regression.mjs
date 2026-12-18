@@ -24,7 +24,9 @@ export function browserRegression(name, htmlFile) {
       root: fileURLToPath(new URL('../../', import.meta.url)),
       cacheDir: join(workspace, 'vite'),
       logLevel: 'error',
-      server: { host: '127.0.0.1', port: 0, hmr: false },
+      // Packaged Java and Python trees can contain tens of thousands of files.
+      optimizeDeps: { entries: ['scripts/tests/' + htmlFile] },
+      server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
     });
     t.after(() => server.close());
     await server.listen();

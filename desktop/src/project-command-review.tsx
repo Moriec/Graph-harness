@@ -18,6 +18,7 @@ interface Props {
 const states: Record<string, string> = {
   owner: 'Ожидает решения владельца',
   allowed: 'Разрешена',
+  approved: 'Одобрена',
   reviewing: 'На проверке',
   executing: 'Исполняется',
   done: 'Исполнение завершено',
@@ -83,8 +84,10 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
   const ticket = ticketId ? relevant.find(entry => entry.id === ticketId) : relevant.find(({ id }) => id === selected)
     ?? relevant.find(({ state }) => state === 'owner') ?? relevant[0];
   const approval = ticket?.state === 'owner' ? JSON.stringify([
-    ticket.id, ticket.graphRevision, ticket.policyVersion, ticket.operation,
+    ticket.id, ticket.graphRevision, ticket.policyVersion, ticket.scope, ticket.operation, ticket.verification,
   ]) : '';
+
+  useEffect(() => { setConfirmed(''); }, [active, ready, readError, approval]);
 
   async function decide(approve: boolean) {
     if (!ticket || !ready || !active || readError || deciding.current || ticket.state !== 'owner' || approve && confirmed !== approval) return;
@@ -92,6 +95,7 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
     deciding.current = true;
     setSelected(id);
     setPending(true);
+    setConfirmed('');
     setDecisionError('');
     try {
       const updated = await project.decideCommand(id, approve);
@@ -108,7 +112,7 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
   }
 
   return <section className="command-review" aria-label="Решения по командам">
-    <h3>Команды</h3>
+    <h3>{ticketId ? "Запрос разрешения" : "Команды"}</h3>
     {readError && <p className="notice error" role="alert">{readError} <button disabled={!ready} onClick={()=>void refresh()}>Повторить</button></p>}
     {loaded && tickets.length === 0 && !ticketId && <p>В этом проекте нет команд на проверку.</p>}
     {ticketId && loaded && !ticket && <p role="status">Запрос на подтверждение пока недоступен.</p>}
@@ -122,13 +126,14 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
       </option>)}
     </select></label>}
     {ticket && <article className="surface command-ticket">
-      <h4>{states[ticket.state] ?? ticket.state}</h4>
+      <h4>{approval ? "Разрешить выполнение команды?" : states[ticket.state] ?? ticket.state}</h4>
       <p className="field-note">ID команды {ticket.id}</p>
       {reasons[ticket.reason] && <p>{reasons[ticket.reason]}</p>}
+      {approval && <p className="field-note">Проверьте команду и рабочий каталог. Разрешение действует на один запуск.</p>}
+      <pre tabIndex={0} className="patch-diff" aria-label="Точная команда">{ticket.operation.script}</pre>
       <dl className="usage-details">
         <dt>Исполнитель</dt><dd>{agentName(ticket.scope.agentId)} · {ticket.scope.agentId}</dd>
-        <dt>Запуск</dt><dd>{ticket.scope.runId}</dd>
-        <dt>Сессия</dt><dd>{ticket.scope.sessionId}</dd>
+
         {ticket.scope.taskId && <><dt>Задача</dt><dd>{ticket.scope.taskId}</dd></>}
         {ticket.verification && <>
           <dt>Проверяемая версия</dt><dd>Патч {ticket.verification.patchVersion} · критерии {ticket.verification.criteriaVersion}</dd>
@@ -136,12 +141,17 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
         </>}
         <dt>Оболочка</dt><dd>{ticket.operation.shell}</dd>
         <dt>Рабочий каталог</dt><dd>{ticket.operation.cwd}</dd>
+      </dl>
+      <details className="command-details"><summary>Данные запроса</summary>
+      <dl className="usage-details">
+        <dt>Запуск</dt><dd>{ticket.scope.runId}</dd>
+        <dt>Сессия</dt><dd>{ticket.scope.sessionId}</dd>
         <dt>Ревизия графа</dt><dd>{ticket.graphRevision}</dd>
         <dt>Версия политики</dt><dd>{ticket.policyVersion}</dd>
-      </dl>
-      <pre className="patch-diff" aria-label="Точная команда">{ticket.operation.script}</pre>
+      </dl></details>
+
       {approval && <>
-        <label className="checkbox"><input type="checkbox" checked={confirmed === approval}
+        <label className="checkbox"><input type="checkbox" checked={confirmed === approval} disabled={!ready || !active || pending || Boolean(readError)}
           onChange={(event) => setConfirmed(event.target.checked ? approval : '')} />
           Разрешаю выполнить указанную команду один раз
         </label>

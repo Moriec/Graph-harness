@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { KernelRun, KernelSnapshot, KernelTask, ProjectResource } from './project-api';
 import { errorMessage } from './llm';
@@ -19,6 +19,12 @@ interface Props {
 }
 
 export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, onPublished, onStarted }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
   const [developerId, setDeveloperId] = useState('');
   const [testerId, setTesterId] = useState('');
   const [mode, setMode] = useState<Mode>('graph');
@@ -115,8 +121,13 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
   </label>;
 
   return (
-    <section className="work-section new-work">
-      <h2 tabIndex={-1}>Новое поручение</h2>
+    <dialog ref={dialog} className="new-work run-dialog" aria-label="Новое поручение" onCancel={event => {
+      event.preventDefault();
+      if (!pending) onCancel();
+    }}>
+      <header><h2 tabIndex={-1}>Новое поручение</h2>
+        <button type="button" aria-label="Закрыть" disabled={pending} onClick={onCancel}>×</button>
+      </header>
       {!snapshot.graph.entryAgentId && !sessions.length ? (
         <>
           <p>Добавьте первого агента в граф или выберите готовую команду. Этот агент начнёт разговор по вашему поручению.</p>
@@ -130,6 +141,18 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
       ) : (
         <form className="graph-form" onSubmit={submit}>
           <fieldset disabled={pending || !ready}>
+              <label>Способ выполнения
+                <select name="mode" value={mode} onChange={event => {
+                  setMode(event.target.value as Mode);
+                  setError('');
+                }}>
+                  <option value="graph">Поручить графу</option>
+                  {(mode === 'team' || snapshot.graph.agents.length >= 3) && <option value="team">Выбрать участников команды</option>}
+                  <option value="single">Поручить одному исполнителю с проверкой</option>
+                  <option value="publish">Только опубликовать на доске</option>
+                </select>
+              </label>
+
             <label>
               {mode === 'graph' ? 'Задача для графа' : delegated ? 'Цель работы' : 'Название'}
               <textarea name="goal" required maxLength={1000} value={title} onChange={event => setTitle(event.target.value)} />
@@ -204,17 +227,6 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
             </>}
             <details>
               <summary>Дополнительно</summary>
-              <label>Действие
-                <select name="mode" value={mode} onChange={event => {
-                  setMode(event.target.value as Mode);
-                  setError('');
-                }}>
-                  <option value="graph">Поручить графу</option>
-                  {(mode === 'team' || snapshot.graph.agents.length >= 3) && <option value="team">Выбрать участников команды</option>}
-                  <option value="single">Поручить одному исполнителю с проверкой</option>
-                  <option value="publish">Только опубликовать на доске</option>
-                </select>
-              </label>
               {(mode === 'graph' || mode === 'team') && commandField}
               {delegated && <label>Лимит токенов запуска
                 <input name="runTokens" inputMode="numeric" pattern="[0-9]+" placeholder="Бюджет проекта"
@@ -223,6 +235,7 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
               </label>}
             </details>
             <div className="actions">
+              <button type="button" className="link-button" disabled={pending} onClick={onCancel}>Отмена</button>
               <button className="primary" type="submit" disabled={delegated && (!configured || !snapshot.graph.entryAgentId || needsProjectBudget)}>
                 {delegated ? pending ? 'Запуск…' : 'Поручить и начать' : pending
                   ? 'Публикация…'
@@ -244,9 +257,6 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
           {error}
         </p>
       )}
-      <button className="link-button" disabled={pending} onClick={onCancel}>
-        Назад к обзору
-      </button>
-    </section>
+    </dialog>
   );
 }
