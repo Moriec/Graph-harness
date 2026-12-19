@@ -19,6 +19,7 @@
     canvas {
       display: block;
       width: 480px;
+      height: auto;
       max-width: 94vw;
       box-shadow: 0 12px 48px #0005;
     }
@@ -71,12 +72,8 @@
   </main>
   <script>
     const $ = (q) => document.querySelector(q),
-      out = $("canvas").getContext("2d", { willReadFrequently: true }),
-      buf = document.createElement("canvas");
-    buf.width = 1440;
-    buf.height = 828;
-    const c = buf.getContext("2d", { willReadFrequently: true });
-    c.scale(3, 3);
+      c = $("canvas").getContext("2d", { willReadFrequently: true }),
+      { width, height } = c.canvas;
     const clamp = (x) => Math.min(1, Math.max(0, x)),
       smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x)),
       mix = (a, b, t) =>
@@ -100,6 +97,12 @@
       c.fill();
       c.globalAlpha = 1;
     }
+    function label(text, font, color, baseline) {
+      c.font = font;
+      c.fillStyle = color;
+      const left = Math.round((width - c.measureText(text).width) / 2);
+      c.fillText(text, left, baseline);
+    }
     // Both pulses meet when the shared segment starts, without a gap.
     const mergeTime = 3380;
     const segments = [
@@ -115,13 +118,13 @@
       p.setAttribute("d", d);
       return { p, path: new Path2D(d), len: p.getTotalLength(), start, end };
     });
-    function render(t) {
+    function render(t, showLabels = true) {
       c.fillStyle = "#1c1c1c";
-      c.fillRect(0, 0, 480, 276);
+      c.fillRect(0, 0, width, height);
       c.strokeStyle = "#414141";
       c.lineWidth = 1;
-      c.strokeRect(0.5, 0.5, 479, 275);
-      for (let x = 16; x < 480; x += 16)
+      c.strokeRect(0.5, 0.5, width - 1, height - 1);
+      for (let x = 16; x < width; x += 16)
         for (let y = 16; y < 176; y += 16)
           dot(
             x,
@@ -130,19 +133,14 @@
             "#414141",
             smooth((1 - Math.hypot((x - 240) / 240, (y - 96) / 85)) * 1.65),
           );
-      c.textAlign = "center";
-      c.font = '600 26px "Segoe UI"';
-      c.letterSpacing = "-0.65px";
-      c.fillStyle = "#f2f2f2";
-      c.fillText("Graph Harness", 240, 199);
-      c.font = '15px "Segoe UI"';
-      c.letterSpacing = "0px";
-      c.fillStyle = "#bcbcbc";
-      c.fillText("Устанавливаем приложение…", 240, 226);
+      if (showLabels) {
+        label("Graph Harness", '700 26px "Segoe UI"', "#f2f2f2", 200);
+        label("Устанавливаем приложение…", '600 16px "Segoe UI"', "#dedede", 226);
+      }
       let fade = 1 - smooth((t - 4120) / 620),
         heads = [];
       for (const { p, path, len, start, end } of segments) {
-        line(path, "#707070", 1.9);
+        line(path, "#707070", 2);
         if (t < start || fade === 0) continue;
         let f = clamp((t - start) / (end - start));
         c.setLineDash([len * f, len + 3]);
@@ -177,8 +175,6 @@
         line(box, mix([146, 146, 146], blue, a), 1.6 + 0.4 * a);
         dot(x, y, 3 + pulse, mix([204, 204, 204], blue, a));
       }
-      out.imageSmoothingQuality = "high";
-      out.drawImage(buf, 0, 0, 480, 276);
       $("input").value = t;
       $("output").value = (t / 1000).toFixed(1) + " / 4.8 с";
       $("p").textContent =

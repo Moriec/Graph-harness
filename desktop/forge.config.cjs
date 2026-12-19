@@ -23,6 +23,7 @@ module.exports = {
       config: async () => ({
         name: 'graph_harness',
         setupExe: 'GraphHarnessSetup.exe',
+        loadingGif: join(__dirname, '..', 'docs', 'design', 'concept-c', 'installer', 'installer.gif'),
         ...(process.platform === 'win32' ? { vendorDirectory: await prepareSquirrelVendor() } : {}),
       }),
     },

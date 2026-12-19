@@ -5,9 +5,7 @@ const { createHash } = require("node:crypto");
 const { chromium } = require("playwright-core");
 const { GIFEncoder } = require("gifenc");
 
-const width = 480,
-  height = 276,
-  duration = 4800,
+const duration = 4800,
   delay = 40;
 // One palette for the whole loop prevents static text from flickering.
 const palette = Array.from({ length: 128 }, (_, i) => [i * 2, i * 2, i * 2]);
@@ -22,7 +20,7 @@ for (const [a, b, n] of [
 }
 const cache = new Map();
 function indexed(raw) {
-  const pixels = new Uint8Array(width * height);
+  const pixels = new Uint8Array(raw.length / 4);
   for (let i = 0, j = 0; i < raw.length; i += 4, j++) {
     const key = raw.readUInt32LE(i);
     if (!cache.has(key)) {
@@ -47,13 +45,14 @@ async function main() {
     const page = await browser.newPage();
     await page.goto(pathToFileURL(join(__dirname, "execution.html")).href);
     await page.evaluate(() => toggle(false));
+    const [width, height] = await page.evaluate(() => [c.canvas.width, c.canvas.height]);
     const gif = GIFEncoder();
     let first;
     for (let t = 0; t <= duration; t += delay) {
       const frame = await page.evaluate((t) => {
-        render(t);
-        const { width, height } = out.canvas;
-        const data = out.getImageData(0, 0, width, height).data;
+        render(t, false);
+        const { width, height } = c.canvas;
+        const data = c.getImageData(0, 0, width, height).data;
         let s = "";
         for (let i = 0; i < data.length; i += 32000)
           s += String.fromCharCode(...data.subarray(i, i + 32000));

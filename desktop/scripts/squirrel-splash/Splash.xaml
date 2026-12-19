@@ -1,0 +1,9 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <TextBlock Text="Graph Harness" FontFamily="Segoe UI" FontSize="26"
+             FontWeight="Bold" Foreground="#F2F2F2"
+             HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,174,0,0" />
+  <TextBlock Text="Устанавливаем приложение…" FontFamily="Segoe UI" FontSize="16"
+             FontWeight="SemiBold" Foreground="#DEDEDE"
+             HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,210,0,0" />
+</Grid>
