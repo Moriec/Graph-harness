@@ -38,12 +38,15 @@ npm ci
 npm start
 ```
 
-Для сборки приложения и установщика используйте Bash. В Windows запускайте команды в Git Bash. Обе команды запускаются из корня репозитория.
+Для сборки приложения выполните из корня репозитория в Bash (в Windows — Git Bash):
 
 ```sh
 bash scripts/build-app.sh
-bash scripts/build-installer.sh
 ```
+
+Скрипт проверяет `JAVA_HOME`, затем ищет JDK 25 в `JAVA_HOME_25_X64`, `~/.jdks` и стандартных каталогах установки. Если JDK 25 найден, менять системные настройки не нужно.
+
+Для сборки установщика выполните `bash scripts/build-installer.sh`.
 
 - `build-app.sh` собирает Java-бэкенд, устанавливает зависимости из `package-lock.json` и сохраняет готовое приложение в `desktop/out/`.
 - `build-installer.sh` выполняет свежую сборку приложения, затем сохраняет `GraphHarnessSetup.exe` для Windows x64 или образ `.dmg` для macOS в `desktop/out/make/`. Запускайте скрипт на целевой ОС.
