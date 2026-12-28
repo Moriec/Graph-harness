@@ -37,6 +37,21 @@ const profileLabels: Record<string, string> = {
   mcpRefs: 'Серверы MCP',
 };
 
+const permissionNames: Record<string, string> = {
+  file_tree: 'Просмотр каталогов', file_read: 'Чтение файлов', file_edit: 'Изменение файлов',
+  review: 'Проверка результата', read_goal: 'Чтение цели', list_peers: 'Просмотр участников',
+  ...Object.fromEntries([...memoryPermissions, ...researchPermissions, ...personalPermissions]
+    .map(({ id, label }) => [id, label])),
+};
+
+function settingText(key: string, value: unknown) {
+  if (Array.isArray(value)) {
+    const labels = key === 'permissions' ? value.map(id => permissionNames[id] ?? 'Другое право') : value;
+    return labels.join(', ') || 'нет';
+  }
+  return typeof value === 'string' || typeof value === 'number' ? value : 'не задано';
+}
+
 export function ExistingAgentForm(props: ComponentProps<typeof AgentForm> & { agent: GraphAgent }) {
   const [base, setBase] = useState<{ agent: GraphAgent; isEntry?: boolean }>();
   const current = { agent: props.agent, isEntry: props.isEntry };
@@ -65,8 +80,8 @@ export function ExistingAgentForm(props: ComponentProps<typeof AgentForm> & { ag
                 .map((key) => (
                   <div key={key}>
                     <dt>{profileLabels[key]}</dt>
-                    <dd>Было · {JSON.stringify(draft.agent[key]) ?? 'не задано'}</dd>
-                    <dd>На службе · {JSON.stringify(props.agent[key]) ?? 'не задано'}</dd>
+                    <dd>Было · {settingText(key, draft.agent[key])}</dd>
+                    <dd>На службе · {settingText(key, props.agent[key])}</dd>
                   </div>
                 ))}
             </dl>

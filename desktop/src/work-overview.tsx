@@ -181,8 +181,8 @@ export function WorkOverview({
                         <strong>{label}</strong>
                         {command && <code className="command-preview">{command.scriptPreview}</code>}
                         <small>
-                          {command && `${names.get(command.agentId) ?? command.agentId} · `}
-                          {runs.find((run) => run.id === runId)?.goal ?? runId}
+                          {command && `${names.get(command.agentId) ?? 'Агент недоступен'} · `}
+                          {runs.find((run) => run.id === runId)?.goal ?? 'Запуск недоступен'}
                         </small>
                       </span>
                       <ChevronRight/>
@@ -226,15 +226,14 @@ export function WorkOverview({
                       <span>
                         <strong>{task.title}</strong>
                         <small>
-                          {agent ? (names.get(agent) ?? agent) : 'Исполнитель не назначен'} ·{' '}
-                          {task.id.slice(0,8)}
+                          {agent ? (names.get(agent) ?? 'Агент недоступен') : 'Исполнитель не назначен'}
                           {!task.sessionId && ' · Откроется разговор автора'}
                         </small>
                       </span>
                       <span className={waiting ? 'warning-text' : 'row-chevron'}>
                         {waiting
                           ? question?.status === 'waiting'
-                            ? `Ждёт ответа · ${names.get(question.targetAgentId) ?? question.targetAgentId}`
+                            ? `Ждёт ответа · ${names.get(question.targetAgentId) ?? 'Агент недоступен'}`
                             : 'Агент ожидает ответа'
                           : task.status === 'accepted' ? 'В работе' : 'В очереди'}
                       </span>
@@ -259,7 +258,7 @@ export function WorkOverview({
                   <span>
                     <strong>{run.goal}</strong>
                     <small>
-                      {names.get(run.responsibleAgentId) ?? run.responsibleAgentId} · {run.id.slice(0, 8)}
+                      {names.get(run.responsibleAgentId) ?? 'Агент недоступен'}
                     </small>
                   </span>
                   <ChevronRight/>

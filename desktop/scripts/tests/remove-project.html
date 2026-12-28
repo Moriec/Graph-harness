@@ -66,6 +66,9 @@
     await act(async () => root.render(createElement(App)));
     check(!menu('Личное пространство'), 'Offered removal for personal space');
     check(menu(a.id), 'Missing repository actions');
+    const header = document.querySelector('.project-header');
+    check(header.textContent.includes(a.id) && !header.textContent.includes(a.directory)
+      && !header.textContent.includes('ID проекта'), 'Show only the folder name in the header');
     await click(menu(a.id));
     const action = button('Убрать из Graph Harness…', row(a.id));
     action.focus();

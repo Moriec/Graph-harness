@@ -219,6 +219,8 @@
     const first = query('[aria-label="Первый пресет"]');
     const sameName = [...first.options].filter(option => option.textContent.includes(presets[0].name));
     check(sameName.length === 2 && sameName[0].label !== sameName[1].label, 'Duplicate names must be distinct');
+    check(sameName.every(option => !option.label.includes(option.value.slice(0, 8))),
+      'Duplicate preset labels should not expose internal IDs');
     await select(first, presets[0].id);
     await select(query('[aria-label="Второй пресет"]'), presets[1].id);
     await click('Предпросмотр сравнения');

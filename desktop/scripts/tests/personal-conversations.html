@@ -84,6 +84,11 @@
       ready: true, navigation: null, onShow: () => {},
     })));
     check(picker().value === 'original' && history().includes('Исходный вопрос'), 'Missing original conversation');
+    const header = query('.project-header');
+    check(header.textContent.includes('Личное пространство') && !header.textContent.includes(project.id),
+      'The project header should show the name without its internal ID');
+    check(!query('.project-history').textContent.includes('События с момента подключения'),
+      'The chat should not render a raw event log');
     await type('Черновик основного');
     await click('Новый разговор');
     await click('Новый разговор');

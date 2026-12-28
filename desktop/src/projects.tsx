@@ -229,7 +229,7 @@ export function Projects({ api, target, ready, navigation, resources, onMode, on
           menuTrigger.current?.focus();
         }
       }}>
-      <button type="button" aria-current={showing === item.id ? 'page' : undefined} aria-pressed={showing === item.id} title={item.directory ?? ''} onClick={() => select(item)}>{item.kind === 'personal' ? <MessagesSquare/> : <Folder/>}<span>{projectName(item)}</span></button>
+      <button type="button" aria-current={showing === item.id ? 'page' : undefined} aria-pressed={showing === item.id} title={projectName(item)} onClick={() => select(item)}>{item.kind === 'personal' ? <MessagesSquare/> : <Folder/>}<span>{projectName(item)}</span></button>
       {item.kind === 'repository' && <button type="button" className="project-actions-toggle"
         aria-label={`Действия с проектом «${projectName(item)}»`} aria-expanded={menu === item.id}
         onClick={event => {
@@ -399,7 +399,7 @@ function ProjectDetails({ quickAction, onMode, resources, showProjects, chats, s
   }, [ready, page, shownHistory, sessionId]);
   const activeGraph = session?.runId ? comparisonGraphs[session.runId] ?? snapshot?.graph : snapshot?.graph;
   const selectedAgent = activeGraph?.agents.find((agent) => agent.id === session?.agentId);
-  const agentName = (id: string) => (comparisonGraphs[selectedRun] ?? snapshot?.graph)?.agents.find((agent) => agent.id === id)?.name ?? id;
+  const agentName = (id: string) => (comparisonGraphs[selectedRun] ?? snapshot?.graph)?.agents.find((agent) => agent.id === id)?.name ?? 'Агент недоступен';
 
   useEffect(() => {
     if (!ready) return;
@@ -701,10 +701,7 @@ function ProjectDetails({ quickAction, onMode, resources, showProjects, chats, s
         menu.querySelector('summary')?.focus();
         event.preventDefault();
       }
-    }}>{['mcp','documents','memory'].includes(page) ? <span className="resource-path">Настройки <ChevronRight/></span> : <details className="project-id"><summary title={projectName(project)}>{project.kind === 'personal' ? <MessagesSquare/> : <FolderGit2/>}<h2>{projectName(project)}</h2><ChevronRight/></summary>
-      <p className="field-note">ID проекта {project.id}</p>
-      {project.directory && <p className="field-note">{project.directory}</p>}
-    </details>}
+    }}>{['mcp','documents','memory'].includes(page) ? <span className="resource-path">Настройки <ChevronRight/></span> : <div className="project-name" title={projectName(project)}>{project.kind === 'personal' ? <MessagesSquare/> : <FolderGit2/>}<h2>{projectName(project)}</h2><ChevronRight/></div>}
     <h2 className="page-title" tabIndex={-1} title={title}><span>{title}</span>{page === "graph" && <span className="profile-caption">Настройки агента</span>}</h2>
     {snapshot && <nav className="project-toolbar overview-nav" aria-label="Раздел проекта">
         {page === 'history' && returnAgent && <button className="back-to-map" title="К карте" onClick={returnToGraph}><Network/>Граф</button>}
@@ -898,16 +895,16 @@ function ProjectDetails({ quickAction, onMode, resources, showProjects, chats, s
           {session?.runId && snapshot.sessions.filter(item => item.runId === session.runId).length > 1 ?
             <select className="chat-recipient" aria-label="Собеседник в запуске" value={session.id}
               onChange={event => openSession(event.target.value)}>
-              {snapshot.sessions.filter(item => item.runId === session.runId).map(item =>
-                <option key={item.id} value={item.id}>{agentName(item.agentId)} · {item.id.slice(0,8)}</option>)}
+              {snapshot.sessions.filter(item => item.runId === session.runId).map((item, index) =>
+                <option key={item.id} value={item.id}>{agentName(item.agentId)} · разговор {index + 1}</option>)}
             </select> : selectedAgent && <p>{selectedAgent.name}{personalChoice && personalChoice.id === canonicalSession && chatTitles[personalChoice.id] && ' · Telegram'}{overviewTask && !overviewTask.sessionId && ' · Автор поручения'}</p>}</div>
-        <details className="session-runs"><summary>Результат, расходы и события</summary>
-        {selectedRun && <RunObservability key={`observability:${selectedRun}`} project={api} runId={selectedRun}
-          ready={ready && page === 'history'} cursor={events.at(-1)?.cursor ?? ''} />}
-        {project.kind==='repository' && selectedRun && <ProjectAcceptance key={`acceptance:${selectedRun}`} project={api} runId={selectedRun}
-          ready={ready && page === 'history'} eventCursor={events.at(-1)?.cursor ?? ''} agentName={agentName} />}
-        <h3>События с момента подключения</h3>
-        <ul>{events.map((event) => <li key={event.cursor}>{event.type} · {event.cursor}</li>)}</ul></details>
+        {selectedRun && <details className="session-runs">
+          <summary>{project.kind === 'repository' ? 'Результат и расходы' : 'Расходы'}</summary>
+          <RunObservability key={`observability:${selectedRun}`} project={api} runId={selectedRun}
+            ready={ready && page === 'history'} cursor={events.at(-1)?.cursor ?? ''} />
+          {project.kind === 'repository' && <ProjectAcceptance key={`acceptance:${selectedRun}`} project={api} runId={selectedRun}
+            ready={ready && page === 'history'} eventCursor={events.at(-1)?.cursor ?? ''} agentName={agentName} />}
+        </details>}
         </div>
       </div>
     </>}

@@ -77,7 +77,7 @@ function ComparisonSideReport({ title, result, side, criteria, currency, onOpenR
     <p><strong>{result.observations.filter(item => item.status === 'passed').length} из {Object.keys(criteria).length}</strong> условий пройдено</p>
     <p>Стоимость · {cost}</p>
     <ul className="comparison-observations">{result.observations.map((observation) => <li key={observation.criterionId}>
-      <strong>{criteria[observation.criterionId] ?? observation.criterionId}</strong>
+      <strong>{criteria[observation.criterionId] ?? 'Критерий недоступен'}</strong>
       <p>{label(observation.status)}</p>
       {observation.observation && <p>{observation.observation}</p>}
       {observation.artifactRef && <p className="field-note">Отчёт {observation.artifactRef}</p>}
@@ -279,7 +279,7 @@ export function ProjectComparison({ service, project, ready, suggestedBase, onOp
       <label>Сохранённое сравнение <select value={selected} disabled={!ready || pending}
         onChange={(event) => readReport(event.target.value)}>
         <option value="">Выберите сравнение</option>
-        {saved.map((pair) => <option key={pair.id} value={pair.id}>{pair.goal} · {pair.left.name} / {pair.right.name} · {pair.id.slice(0, 8)}</option>)}
+        {saved.map((pair, index) => <option key={pair.id} value={pair.id}>{pair.goal} · {pair.left.name} / {pair.right.name} · сравнение {index + 1}</option>)}
       </select></label>
       <button type="button" disabled={!ready || pending || !selected} onClick={() => readReport(selected)}>Обновить отчёт</button>
       {report?.left.budgetState === 'registration_required' && <button type="button" disabled={!ready || pending}
