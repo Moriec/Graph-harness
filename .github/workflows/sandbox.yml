@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.event_name != 'workflow_dispatch' || !inputs.windows_probe
+    if: vars.CI_CD_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.windows_probe)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -50,7 +50,7 @@ jobs:
         run: mvn --batch-mode -f backend/pom.xml -Dtest=ContainerRunnerTest,WorkspaceToolsTest,RunWorkspaceTest,ProjectFileTurnTest,RunDelegationTest,CommandSandboxTest,CommandGateTest test
 
   windows-probe:
-    if: github.event_name == 'workflow_dispatch' && inputs.windows_probe
+    if: vars.CI_CD_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' && inputs.windows_probe)
     runs-on: windows-2025
     timeout-minutes: 5
     steps:

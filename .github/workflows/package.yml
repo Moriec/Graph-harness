@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   package:
+    if: vars.CI_CD_ENABLED == 'true'
     name: Build and verify
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30

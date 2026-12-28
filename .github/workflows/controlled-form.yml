@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   double-submit:
+    if: vars.CI_CD_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:

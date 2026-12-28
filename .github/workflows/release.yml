@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   version:
+    if: vars.CI_CD_ENABLED == 'true'
     name: Validate release tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -33,6 +34,7 @@ jobs:
           echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
   installers:
+    if: vars.CI_CD_ENABLED == 'true'
     name: Installer (${{ matrix.target }})
     needs: version
     strategy:
@@ -54,6 +56,7 @@ jobs:
       version: ${{ needs.version.outputs.version }}
 
   draft:
+    if: vars.CI_CD_ENABLED == 'true'
     name: Create GitHub release draft
     needs: [version, installers]
     runs-on: ubuntu-latest

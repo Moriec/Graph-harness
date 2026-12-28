@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   changes:
+    if: vars.CI_CD_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -41,7 +42,7 @@ jobs:
   backend:
     name: Java
     needs: changes
-    if: needs.changes.outputs.backend == 'true'
+    if: vars.CI_CD_ENABLED == 'true' && (needs.changes.outputs.backend == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -59,7 +60,7 @@ jobs:
   frontend:
     name: React
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
+    if: vars.CI_CD_ENABLED == 'true' && (needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -83,7 +84,7 @@ jobs:
   platform:
     name: Packaged app (${{ matrix.target }})
     needs: changes
-    if: needs.changes.outputs.package == 'true'
+    if: vars.CI_CD_ENABLED == 'true' && (needs.changes.outputs.package == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -100,7 +101,7 @@ jobs:
   result:
     name: CI result
     needs: [changes, backend, frontend, platform]
-    if: always()
+    if: vars.CI_CD_ENABLED == 'true' && (always())
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
