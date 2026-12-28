@@ -20,7 +20,7 @@ async function createWindow(show = true) {
     ...windowChrome,
     width: 900,
     height: 640,
-    show,
+    show: false,
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -29,6 +29,10 @@ async function createWindow(show = true) {
   });
   installWindowMenu(window, Menu);
   await window.loadFile(rendererPath);
+  if (show) {
+    window.maximize();
+    window.show();
+  }
   return window;
 }
 
