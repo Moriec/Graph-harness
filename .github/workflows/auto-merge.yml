@@ -1,0 +1,31 @@
+name: Auto-merge
+
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, reopened, ready_for_review, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  enable:
+    # Only enable for branches in this repository. Leave forks and drafts for review.
+    if: >-
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      !github.event.pull_request.draft &&
+      !github.event.pull_request.auto_merge &&
+      (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Enable rebase after required checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --auto --rebase --match-head-commit "$HEAD_SHA"
