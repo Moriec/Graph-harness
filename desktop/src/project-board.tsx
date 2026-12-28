@@ -60,14 +60,14 @@ export function ProjectBoard({ assignee, query = '', snapshot, tasks, project, r
       if (!active) return;
       const message = errorMessage(failure, 'Не удалось проверить состояние поручения.');
       // Older services support ordinary tasks but have no delegation endpoint.
-      if (message.includes('(HTTP 404)')) setReservation({ runId: editableRun, taskId: null });
+      if (failure instanceof Error && failure.message.includes('(HTTP 404)')) setReservation({ runId: editableRun, taskId: null });
       else setReservationError(message);
     });
     return () => { active = false; };
   }, [project, editableRun, ready, retry, snapshot.cursor]);
   const ownsTask = Boolean(task && reservation?.runId === editableRun && reservation?.taskId === task.id);
   const canComplete = ready && !busy && !reservationError && reservation?.runId === editableRun && !ownsTask;
-  const agentName = (id: string | null) => id ? snapshot.graph.agents.find((agent) => agent.id === id)?.name ?? id : '—';
+  const agentName = (id: string | null) => id ? snapshot.graph.agents.find((agent) => agent.id === id)?.name ?? 'Агент недоступен' : '—';
 
   async function mutate(action: () => Promise<KernelTask>) {
     if (!ready || busy) return;
@@ -133,7 +133,6 @@ export function ProjectBoard({ assignee, query = '', snapshot, tasks, project, r
           <h3 data-status={status}>{statuses[status]} <small>{filtered.filter(item => item.status === status).length}</small></h3>
           <ul>{filtered.filter((item) => item.status === status).map((item) => <li key={item.id}>
             <button type="button" aria-pressed={selectedTask === item.id} onClick={() => setSelectedTask(item.id)}>
-              <small title={item.id}>{item.id.slice(0, 8)}</small>
               <strong>{item.title}</strong>
               <span className="task-state">{waitingReason(item, tasks) || statuses[item.status]}</span>
               <span><AgentIcon name={item.assigneeAgentId ? agentName(item.assigneeAgentId) : ''} entry={!!item.assigneeAgentId && item.assigneeAgentId === snapshot.graph.entryAgentId}/>{item.assigneeAgentId ? agentName(item.assigneeAgentId) : 'Исполнитель не назначен'}</span>
@@ -147,9 +146,9 @@ export function ProjectBoard({ assignee, query = '', snapshot, tasks, project, r
       <header><h3 tabIndex={-1}>{task.title}</h3><button type="button" aria-label="Закрыть поручение" onClick={() => setSelectedTask('')}>×</button></header>
       {task.dependencies.length > 0 && <div className="dependencies">Зависимости {task.dependencies.map(id => {
         const dependency = tasks.find(item => item.id === id);
-        return <button key={id} disabled={!dependency} onClick={() => setSelectedTask(id)}>{dependency ? dependency.title + ' · ' + statuses[dependency.status] : id}</button>;
+        return <button key={id} disabled={!dependency} onClick={() => setSelectedTask(id)}>{dependency ? dependency.title + ' · ' + statuses[dependency.status] : 'Задача недоступна'}</button>;
       })}</div>}
-      <p className="field-note">{statuses[task.status]} · {task.id}</p>
+      <p className="field-note">{statuses[task.status]}</p>
       <p>{task.expectedResult}</p>
       <dl>
         <dt>Автор</dt><dd>{agentName(task.authorAgentId)}</dd>

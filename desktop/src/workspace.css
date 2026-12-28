@@ -65,9 +65,9 @@
 }
 [data-collapsed=true] .project-header { padding-left: 60px; }
 [data-collapsed=true] main:not(:has(.project-header)) { padding-top: 60px; }
-.project-id { min-width: 0; max-width: 35%; }
-.project-id summary { max-width: 100%; }
-.project-id h2 { font-size: 14px; font-weight: 500; }
+.project-name { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 35%; color: var(--muted); }
+.project-name svg { flex: none; }
+.project-name h2 { font-size: 14px; font-weight: 500; }
 .project-header .overview-nav { flex: 1; gap: 4px; }
 .project-header .overview-nav > button { border: 0; background: transparent; font-size: 13px; padding: 7px 11px; }
 .project-header .overview-nav > button[aria-pressed=true] { background: var(--selected); }
@@ -173,7 +173,6 @@
 .agent-search::backdrop { background: #0008; }
 .agent-search form { display: flex; gap: 10px; margin-bottom: 12px; }
 .agent-search > button { display: flex; width: 100%; justify-content: space-between; gap: 12px; background: transparent; border: none; }
-.agent-search small { color: var(--quiet); }
 @media (max-width: 1280px) {
   .graph-workspace > .project-toolbar .field-note { display: none; }
   .graph-workspace > .project-toolbar { padding-inline: 8px; }
@@ -233,7 +232,7 @@
 .workspace .project-opening { max-width: 550px; background: transparent; border: 0; }
 @media (max-width: 1000px) {
   .project-header .overview-nav > button { padding: 6px; gap: 4px; }
-  .project-header .project-id { max-width: 165px; }
+  .project-header .project-name { max-width: 165px; }
 }
 .direction-rights fieldset { display: grid; gap: 8px; border: 0; padding: 10px 0; margin: 0; min-width: 0; }
 .direction-rights legend { font-weight: 600; }
@@ -395,7 +394,7 @@
 .workspace-nav:has(.sidebar-projects[hidden]) .shell-settings { border:0; padding-top:0; }
 .workspace-nav .shell-settings nav > div button { padding-left:10px; }
 .workspace .project-header { gap:10px; padding-right:22px; }
-.project-header .project-id h2 { font:var(--body); color:var(--muted); }
+.project-header .project-name h2 { font:var(--body); color:var(--muted); }
 .project-header .page-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:600 14px/1.5 var(--ui); }
 .project-header .overview-nav { flex:0 0 auto; margin-left:auto; }
 .workspace-tools summary { padding:8px; border-radius:8px; }
@@ -438,7 +437,7 @@
 .inspector-identity div { flex:1; min-width:0; overflow-wrap:anywhere; }
 .workspace .inspector-identity > svg { width:40px; height:40px; background:var(--hover); padding:10px; border-radius:10px; }
 .inspector-identity button { background:transparent; padding:6px; border:0; color:var(--muted); }
-.session-inspection .session-heading :is(h4,small) { font:var(--meta); color:var(--muted); }
+.session-inspection .session-heading h4 { font:var(--meta); color:var(--muted); }
 .session-inspection .session-identity > span { font:600 14px/1.5 var(--ui); }
 .peer-list h4 { font:var(--meta); color:var(--muted); margin:0 0 8px; }
 .peer-list button { display:grid; grid-template-columns:20px minmax(0,1fr) auto; align-items:center; padding:8px 4px; gap:8px; overflow-wrap:anywhere; }
@@ -487,7 +486,6 @@
 .workspace .board-column li { margin-block:8px; }
 .workspace .board-column button { display:grid; gap:12px; font:var(--body); }
 .workspace .board-column button span { display:flex; align-items:center; gap:8px; }
-.board-column button small { color:var(--muted); }
 .task-state::before { content:''; width:11px; height:11px; border:1px dashed var(--muted); border-radius:50%; }
 /* Profile */
 .profile-caption, .project-details[data-page=graph]:has(.node-settings[open]) .page-title span:first-child { display:none; }
@@ -558,7 +556,6 @@
 .new-work header h2 { margin:0; font:var(--subtitle); }
 .new-work header button, .selected-task header button, .review-drawer header button { font-size:20px; color:var(--muted); border:0; background:transparent; padding:4px 8px; }
 .work-arrow { color:var(--muted); font-size:18px; }
-.command-details summary { color:var(--muted); cursor:pointer; margin-bottom:12px; }
 .review-caption { font:var(--meta); color:var(--waiting); }
 .work-section .acceptance-workspace .patch-diff { max-height:26vh; }
 .work-section .patch-preview nav button { border-radius:18px; padding:5px 12px; }
@@ -730,8 +727,7 @@
   .workspace .board-column button { padding:10px; }
   .workspace .board-columns { gap:10px; }
   .graph-split .canvas-heading { font-size:11px; }
-  .workspace .project-header .project-id:not([open]) h2 { position:absolute; clip-path:inset(50%); width:1px; }
-  .workspace .project-header .project-id[open] { max-width:135px; }
+  .workspace .project-header .project-name h2 { position:absolute; clip-path:inset(50%); width:1px; }
 }
 
 

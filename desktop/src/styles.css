@@ -575,9 +575,6 @@ input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; a
 }
 .projects-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
 .projects-heading button, .project-details nav button { min-height: 30px; padding-block: 4px; font-size: 12px; }
-.project-id summary { cursor: pointer; color: var(--muted); }
-.project-id summary h2 { display: inline; color: var(--text); }
-.project-id p { margin-top: 5px; font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
 .project-details > nav { border-bottom: 1px solid var(--line); padding-bottom: 7px; }
 .project-details > nav button { background: transparent; border-color: transparent; color: var(--muted); }
 .project-details > nav button[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
@@ -632,7 +629,6 @@ input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; a
 .conversation-messages strong { font-size: 12px; color: var(--accent); }
 .conversation-messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .conversation-heading p { color: var(--muted); }
-.project-details > .project-id h2 { font-size: 14px; }
 .new-work .link-button { justify-self: start; }
 
 .work-row > span:first-child { min-width: 0; }

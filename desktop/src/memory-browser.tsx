@@ -26,11 +26,11 @@ export function MemoryBrowser({ project, snapshot, ready, initial, open }: Props
           <div className="memory-controls"><label>
             Разговор
             <select value={session.id} onChange={(event) => select(event.target.value)}>
-              {snapshot.sessions.map((item) => (
+              {snapshot.sessions.map((item, index) => (
                 <option key={item.id} value={item.id}>
                   {snapshot.runs.find((run) => run.id === item.runId)?.goal ?? 'Личный разговор'} ·{' '}
-                  {snapshot.graph.agents.find((agent) => agent.id === item.agentId)?.name ?? item.agentId} ·{' '}
-                  {item.id.slice(0, 8)}
+                  {snapshot.graph.agents.find((agent) => agent.id === item.agentId)?.name ?? 'Агент недоступен'} ·{' '}
+                  разговор {index + 1}
                 </option>
               ))}
             </select>

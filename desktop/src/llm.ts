@@ -230,5 +230,8 @@ export function connectionName(connection: Connection) {
 
 export function errorMessage(error: unknown, fallback: string) {
   if (!(error instanceof Error)) return fallback;
-  return error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').trim() || fallback;
+  const message = error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').trim();
+  const internalId = /\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b/i;
+  if (internalId.test(message) || /^(?:\{|\[)|\bHARNESS_[A-Z_]+/.test(message)) return fallback;
+  return message || fallback;
 }

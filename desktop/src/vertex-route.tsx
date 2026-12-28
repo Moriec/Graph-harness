@@ -66,7 +66,7 @@ export function VertexRouteFields({ picker: p, effort, onEffortChange }: {
       }}>
       <option value="">Без подключения</option>
       {value.connectionId && !connection?.connected && <option value={value.connectionId}>
-        {connection ? connectionName(connection) : value.connectionId}{p.connections ? ' · недоступно' : ' · сохранено'}
+        {connection ? connectionName(connection) : 'Подключение'}{p.connections ? ' · недоступно' : ' · сохранено'}
       </option>}
       {p.connections?.filter(item => item.connected).map(item =>
         <option key={item.id} value={item.id}>{connectionName(item)}</option>)}

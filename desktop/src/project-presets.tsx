@@ -270,7 +270,7 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied, 
   const connected = accounts?.filter(account => account.connected) ?? [];
   const needsAccess = connected.filter(account => unresolved.some(issue => issue.type === 'connection' && issue.key === account.id));
   function resourceLabel(issue: PresetPreview['unresolved'][number]) {
-    const agent = graph?.agents.find(agent => agent.id === issue.agentId)?.name ?? issue.agentId;
+    const agent = graph?.agents.find(agent => agent.id === issue.agentId)?.name ?? 'Агент недоступен';
     if (issue.type !== 'connection') {
       const type = issue.type === 'skill' ? 'Навык' : issue.type === 'mcp' ? 'MCP' : issue.type;
       return `${agent} · ${type} · ${issue.key}`;
@@ -314,7 +314,7 @@ export function ProjectPresets({ service, project, projectId, ready, onApplied, 
             <label>Имя копии <input name="name" required maxLength={200} defaultValue={loaded.name + ' · копия'} /></label>
             <p className="field-note">Пустое поле убирает ресурс из копии.</p>
             {unresolved.map((issue, index) => issue.type === 'connection'
-              ? <ConnectionReplacement key={JSON.stringify(issue)} index={index} label={graph.agents.find(agent => agent.id === issue.agentId)?.name ?? issue.agentId}
+              ? <ConnectionReplacement key={JSON.stringify(issue)} index={index} label={graph.agents.find(agent => agent.id === issue.agentId)?.name ?? 'Агент недоступен'}
                   connections={connected} llm={service.llm} />
               : <label key={JSON.stringify(issue)}>{resourceLabel(issue)}
                   <input name={`replacement-${index}`} aria-label={`Замена ${issue.key}`} />

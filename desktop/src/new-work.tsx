@@ -48,7 +48,7 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
   const pendingRef = useRef(false);
   const start = useRef<{ goal: string; id: string } | undefined>(undefined);
   const publish = useRef<{ key: string; id: string } | undefined>(undefined);
-  const agentName = (id: string) => snapshot.graph.agents.find((agent) => agent.id === id)?.name ?? id;
+  const agentName = (id: string) => snapshot.graph.agents.find((agent) => agent.id === id)?.name ?? 'Агент недоступен';
   const sessions = snapshot.sessions.filter((session) => session.runId);
   const createRun = !author && !created;
   async function submit(event: FormEvent) {
@@ -204,10 +204,10 @@ export function NewWork({ api, snapshot, ready, onGraph, onPresets, onCancel, on
                     {snapshot.graph.entryAgentId && (
                       <option value="">Начать новый разговор · {agentName(snapshot.graph.entryAgentId)}</option>
                     )}
-                    {sessions.map((session) => (
+                    {sessions.map((session, index) => (
                       <option key={session.id} value={session.id}>
                         {snapshot.runs.find((run) => run.id === session.runId)?.goal} ·{' '}
-                        {agentName(session.agentId)} · {session.id.slice(0, 8)}
+                        {agentName(session.agentId)} · разговор {index + 1}
                       </option>
                     ))}
                   </select>

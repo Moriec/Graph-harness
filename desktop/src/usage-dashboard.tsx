@@ -107,6 +107,19 @@ export function UsageDashboard({ root, target, connections }: {
     return () => { active = false; };
   }, [api, connectionId, end, projectId, start]);
 
+  const runIds = new Set(view?.summary.byRun.map(group => group.key));
+  for (const budget of view?.summary.budgets ?? []) {
+    if (budget.runId) runIds.add(budget.runId);
+  }
+  const runLabels = new Map([...runIds].map((id, index) => [id, 'Запуск ' + (index + 1)]));
+  function budgetLabel(projectId: string | null, runId: string | null) {
+    if (runId) return runLabels.get(runId);
+    if (!projectId) return 'Общий';
+    const project = projects.find(item => item.id === projectId);
+    return project?.directory?.split(/[\\/]/).filter(Boolean).at(-1)
+      || (project?.kind === 'personal' ? 'Личное пространство' : 'Проект');
+  }
+
   return <section className="usage-dashboard" aria-labelledby="usage-heading">
     <h2 id="usage-heading">Расходы</h2>
     <div className="usage-filters">
@@ -121,7 +134,7 @@ export function UsageDashboard({ root, target, connections }: {
       </select></label>
       <label>Подключение <select value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
         <option value="">Все подключения</option>
-        {view?.connections.map((id) => <option key={id} value={id}>{labels[id] ?? id}</option>)}
+        {view?.connections.map((id, index) => <option key={id} value={id}>{labels[id] ?? 'Подключение ' + (index + 1)}</option>)}
       </select></label>
       <label>С <input type="date" value={start} onChange={(event) => setStart(event.target.value)} /></label>
       <label>По <input type="date" value={end} onChange={(event) => setEnd(event.target.value)} /></label>
@@ -134,22 +147,22 @@ export function UsageDashboard({ root, target, connections }: {
         <h3>Осталось</h3>
         <h4>Бюджет</h4>
         {view.summary.budgets.length ? <ul>{view.summary.budgets.map((budget, index) => <li key={index}>
-          {budget.runId || budget.projectId || 'Общий'} · {amount(budget.remaining)} из {amount(budget.limit)} {budget.unit} · {budget.source}
+          {budgetLabel(budget.projectId, budget.runId)} · {amount(budget.remaining)} из {amount(budget.limit)} {budget.unit} · {budget.source}
         </li>)}</ul> : <p>Нет данных о бюджете</p>}
         <h4>Квоты провайдера общие для подключения</h4>
         {view.summary.providerQuotas.length ? <ul>{view.summary.providerQuotas.map((quota) => <li
           key={`${quota.connectionId}:${quota.scope}:${quota.window}:${quota.unit}`}>
-          <strong>{labels[quota.connectionId] ?? quota.connectionId}</strong> · {amount(quota.remaining)} {quota.unit} · {quota.scope}{quota.window ? ` · ${quota.window}` : null}
+          <strong>{labels[quota.connectionId] ?? 'Подключение недоступно'}</strong> · {amount(quota.remaining)} {quota.unit} · {quota.scope}{quota.window ? ` · ${quota.window}` : null}
           <p className="field-note">Обновлено {date(quota.observedAt)} · сброс {date(quota.resetsAt)}</p>
         </li>)}</ul> : <p>Нет данных о квотах провайдера</p>}
       </section>
       {[
         { title: 'По модели', data: view.summary.byModel },
-        { title: 'По запуску', data: view.summary.byRun },
-      ].map(({ title, data }) => <details className="surface" key={title}>
+        { title: 'По запуску', data: view.summary.byRun, labels: runLabels },
+      ].map(({ title, data, labels }) => <details className="surface" key={title}>
         <summary>{title}</summary>
         <ul>{data.map((group) => <li className="usage-row" key={group.key}>
-          <strong>{group.key || 'Не указан'}</strong>
+          <strong>{(labels?.get(group.key) ?? group.key) || 'Не указан'}</strong>
           <Money usage={group} />
           <Cache usage={group} />
         </li>)}</ul>
@@ -174,7 +187,7 @@ export function RunObservability({ project, runId, ready, cursor }: {
       ([summary, records, currentChecks]) => {
         if (active) { setView(summary); setTraces(records); setChecks(currentChecks); setError(''); }
       },
-      (failure: unknown) => { if (active) setError(errorMessage(failure, 'Не удалось прочитать трассировку.')); },
+      (failure: unknown) => { if (active) setError(errorMessage(failure, 'Не удалось загрузить статистику.')); },
     );
     return () => { active = false; };
   }, [cursor, expanded, project, ready, runId]);
@@ -182,21 +195,20 @@ export function RunObservability({ project, runId, ready, cursor }: {
   return <details className="surface run-observability" onToggle={(event) => {
     if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
   }}>
-    <summary>Расходы и трассировка запуска</summary>
+    <summary>Расходы и проверки</summary>
     <div className="usage-dashboard">
-    {expanded && ready && !view && !error && <p role="status">Загрузка трассировки…</p>}
+    {expanded && ready && !view && !error && <p role="status">Загрузка статистики…</p>}
     {error && <p role="alert">{error}</p>}
     {view && <UsageTotals view={view} />}
     {checks.length > 0 && <section>
       <h4>Проверки запуска</h4>
-      <ul>{checks.map((check) => <li key={check.sequence}>
-        {check.checkId} · {check.criterionId} · {stateNames[check.state] ?? check.state}
-        <p className="field-note">Патч {check.patchVersion}, критерии {check.criteriaVersion}, событие {check.sequence}</p>
+      <ul>{checks.map((check, index) => <li key={check.sequence}>
+        Проверка {index + 1} · {stateNames[check.state] ?? check.state}
+        <p className="field-note">Патч {check.patchVersion}, критерии {check.criteriaVersion}</p>
       </li>)}</ul>
     </section>}
     {traces.map((trace) => <details key={trace.context.traceId}>
       <summary>{stateNames[trace.state] ?? trace.state} · {amount(trace.latencyMs)} мс · {date(trace.context.startedAt)}</summary>
-      <p className="field-note">Трасса {trace.context.traceId} · сессия {trace.context.sessionId}</p>
       <ul>{trace.spans.filter((span) => span.kind === 'gateway').map((span) => <li className="usage-row" key={span.id}>
         <ObservationSpan span={span} />
         <ul>{trace.spans.filter((entry) => entry.parentId === span.id).map((child) =>
@@ -212,7 +224,6 @@ function ObservationSpan({ span }: { span: TraceSpan }) {
   const usage = span.telemetry?.usage;
   return <>
     <p><strong>{span.tool ?? span.telemetry?.model ?? 'Шлюз'}</strong> · {stateNames[span.state] ?? span.state} · {amount(span.latencyMs)} мс</p>
-    <p className="field-note">ID {span.id}{span.telemetry?.providerRequestId ? ` · провайдер ${span.telemetry.providerRequestId}` : ''}</p>
     {usage && <p className="field-note">Вход {amount(usage.inputTokens)} · кэш {amount(usage.cachedInputTokens)} · выход {amount(usage.outputTokens)}</p>}
   </>;
 }

@@ -121,20 +121,17 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
       setConfirmed('');
       setDecisionError('');
     }}>
-      {tickets.map((entry) => <option key={entry.id} value={entry.id}>
-        {agentName(entry.scope.agentId)} · {states[entry.state] ?? entry.state} · {entry.id.slice(0, 8)}
+      {tickets.map((entry, index) => <option key={entry.id} value={entry.id}>
+        {agentName(entry.scope.agentId)} · {states[entry.state] ?? entry.state} · команда {index + 1}
       </option>)}
     </select></label>}
     {ticket && <article className="surface command-ticket">
       <h4>{approval ? "Разрешить выполнение команды?" : states[ticket.state] ?? ticket.state}</h4>
-      <p className="field-note">ID команды {ticket.id}</p>
       {reasons[ticket.reason] && <p>{reasons[ticket.reason]}</p>}
       {approval && <p className="field-note">Проверьте команду и рабочий каталог. Разрешение действует на один запуск.</p>}
       <pre tabIndex={0} className="patch-diff" aria-label="Точная команда">{ticket.operation.script}</pre>
       <dl className="usage-details">
-        <dt>Исполнитель</dt><dd>{agentName(ticket.scope.agentId)} · {ticket.scope.agentId}</dd>
-
-        {ticket.scope.taskId && <><dt>Задача</dt><dd>{ticket.scope.taskId}</dd></>}
+        <dt>Исполнитель</dt><dd>{agentName(ticket.scope.agentId)}</dd>
         {ticket.verification && <>
           <dt>Проверяемая версия</dt><dd>Патч {ticket.verification.patchVersion} · критерии {ticket.verification.criteriaVersion}</dd>
           <dt>Попытка</dt><dd>{ticket.verification.attempt}</dd>
@@ -142,13 +139,6 @@ export function ProjectCommandReview({ project, active, ready, agentName, ticket
         <dt>Оболочка</dt><dd>{ticket.operation.shell}</dd>
         <dt>Рабочий каталог</dt><dd>{ticket.operation.cwd}</dd>
       </dl>
-      <details className="command-details"><summary>Данные запроса</summary>
-      <dl className="usage-details">
-        <dt>Запуск</dt><dd>{ticket.scope.runId}</dd>
-        <dt>Сессия</dt><dd>{ticket.scope.sessionId}</dd>
-        <dt>Ревизия графа</dt><dd>{ticket.graphRevision}</dd>
-        <dt>Версия политики</dt><dd>{ticket.policyVersion}</dd>
-      </dl></details>
 
       {approval && <>
         <label className="checkbox"><input type="checkbox" checked={confirmed === approval} disabled={!ready || !active || pending || Boolean(readError)}

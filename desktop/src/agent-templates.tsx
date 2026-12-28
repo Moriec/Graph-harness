@@ -206,9 +206,8 @@ const resourceLabels: Record<string, string> = {
   connection: 'Подключение', model: 'Модель', skill: 'Навык', mcp: 'MCP-сервер', permission: 'Право',
 };
 
-export function AddAgentTemplate({ project, projectId, llm, revision, editable, onAdd, onClose }: {
+export function AddAgentTemplate({ project, llm, revision, editable, onAdd, onClose }: {
   project: ProjectResource;
-  projectId: string;
   llm: LlmOperations;
   revision: number;
   editable: boolean;
@@ -307,7 +306,7 @@ export function AddAgentTemplate({ project, projectId, llm, revision, editable, 
     {previewMatches && Boolean(preview.keys.length) && <div>
       <p>Проекту недоступны:</p>
       <ul>{preview.keys.map(({ type, key }) => <li key={`${type}:${key}`}>
-        {resourceLabels[type] ?? type} · {type === 'connection' && connection?.id === key ? connection.label : key}
+        {resourceLabels[type] ?? type} · {type === 'connection' ? (connection?.id === key ? connection.label : 'Недоступно') : key}
       </li>)}</ul>
       {blockedConnection && connection?.id === blockedConnection && connection.connected
         ? <button type="button" disabled={!editable || busy} onClick={() => { void allowConnection(); }}>
@@ -315,8 +314,7 @@ export function AddAgentTemplate({ project, projectId, llm, revision, editable, 
         </button>
         : blockedConnection && <p className="field-note">Проверьте подключение в настройках службы.</p>}
       {blockedConnection && error && <p className="field-note">
-        Если служба использует <code>HARNESS_PRESET_CONNECTION_GRANTS_FILE</code>, доступ задаёт владелец службы.
-        ID проекта <code>{projectId}</code>, ID подключения <code>{blockedConnection}</code>.
+        Если доступ ограничен, обратитесь к владельцу службы.
       </p>}
     </div>}
     {error && <p className="notice error" role="alert">{error}</p>}

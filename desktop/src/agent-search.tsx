@@ -63,7 +63,6 @@ export function AgentSearch({
         {matches.map((agent) => (
           <button key={agent.id} onClick={() => choose(agent.id)}>
             {agent.name}
-            <small>{agent.id.slice(0, 8)}</small>
           </button>
         ))}
       </dialog>

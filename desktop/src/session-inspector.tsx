@@ -43,7 +43,7 @@ export function SessionInspector({ onClose, agent, snapshot, tasks, activity, bo
   const status = !readError && work?.sessionId === id ? work?.status : id ? activity.states.get(id) : undefined;
   const question = id ? activity.questions.get(id) : undefined;
   const related = id ? sessionTasks(id, tasks) : [];
-  const name = (agentId: string) => snapshot.graph.agents.find(a => a.id === agentId)?.name ?? agentId;
+  const name = (agentId: string) => snapshot.graph.agents.find(a => a.id === agentId)?.name ?? 'Агент недоступен';
   return <div className="session-inspection">
     <header className="inspector-identity">
       <AgentIcon name={agent.name} entry={snapshot.graph.entryAgentId === agent.id} />
@@ -55,7 +55,6 @@ export function SessionInspector({ onClose, agent, snapshot, tasks, activity, bo
     {!session ? <p className="inspector-note">У этого агента пока нет разговоров. Назначьте ему поручение в обзоре работ.</p> : <>
       <div className="session-heading">
         <h4>Разговор</h4>
-        {sessions.length === 1 && <small title={session.id}>{session.id.slice(0, 8)}</small>}
       </div>
       {sessions.length === 1 ? <div className="session-identity">
 
@@ -63,8 +62,8 @@ export function SessionInspector({ onClose, agent, snapshot, tasks, activity, bo
       </div> : <label className="session-select">
         <span className="sr-only">Разговор агента</span>
         <select value={session.id} onChange={(event) => setPicked(event.target.value)}>
-          {sessions.map(item => <option key={item.id} value={item.id}>
-            {snapshot.runs.find(r => r.id === item.runId)?.goal ?? 'Личный разговор'} · {item.id.slice(0, 8)}
+          {sessions.map((item, index) => <option key={item.id} value={item.id}>
+            {snapshot.runs.find(r => r.id === item.runId)?.goal ?? 'Личный разговор'} · разговор {index + 1}
           </option>)}
         </select>
       </label>}

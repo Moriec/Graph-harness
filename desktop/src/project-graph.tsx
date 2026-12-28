@@ -713,7 +713,7 @@ export function ProjectGraph({
     const { entryAgentId, agents, links } = deleted.before;
     void save({ entryAgentId, agents, links });
   }
-  const name = (id: string) => graph.agents.find((item) => item.id === id)?.name ?? id;
+  const name = (id: string) => graph.agents.find((item) => item.id === id)?.name ?? 'Агент недоступен';
   return (
     <section
       className="graph-workspace"
@@ -967,7 +967,6 @@ export function ProjectGraph({
       {adding === 'template' && (
         <AddAgentTemplate
           project={project}
-          projectId={snapshot.project.id}
           llm={llm}
           revision={graph.revision}
           editable={editable}
